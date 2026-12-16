@@ -1,0 +1,218 @@
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+fn locate_sealmux_binary() -> anyhow::Result<PathBuf> {
+    if let Some(p) = std::env::var_os("SEALMUX_BIN") {
+        let pb = PathBuf::from(p);
+        if pb.is_file() {
+            return Ok(pb);
+        }
+    }
+
+    let exe_name = if cfg!(windows) {
+        "sealmux.exe"
+    } else {
+        "sealmux"
+    };
+
+    if let Ok(curr) = std::env::current_exe()
+        && let Some(deps_dir) = curr.parent()
+        && let Some(profile_dir) = deps_dir.parent()
+    {
+        let candidate = profile_dir.join(exe_name);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+
+    // Build cleanly if running `cargo test --test e2e_binary_smoke` before building binaries.
+    let status = Command::new("cargo")
+        .args(["build", "-p", "sealmux-cli", "--bin", "sealmux"])
+        .status()?;
+    anyhow::ensure!(status.success(), "cargo build -p sealmux-cli failed");
+
+    let curr = std::env::current_exe()?;
+    let profile_dir = curr
+        .parent()
+        .and_then(|p| p.parent())
+        .ok_or_else(|| anyhow::anyhow!("cannot infer target profile dir from {:?}", curr))?;
+    let candidate = profile_dir.join(exe_name);
+    anyhow::ensure!(
+        candidate.is_file(),
+        "compiled sealmux binary missing at {}",
+        candidate.display()
+    );
+    Ok(candidate)
+}
+
+fn run_cli(
+    bin: &PathBuf,
+    vault_dir: &PathBuf,
+    home_dir: &PathBuf,
+    app_data: &PathBuf,
+    args: &[&str],
+    stdin_data: Option<&str>,
+) -> anyhow::Result<String> {
+    let mut cmd = Command::new(bin);
+    cmd.env("SEALMUX_HOME", vault_dir)
+        .env("SEALMUX_TEST_HOME", home_dir)
+        .env("HOME", home_dir)
+        .env("APPDATA", app_data)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    if stdin_data.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+
+    let mut child = cmd.spawn()?;
+    if let Some(input) = stdin_data
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        stdin.write_all(input.as_bytes())?;
+    }
+
+    let output = child.wait_with_output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    anyhow::ensure!(
+        output.status.success(),
+        "sealmux {:?} failed (code={:?}):\nstdout: {}\nstderr: {}",
+        args,
+        output.status.code(),
+        stdout,
+        stderr
+    );
+    Ok(stdout)
+}
+
+#[test]
+fn e2e_compiled_binary_lifecycle_smoke_test() -> anyhow::Result<()> {
+    let bin = locate_sealmux_binary()?;
+    let tmp = TempDir::new()?;
+    let home = tmp.path().join("home");
+    let app_data = tmp.path().join("appdata");
+    let vault_dir = tmp.path().join("sealmux_vault");
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(&app_data)?;
+
+    // 1. Version
+    let ver_out = run_cli(&bin, &vault_dir, &home, &app_data, &["--version"], None)?;
+    assert!(ver_out.to_lowercase().contains("sealmux"));
+
+    // 2. Init headless + export recovery kit
+    let recovery_path = tmp.path().join("recovery.kit");
+    let recovery_str = recovery_path.to_string_lossy().into_owned();
+    let init_out = run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &[
+            "init",
+            "--headless",
+            "--no-service",
+            "--export-recovery",
+            &recovery_str,
+            "--json",
+        ],
+        None,
+    )?;
+    let init_json: Value = serde_json::from_str(&init_out)?;
+    assert_eq!(init_json["initialized"], true);
+    assert_eq!(init_json["unsealer"], "machine-keyfile");
+    assert!(recovery_path.is_file());
+
+    // 3. Add API key via --from-stdin
+    let secret_str = "sk-e2e-smoke-secret-778899";
+    run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &[
+            "add",
+            "openai_smoke",
+            "--kind",
+            "api_key",
+            "--domains",
+            "api.openai.com",
+            "--from-stdin",
+        ],
+        Some(secret_str),
+    )?;
+
+    // 4. Import .env file
+    let env_file = tmp.path().join(".env");
+    fs::write(
+        &env_file,
+        "ANTHROPIC_API_KEY=sk-ant-smoke-4455\nGITHUB_TOKEN=ghp_smoke_6677\n",
+    )?;
+    let env_str = env_file.to_string_lossy().into_owned();
+    let import_out = run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &["import", &env_str, "--format", "dotenv", "--json"],
+        None,
+    )?;
+    let import_json: Value = serde_json::from_str(&import_out)?;
+    assert_eq!(import_json["created"], 2);
+
+    // 5. List --json -> contains handles, ZERO plaintext secrets!
+    let list_out = run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &["list", "--json"],
+        None,
+    )?;
+    assert!(!list_out.contains(secret_str));
+    assert!(!list_out.contains("sk-ant-smoke-4455"));
+    let list_json: Value = serde_json::from_str(&list_out)?;
+    let arr = list_json.as_array().expect("list array");
+    assert_eq!(arr.len(), 3);
+
+    // 6. Connect --all --dry-run (with mocked detected Cursor config)
+    fs::create_dir_all(home.join(".cursor"))?;
+    fs::write(home.join(".cursor").join("mcp.json"), "{}\n")?;
+    let conn_out = run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &["connect", "--all", "--dry-run", "--json"],
+        None,
+    )?;
+    let conn_json: Value = serde_json::from_str(&conn_out)?;
+    assert_eq!(conn_json[0]["agent"], "cursor");
+    assert_eq!(conn_json[0]["changed"], true);
+
+    // 7. Doctor --json -> exit 0, valid JSON, all health checks green
+    let doc_out = run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &["doctor", "--json"],
+        None,
+    )?;
+    let doc_json: Value = serde_json::from_str(&doc_out)?;
+    assert_eq!(doc_json["overall_healthy"], true);
+    assert!(
+        !doc_json["storage_cipher_mode"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty()
+    );
+
+    Ok(())
+}

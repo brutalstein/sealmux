@@ -1,0 +1,23 @@
+[package]
+name = "sealmux-importers"
+description = "One-shot zero-friction credential importers for Bitwarden JSON, .env, browser CSV and generic JSON"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sealmux-core.workspace = true
+sealmux-policy.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+csv.workspace = true
+url.workspace = true
+secrecy.workspace = true
+tracing.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

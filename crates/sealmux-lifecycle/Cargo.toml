@@ -1,0 +1,46 @@
+[package]
+name = "sealmux-lifecycle"
+description = "OAuth 2.0/2.1 PKCE + single-flight proactive refresher, native IMAP/SMTP mail & OTP extractor, TOTP and browser self-healing coordinator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sealmux-core.workspace = true
+sealmux-policy.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_norway.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+tracing.workspace = true
+time.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+base64.workspace = true
+data-encoding.workspace = true
+getrandom.workspace = true
+rand.workspace = true
+url.workspace = true
+regex.workspace = true
+secrecy.workspace = true
+zeroize.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
+webpki-roots.workspace = true
+axum.workspace = true
+totp-rs.workspace = true
+lettre.workspace = true
+async-imap.workspace = true
+mail-parser.workspace = true
+which.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,12 @@
+provider: slack
+display_name: Slack OAuth v2
+authorize_url: https://slack.com/oauth/v2/authorize
+token_url: https://slack.com/api/oauth.v2.access
+pkce_required: true
+default_scopes:
+  - channels:read
+  - chat:write
+allowed_domains:
+  - slack.com
+  - "*.slack.com"
+extra_auth_params: {}

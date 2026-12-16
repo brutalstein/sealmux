@@ -1,0 +1,15 @@
+provider: google
+display_name: Google OAuth 2.0
+authorize_url: https://accounts.google.com/o/oauth2/v2/auth
+token_url: https://oauth2.googleapis.com/token
+pkce_required: true
+default_scopes:
+  - openid
+  - email
+  - https://www.googleapis.com/auth/gmail.readonly
+allowed_domains:
+  - "*.googleapis.com"
+  - oauth2.googleapis.com
+extra_auth_params:
+  access_type: offline
+  prompt: consent

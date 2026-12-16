@@ -1,0 +1,12 @@
+provider: github
+display_name: GitHub OAuth
+authorize_url: https://github.com/login/oauth/authorize
+token_url: https://github.com/login/oauth/access_token
+pkce_required: true
+default_scopes:
+  - read:user
+  - repo
+allowed_domains:
+  - api.github.com
+  - github.com
+extra_auth_params: {}

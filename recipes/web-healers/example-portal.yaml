@@ -1,0 +1,16 @@
+name: example-portal
+description: Example portal login with username and password
+logged_out:
+  url_regex: "/login"
+  selector: "form#login"
+  status_codes: [401, 403]
+logged_in:
+  selector: "[data-testid=dashboard], #balance"
+  url_regex: "/(dashboard|account)"
+steps:
+  - goto: "{{login_url}}"
+  - fill_username: "#username"
+  - fill_password: "#password"
+  - click: "button[type=submit]"
+  - wait_for_selector: "[data-testid=dashboard], #balance"
+  - assert_logged_in: {}

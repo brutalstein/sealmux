@@ -1,0 +1,31 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Node / Web UI / Playwright Sidecar dependencies & build outputs
+**/node_modules/
+/web-ui/dist/
+/sidecar-browser/dist/
+**/.vite/
+**/playwright-report/
+**/test-results/
+*.tsbuildinfo
+
+# SealMux runtime vault / backup / ephemeral security artifacts
+*.sealmux.bak
+*.sealmux.created
+*.keyfile
+*.key.enc
+*.kit
+*.smxblob
+vault.db*
+ui-bootstrap.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+.vscode/settings.json
+.idea/

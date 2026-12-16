@@ -1,0 +1,11 @@
+provider: linear
+display_name: Linear OAuth 2.0
+authorize_url: https://linear.app/oauth/authorize
+token_url: https://api.linear.app/oauth/token
+pkce_required: true
+default_scopes:
+  - read
+  - write
+allowed_domains:
+  - api.linear.app
+extra_auth_params: {}

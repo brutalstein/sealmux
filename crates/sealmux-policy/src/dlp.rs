@@ -1,0 +1,268 @@
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+
+use aho_corasick::{AhoCorasick, MatchKind};
+use arc_swap::ArcSwap;
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+use percent_encoding::{AsciiSet, CONTROLS, NON_ALPHANUMERIC, utf8_percent_encode};
+use sealmux_core::{Result as CoreResult, VaultRepository};
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+
+/// RFC 3986 `encodeURIComponent`-style percent-encoding set leaving `-_.!~*'()` unencoded.
+const URI_COMPONENT_SET: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'$')
+    .add(b'%')
+    .add(b'&')
+    .add(b'+')
+    .add(b',')
+    .add(b'/')
+    .add(b':')
+    .add(b';')
+    .add(b'<')
+    .add(b'=')
+    .add(b'>')
+    .add(b'?')
+    .add(b'@')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
+/// Summary of secrets redacted during a single DLP scan.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScrubReport {
+    /// Total matched occurrences replaced.
+    pub total_redactions: usize,
+    /// Per-handle redaction counts.
+    pub handles: BTreeMap<String, usize>,
+}
+
+impl ScrubReport {
+    /// Merge another [`ScrubReport`] into this one.
+    pub fn merge(&mut self, other: ScrubReport) {
+        self.total_redactions += other.total_redactions;
+        for (handle, count) in other.handles {
+            *self.handles.entry(handle).or_insert(0) += count;
+        }
+    }
+
+    /// Returns `true` if at least one secret pattern was redacted.
+    pub fn was_scrubbed(&self) -> bool {
+        self.total_redactions > 0
+    }
+}
+
+/// Extensible Data Loss Prevention scrubber boundary.
+pub trait DlpScrubber: Send + Sync {
+    /// Scrub UTF-8 text, replacing any secret representation with `[SEALMUX_REDACTED:<handle>]`.
+    fn scrub_text(&self, input: &str) -> (String, ScrubReport);
+
+    /// Scrub arbitrary bytes, replacing any matched encoding with `[SEALMUX_REDACTED:<handle>]`.
+    fn scrub_bytes(&self, input: &[u8]) -> (Vec<u8>, ScrubReport);
+}
+
+struct CompiledScrubber {
+    automaton: Option<AhoCorasick>,
+    pattern_handles: Vec<String>,
+}
+
+impl CompiledScrubber {
+    fn empty() -> Self {
+        Self {
+            automaton: None,
+            pattern_handles: Vec::new(),
+        }
+    }
+
+    fn build(secrets: &[(String, SecretString)]) -> Self {
+        let mut seen: HashSet<Vec<u8>> = HashSet::new();
+        let mut patterns: Vec<Vec<u8>> = Vec::new();
+        let mut pattern_handles: Vec<String> = Vec::new();
+
+        for (handle, secret) in secrets {
+            let raw = secret.expose_secret();
+            if raw.len() < 8 {
+                continue;
+            }
+            for variant in generate_secret_variants(raw) {
+                if variant.len() >= 8 && seen.insert(variant.as_bytes().to_vec()) {
+                    patterns.push(variant.into_bytes());
+                    pattern_handles.push(handle.clone());
+                }
+            }
+        }
+
+        if patterns.is_empty() {
+            return Self::empty();
+        }
+
+        let automaton = AhoCorasick::builder()
+            .match_kind(MatchKind::LeftmostLongest)
+            .build(&patterns)
+            .ok();
+
+        Self {
+            automaton,
+            pattern_handles,
+        }
+    }
+
+    fn scrub_bytes(&self, input: &[u8]) -> (Vec<u8>, ScrubReport) {
+        let Some(ac) = &self.automaton else {
+            return (input.to_vec(), ScrubReport::default());
+        };
+
+        let mut report = ScrubReport::default();
+        let mut out = Vec::with_capacity(input.len());
+        let mut last_end = 0usize;
+
+        for mat in ac.find_iter(input) {
+            out.extend_from_slice(&input[last_end..mat.start()]);
+            let handle = &self.pattern_handles[mat.pattern().as_usize()];
+            out.extend_from_slice(b"[SEALMUX_REDACTED:");
+            out.extend_from_slice(handle.as_bytes());
+            out.push(b']');
+            report.total_redactions += 1;
+            *report.handles.entry(handle.clone()).or_insert(0) += 1;
+            last_end = mat.end();
+        }
+
+        if report.total_redactions == 0 {
+            return (input.to_vec(), report);
+        }
+
+        out.extend_from_slice(&input[last_end..]);
+        (out, report)
+    }
+}
+
+/// Lock-free hot-swappable multi-encoding Aho-Corasick DLP scrubber.
+#[derive(Clone)]
+pub struct DlpEngine {
+    inner: Arc<ArcSwap<CompiledScrubber>>,
+}
+
+impl std::fmt::Debug for DlpEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let loaded = self.inner.load();
+        f.debug_struct("DlpEngine")
+            .field("indexed_patterns", &loaded.pattern_handles.len())
+            .finish()
+    }
+}
+
+impl Default for DlpEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DlpEngine {
+    /// Construct an empty DLP engine.
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(ArcSwap::from_pointee(CompiledScrubber::empty())),
+        }
+    }
+
+    /// Atomically replace the active pattern table from `(handle, secret)` pairs.
+    pub fn rebuild(&self, secrets: &[(String, SecretString)]) {
+        let compiled = CompiledScrubber::build(secrets);
+        self.inner.store(Arc::new(compiled));
+    }
+
+    /// Rebuild the active pattern table from all decrypted credentials in `vault`.
+    pub fn rebuild_from_vault(&self, vault: &dyn VaultRepository) -> CoreResult<()> {
+        let creds = vault.list_decrypted_credentials()?;
+        let mut pairs = Vec::new();
+        for cred in creds {
+            for secret in cred.payload().extract_dlp_secrets() {
+                pairs.push((cred.meta.handle.clone(), secret));
+            }
+        }
+        self.rebuild(&pairs);
+        Ok(())
+    }
+}
+
+impl DlpScrubber for DlpEngine {
+    fn scrub_text(&self, input: &str) -> (String, ScrubReport) {
+        let (bytes, report) = self.scrub_bytes(input.as_bytes());
+        if report.total_redactions == 0 {
+            return (input.to_string(), report);
+        }
+        // Because all `[SEALMUX_REDACTED:<handle>]` replacements are valid ASCII and matches
+        // occur strictly on valid UTF-8 secret codepoint boundaries, output remains valid UTF-8.
+        let text = String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        (text, report)
+    }
+
+    fn scrub_bytes(&self, input: &[u8]) -> (Vec<u8>, ScrubReport) {
+        self.inner.load().scrub_bytes(input)
+    }
+}
+
+/// Generate all 5 required encodings for a secret value:
+/// raw UTF-8, Base64 (padded/unpadded), Base64URL (padded/unpadded),
+/// URL percent-encoded, and JSON-escaped inner string.
+fn generate_secret_variants(secret: &str) -> Vec<String> {
+    let mut variants = Vec::with_capacity(8);
+    variants.push(secret.to_string());
+    variants.push(STANDARD.encode(secret.as_bytes()));
+    variants.push(STANDARD_NO_PAD.encode(secret.as_bytes()));
+    variants.push(URL_SAFE.encode(secret.as_bytes()));
+    variants.push(URL_SAFE_NO_PAD.encode(secret.as_bytes()));
+    variants.push(utf8_percent_encode(secret, NON_ALPHANUMERIC).to_string());
+    variants.push(utf8_percent_encode(secret, URI_COMPONENT_SET).to_string());
+
+    if let Ok(json_quoted) = serde_json::to_string(secret)
+        && json_quoted.len() >= 2
+    {
+        let inner = &json_quoted[1..json_quoted.len() - 1];
+        variants.push(inner.to_string());
+    }
+    variants
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrubs_all_five_encodings_without_corrupting_benign_text() {
+        let engine = DlpEngine::new();
+        let raw_secret = "sk-live/key+\"line\nbreak\"=99887766";
+        engine.rebuild(&[("openai_prod".to_string(), SecretString::from(raw_secret))]);
+
+        let b64 = STANDARD.encode(raw_secret.as_bytes());
+        let b64_url = URL_SAFE_NO_PAD.encode(raw_secret.as_bytes());
+        let pct = utf8_percent_encode(raw_secret, NON_ALPHANUMERIC).to_string();
+        let json_val = serde_json::to_string(raw_secret).unwrap();
+        let json_inner = &json_val[1..json_val.len() - 1];
+
+        let payload = format!(
+            "hello world! raw={raw_secret} b64={b64} url64={b64_url} pct={pct} json={json_inner} safe=ok"
+        );
+        let (scrubbed, report) = engine.scrub_text(&payload);
+
+        assert!(!scrubbed.contains(raw_secret));
+        assert!(!scrubbed.contains(&b64));
+        assert!(!scrubbed.contains(&b64_url));
+        assert!(!scrubbed.contains(&pct));
+        assert!(!scrubbed.contains(json_inner));
+        assert!(scrubbed.contains("hello world!"));
+        assert!(scrubbed.contains("safe=ok"));
+        assert_eq!(report.total_redactions, 5);
+        assert_eq!(report.handles.get("openai_prod"), Some(&5));
+    }
+}

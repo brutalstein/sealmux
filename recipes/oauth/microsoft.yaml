@@ -1,0 +1,16 @@
+provider: microsoft
+display_name: Microsoft Identity Platform v2.0
+authorize_url: https://login.microsoftonline.com/common/oauth2/v2.0/authorize
+token_url: https://login.microsoftonline.com/common/oauth2/v2.0/token
+pkce_required: true
+default_scopes:
+  - openid
+  - profile
+  - email
+  - offline_access
+  - https://graph.microsoft.com/User.Read
+allowed_domains:
+  - graph.microsoft.com
+  - outlook.office365.com
+  - login.microsoftonline.com
+extra_auth_params: {}

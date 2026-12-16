@@ -1,0 +1,10 @@
+provider: notion
+display_name: Notion Public OAuth
+authorize_url: https://api.notion.com/v1/oauth/authorize
+token_url: https://api.notion.com/v1/oauth/token
+pkce_required: false
+default_scopes: []
+allowed_domains:
+  - api.notion.com
+extra_auth_params:
+  owner: user

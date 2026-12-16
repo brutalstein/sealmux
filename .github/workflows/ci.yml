@@ -1,0 +1,92 @@
+name: SealMux CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  frontend-and-sidecar:
+    name: Web UI & Sidecar (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            web-ui/package-lock.json
+            sidecar-browser/package-lock.json
+
+      - name: Check & build web-ui
+        working-directory: web-ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Check & build sidecar-browser
+        working-directory: sidecar-browser
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+
+  rust-workspace:
+    name: Rust Workspace (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build web-ui assets for rust-embed
+        working-directory: web-ui
+        run: |
+          npm ci
+          npm run build
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test full workspace (unit, integration, red-team, e2e smoke)
+        run: cargo test --workspace
+
+      - name: Build release binary
+        run: cargo build --release -p sealmux-cli --bin sealmux
+
+      - name: Verify release binary doctor smoke check
+        shell: bash
+        run: |
+          TMP_VAULT="$(mktemp -d)"
+          BIN="./target/release/sealmux"
+          [ -f "./target/release/sealmux.exe" ] && BIN="./target/release/sealmux.exe"
+          SEALMUX_HOME="$TMP_VAULT" "$BIN" --version
+          SEALMUX_HOME="$TMP_VAULT" "$BIN" init --headless --no-service --json
+          SEALMUX_HOME="$TMP_VAULT" "$BIN" doctor --json

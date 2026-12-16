@@ -1,0 +1,190 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/sealmux-core",
+    "crates/sealmux-policy",
+    "crates/sealmux-importers",
+    "crates/sealmux-lifecycle",
+    "crates/sealmux-proxy",
+    "crates/sealmux-mcp",
+    "crates/sealmux-connectors",
+    "crates/sealmux-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+repository = "https://github.com/sealmux/sealmux"
+authors = ["SealMux contributors"]
+
+[workspace.dependencies]
+sealmux-core = { path = "crates/sealmux-core", version = "0.1.0" }
+sealmux-policy = { path = "crates/sealmux-policy", version = "0.1.0" }
+sealmux-importers = { path = "crates/sealmux-importers", version = "0.1.0" }
+sealmux-lifecycle = { path = "crates/sealmux-lifecycle", version = "0.1.0" }
+sealmux-proxy = { path = "crates/sealmux-proxy", version = "0.1.0" }
+sealmux-mcp = { path = "crates/sealmux-mcp", version = "0.1.0" }
+sealmux-connectors = { path = "crates/sealmux-connectors", version = "0.1.0" }
+sealmux-cli = { path = "crates/sealmux-cli", version = "0.1.0" }
+
+anyhow = "1.0.105"
+thiserror = "2.0.21"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_norway = "0.9.42"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2.6"
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros", "serde"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-util = "0.7.20"
+futures = "0.3.34"
+bytes = "1.12.2"
+regex = "1.13.2"
+hex = "0.4.3"
+base64 = "0.23.1"
+data-encoding = "2.11.1"
+percent-encoding = "2.3.2"
+url = "2.5.9"
+idna = "1.1.0"
+globset = "0.4.22"
+async-trait = "0.1.92"
+dirs = "7.0.0"
+tempfile = "3.27.0"
+which = "8.0.7"
+
+# crypto & secrets
+chacha20poly1305 = "0.11.0"
+argon2 = "0.6.0"
+sha2 = "0.11.3"
+hmac = "0.13.0"
+subtle = "2.6.1"
+getrandom = "0.4.4"
+rand = "0.10.5"
+secrecy = "0.10.3"
+zeroize = { version = "1.9.2", features = ["derive"] }
+region = "4.0.2"
+zstd = "0.14.5"
+machine-uid = "0.6.0"
+keyring = "4.2.0"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
+
+# policy
+aho-corasick = "1.1.5"
+arc-swap = "1.9.5"
+
+# importers
+csv = "1.4.0"
+
+# network
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pki-types = "1.16.0"
+rustls-pemfile = "2.2.0"
+rustls-native-certs = "0.8.5"
+webpki-roots = "1.0.12"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+hyper = { version = "1.13.1", features = ["full"] }
+hyper-util = { version = "0.1.22", features = ["full"] }
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["ring", "http1", "http2", "tls12", "logging", "native-tokio", "webpki-tokio"] }
+http = "1.6.0"
+http-body-util = "0.1.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "json", "form", "charset"] }
+hudsucker = { version = "0.25.0", default-features = false, features = ["decoder", "rcgen-ca", "rustls-client"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
+axum = { version = "0.8.9", features = ["macros"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["set-header"] }
+
+# lifecycle
+totp-rs = { version = "6.0.0", features = ["otpauth"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname"] }
+async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
+mail-parser = "0.11.9"
+
+# mcp
+rmcp = { version = "3.15.0", features = ["server", "macros", "schemars", "transport-io", "transport-streamable-http-server", "client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+schemars = "1.2.3"
+
+# connectors
+toml_edit = "0.25.21"
+jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
+
+# cli
+clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
+rust-embed = { version = "8.14.0", features = ["debug-embed", "interpolate-folder-path", "mime-guess"] }
+
+[package]
+name = "sealmux-suite"
+description = "Workspace-level integration, red-team and end-to-end test suites for SealMux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "tests/support/lib.rs"
+test = false
+doctest = false
+
+[dependencies]
+sealmux-core.workspace = true
+sealmux-policy.workspace = true
+sealmux-importers.workspace = true
+sealmux-lifecycle.workspace = true
+sealmux-proxy.workspace = true
+sealmux-mcp.workspace = true
+sealmux-connectors.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
+hyper.workspace = true
+http.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+bytes.workspace = true
+tempfile.workspace = true
+secrecy.workspace = true
+
+[dev-dependencies]
+sealmux-cli.workspace = true
+reqwest.workspace = true
+base64.workspace = true
+percent-encoding.workspace = true
+sha2.workspace = true
+hex.workspace = true
+time.workspace = true
+url.workspace = true
+axum.workspace = true
+futures.workspace = true
+rmcp.workspace = true
+serde.workspace = true
+tokio-util.workspace = true
+
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.ring]
+opt-level = 3
+[profile.dev.package.zstd-sys]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+

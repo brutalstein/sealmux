@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --color-vault-obsidian: #0f1115;
+  --color-vault-panel: #171a20;
+  --color-vault-elevated: #1e232b;
+  --color-vault-recess: #111318;
+  --color-vault-hairline: #282d36;
+  --color-vault-hairline-strong: #3a414e;
+  --color-vault-ink: #eef1f6;
+  --color-vault-muted: #9aa3b2;
+  --color-vault-dim: #8c96a8;
+
+  --color-signal-amber: #e5a93c;
+  --color-signal-amber-hover: #f0b94f;
+  --color-signal-amber-dim: #a8761f;
+  --color-signal-ok: #34c38f;
+  --color-signal-warn: #f0b429;
+  --color-signal-deny: #ef4444;
+  --color-signal-deny-text: #fca5a5;
+  --color-signal-deny-solid: #b91c1c;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-vault-obsidian);
+    color: var(--color-vault-ink);
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-signal-amber);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,22 @@
+name: generic-form-mail-otp
+description: Username and password form followed by a one-time code delivered via email
+logged_out:
+  url_regex: "/login"
+  selector: "form#login"
+  status_codes: [401, 403]
+logged_in:
+  selector: "[data-testid=dashboard]"
+  url_regex: "/dashboard"
+steps:
+  - goto: "{{login_url}}"
+  - fill_username: "#username"
+  - fill_password: "#password"
+  - click: "button[type=submit]"
+  - wait_for_selector: "#code"
+  - fill_mail_otp:
+      selector: "#code"
+      sender_contains: "no-reply@example.com"
+      subject_contains: "code"
+      max_age_secs: 300
+  - click: "#verify"
+  - assert_logged_in: {}

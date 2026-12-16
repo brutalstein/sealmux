@@ -1,0 +1,31 @@
+[package]
+name = "sealmux-mcp"
+description = "Universal Zero-Exposure MCP server over stdio and Streamable HTTP using rmcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sealmux-core.workspace = true
+sealmux-policy.workspace = true
+sealmux-lifecycle.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+rmcp.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+axum.workspace = true
+http.workspace = true
+bytes.workspace = true
+tower.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+webpki-roots.workspace = true
+secrecy.workspace = true
+time.workspace = true
+url.workspace = true

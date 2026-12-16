@@ -1,0 +1,25 @@
+[package]
+name = "sealmux-connectors"
+description = "Auto-discovery, comment-preserving safe config patching, atomic rollback and WSL2 bridge for AI coding agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sealmux-core.workspace = true
+sealmux-policy.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml_edit.workspace = true
+jsonc-parser.workspace = true
+dirs.workspace = true
+tracing.workspace = true
+time.workspace = true
+tempfile.workspace = true
+secrecy.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

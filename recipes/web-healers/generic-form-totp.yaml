@@ -1,0 +1,18 @@
+name: generic-form-totp
+description: Username and password form followed by a TOTP verification prompt
+logged_out:
+  url_regex: "/login"
+  selector: "form#login"
+  status_codes: [401, 403]
+logged_in:
+  selector: "[data-testid=dashboard]"
+  url_regex: "/dashboard"
+steps:
+  - goto: "{{login_url}}"
+  - fill_username: "#username"
+  - fill_password: "#password"
+  - click: "button[type=submit]"
+  - wait_for_selector: "#totp"
+  - fill_totp: "#totp"
+  - click: "#verify"
+  - assert_logged_in: {}

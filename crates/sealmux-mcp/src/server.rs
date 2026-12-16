@@ -1,0 +1,951 @@
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use sealmux_core::{AuditDecision, NewAuditEvent, SessionStatus, VaultRepository};
+use sealmux_lifecycle::{
+    BrowserActionParams, BrowserSidecarCoordinator, MailEngine, OAuthRefresher,
+};
+use sealmux_policy::{
+    AuthenticatedAgent, DlpEngine, DlpScrubber, DomainPolicy, KillSwitch, PolicyError,
+    extract_placeholders, ssrf_block_reason, substitute_placeholders,
+};
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::error::McpServerError;
+
+/// Shared services backing [`SealMuxMcpServer`].
+pub struct McpAppContext {
+    /// Encrypted vault backend.
+    pub vault: Arc<dyn VaultRepository>,
+    /// Multi-encoding DLP response scrubber.
+    pub dlp: DlpEngine,
+    /// Global kill-switch.
+    pub kill_switch: KillSwitch,
+    /// Domain-Lock + SSRF policy evaluator.
+    pub policy: DomainPolicy,
+    /// OAuth 2.0/2.1 proactive token refresher.
+    pub oauth: Arc<OAuthRefresher>,
+    /// Zero-exposure IMAP/SMTP + OTP mail engine.
+    pub mail: Arc<MailEngine>,
+    /// Isolated Playwright browser sidecar coordinator.
+    pub browser: Arc<BrowserSidecarCoordinator>,
+    /// Direct HTTP client (`no_proxy` + `rustls`) used for `smx_http_request` / `smx_oauth_request`.
+    pub http: reqwest::Client,
+}
+
+impl McpAppContext {
+    /// Build a default `reqwest::Client` configured with `no_proxy()`, `webpki-roots`, and optional DER root CAs.
+    pub fn build_direct_http_client(
+        extra_root_ders: Vec<Vec<u8>>,
+    ) -> crate::error::Result<reqwest::Client> {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let mut store = rustls::RootCertStore::empty();
+        store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        for der in extra_root_ders {
+            store
+                .add(rustls::pki_types::CertificateDer::from(der))
+                .map_err(|e| {
+                    McpServerError::Transport(format!("invalid extra root CA cert: {e}"))
+                })?;
+        }
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let tls_cfg = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| McpServerError::Transport(format!("rustls protocol config error: {e}")))?
+            .with_root_certificates(store)
+            .with_no_client_auth();
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(30))
+            .use_preconfigured_tls(tls_cfg)
+            .build()?;
+        Ok(client)
+    }
+}
+
+/// Zero-exposure SealMux MCP Server exposing strictly 9 capability-scoped tools.
+#[derive(Clone)]
+pub struct SealMuxMcpServer {
+    ctx: Arc<McpAppContext>,
+    stdio_agent: Option<AuthenticatedAgent>,
+    tool_router: ToolRouter<Self>,
+}
+
+/// Parameters for `smx_list_handles`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ListHandlesParams {
+    /// Optional credential kind filter (`api_key`, `oauth2`, `mail_account`, `web_session`, etc.).
+    pub kind: Option<String>,
+    /// Optional tag filter.
+    pub tag: Option<String>,
+}
+
+/// Parameters for `smx_http_request`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HttpRequestParams {
+    /// HTTP method: `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`.
+    pub method: String,
+    /// Full target URL (`http://` or `https://`).
+    pub url: String,
+    /// Optional request headers (may contain `{{smx:<handle>}}` placeholders).
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    /// Optional UTF-8 request body (may contain `{{smx:<handle>}}` placeholders).
+    pub body: Option<String>,
+    /// Optional request timeout in milliseconds.
+    pub timeout_ms: Option<u64>,
+}
+
+/// Parameters for `smx_oauth_request`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OAuthRequestParams {
+    /// Vault handle of an `oauth2` credential.
+    pub handle: String,
+    /// HTTP method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`).
+    pub method: String,
+    /// Full target URL.
+    pub url: String,
+    /// Optional extra headers (`Authorization: Bearer ...` is injected automatically).
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    /// Optional UTF-8 request body.
+    pub body: Option<String>,
+}
+
+/// Parameters for `smx_mail_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MailListParams {
+    /// Mail account handle.
+    pub handle: String,
+    /// Mailbox folder (defaults to `INBOX`).
+    pub folder: Option<String>,
+    /// Optional substring query.
+    pub query: Option<String>,
+    /// Maximum messages to list.
+    pub limit: Option<usize>,
+}
+
+/// Parameters for `smx_mail_read`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MailReadParams {
+    /// Mail account handle.
+    pub handle: String,
+    /// Message UID.
+    pub uid: String,
+    /// Mailbox folder (defaults to `INBOX`).
+    pub folder: Option<String>,
+}
+
+/// Parameters for `smx_mail_send`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MailSendParams {
+    /// Mail account handle.
+    pub handle: String,
+    /// Recipient email addresses.
+    pub to: Vec<String>,
+    /// Email subject.
+    pub subject: String,
+    /// Email plaintext body.
+    pub body: String,
+}
+
+/// Parameters for `smx_mail_extract_otp`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MailExtractOtpParams {
+    /// Mail account handle.
+    pub handle: String,
+    /// Optional sender substring filter.
+    pub sender_contains: Option<String>,
+    /// Optional subject substring filter.
+    pub subject_contains: Option<String>,
+    /// Maximum message age in seconds.
+    pub max_age_secs: Option<i64>,
+}
+
+/// Parameters for `smx_browser_action`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BrowserToolParams {
+    /// Web session credential handle.
+    pub handle: String,
+    /// Action: `navigate`, `extract_text`, `click`, `fill`, `eval_selector`, or `screenshot`.
+    pub action: String,
+    /// Target URL (validated against `allowed_domains`).
+    pub url: Option<String>,
+    /// Optional CSS selector.
+    pub selector: Option<String>,
+    /// Optional fill value.
+    pub value: Option<String>,
+    /// Automatically execute non-LLM recipe self-healing if logged out (defaults to `true`).
+    pub auto_heal: Option<bool>,
+}
+
+/// Parameters for `smx_session_health`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct SessionHealthParams {
+    /// Optional credential handle filter.
+    pub handle: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct HandleSummaryOut {
+    handle: String,
+    kind: String,
+    allowed_domains: Vec<String>,
+    session_status: Option<String>,
+    expires_at: Option<String>,
+    tags: Vec<String>,
+}
+
+#[tool_router]
+impl SealMuxMcpServer {
+    /// Construct a server instance (`stdio_agent` is provided only for `stdio` sessions; HTTP
+    /// requests extract their verified [`AuthenticatedAgent`] from HTTP request extensions).
+    pub fn new(ctx: Arc<McpAppContext>, stdio_agent: Option<AuthenticatedAgent>) -> Self {
+        Self {
+            ctx,
+            stdio_agent,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    fn resolve_agent(
+        &self,
+        req_ctx: &RequestContext<RoleServer>,
+    ) -> std::result::Result<AuthenticatedAgent, ErrorData> {
+        if let Some(parts) = req_ctx.extensions.get::<http::request::Parts>()
+            && let Some(agent) = parts.extensions.get::<AuthenticatedAgent>()
+        {
+            return Ok(agent.clone());
+        }
+        if let Some(agent) = &self.stdio_agent {
+            return Ok(agent.clone());
+        }
+        Err(ErrorData::invalid_request(
+            "missing authenticated SealMux agent identity",
+            None,
+        ))
+    }
+
+    fn authorize_tool(
+        &self,
+        req_ctx: &RequestContext<RoleServer>,
+        tool_name: &str,
+        handle: Option<&str>,
+    ) -> std::result::Result<AuthenticatedAgent, ErrorData> {
+        if self.ctx.kill_switch.is_active() {
+            self.audit(
+                "mcp",
+                tool_name,
+                handle.map(str::to_string),
+                None,
+                AuditDecision::Deny,
+                "SEALMUX_KILL_SWITCH_ACTIVE",
+            );
+            return Err(ErrorData::invalid_request(
+                "SEALMUX_KILL_SWITCH_ACTIVE: emergency kill-switch is engaged",
+                Some(json!({ "code": "SEALMUX_KILL_SWITCH_ACTIVE" })),
+            ));
+        }
+
+        let agent = self.resolve_agent(req_ctx)?;
+        if let Err(err) = agent.allows_tool(tool_name) {
+            self.audit(
+                &agent.record.agent_name,
+                tool_name,
+                handle.map(str::to_string),
+                None,
+                AuditDecision::Deny,
+                err.to_string(),
+            );
+            return Err(ErrorData::invalid_request(err.to_string(), None));
+        }
+
+        if let Some(h) = handle
+            && let Err(err) = agent.allows_handle(h)
+        {
+            self.audit(
+                &agent.record.agent_name,
+                tool_name,
+                Some(h.to_string()),
+                None,
+                AuditDecision::Deny,
+                err.to_string(),
+            );
+            return Err(ErrorData::invalid_request(err.to_string(), None));
+        }
+
+        Ok(agent)
+    }
+
+    fn audit(
+        &self,
+        agent_name: &str,
+        action: &str,
+        handle: Option<String>,
+        target_host: Option<String>,
+        decision: AuditDecision,
+        reason: impl Into<String>,
+    ) {
+        let _ = self.ctx.vault.append_audit(NewAuditEvent {
+            agent_name: agent_name.to_string(),
+            action: action.to_string(),
+            handle,
+            target_host,
+            decision,
+            reason: reason.into(),
+        });
+    }
+
+    fn scrubbed_json_result(&self, val: serde_json::Value) -> CallToolResult {
+        let serialized = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
+        let (scrubbed, _) = self.ctx.dlp.scrub_text(&serialized);
+        let parsed: serde_json::Value = serde_json::from_str(&scrubbed).unwrap_or(val);
+        CallToolResult::structured(parsed)
+    }
+
+    /// List accessible credential handles and non-secret metadata (zero secret values).
+    #[tool(
+        description = "List credential handles, kinds, allowed domains, and session statuses without exposing any secret values"
+    )]
+    pub async fn smx_list_handles(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<ListHandlesParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_list_handles", None)?;
+        let creds = self
+            .ctx
+            .vault
+            .list_credentials()
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let sessions = self
+            .ctx
+            .vault
+            .list_sessions()
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let sess_map: HashMap<String, (SessionStatus, Option<String>)> = sessions
+            .into_iter()
+            .map(|(_, _, s)| (s.credential_id, (s.status, s.expires_at)))
+            .collect();
+
+        let mut items = Vec::new();
+        for c in creds {
+            if agent.allows_handle(&c.handle).is_err() {
+                continue;
+            }
+            if let Some(ref k) = params.kind
+                && !c.kind.as_str().eq_ignore_ascii_case(k.trim())
+            {
+                continue;
+            }
+            if let Some(ref t) = params.tag
+                && !c.tags.iter().any(|tag| tag == t)
+            {
+                continue;
+            }
+            let (session_status, expires_at) = match sess_map.get(&c.id) {
+                Some((st, exp)) => (Some(st.as_str().to_string()), exp.clone()),
+                None => (None, None),
+            };
+            items.push(HandleSummaryOut {
+                handle: c.handle,
+                kind: c.kind.as_str().to_string(),
+                allowed_domains: c.allowed_domains,
+                session_status,
+                expires_at,
+                tags: c.tags,
+            });
+        }
+
+        self.audit(
+            &agent.record.agent_name,
+            "smx_list_handles",
+            None,
+            None,
+            AuditDecision::Allow,
+            format!("returned {} handle(s)", items.len()),
+        );
+        Ok(self.scrubbed_json_result(json!({ "handles": items })))
+    }
+
+    /// Execute an outbound HTTP request with Domain-Locked placeholder injection and response DLP scrubbing.
+    #[tool(
+        description = "Execute an HTTP request resolving {{smx:<handle>}} placeholders strictly after Domain-Lock + SSRF checks and DLP-scrubbing responses"
+    )]
+    pub async fn smx_http_request(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<HttpRequestParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_http_request", None)?;
+
+        let method =
+            reqwest::Method::from_bytes(params.method.trim().to_ascii_uppercase().as_bytes())
+                .map_err(|_| ErrorData::invalid_params("unsupported HTTP method", None))?;
+
+        let mut refs = extract_placeholders(&params.url);
+        for v in params.headers.values() {
+            refs.extend(extract_placeholders(v));
+        }
+        if let Some(ref body) = params.body {
+            refs.extend(extract_placeholders(body));
+        }
+
+        let mut unique_handles = BTreeSet::new();
+        for r in &refs {
+            unique_handles.insert(r.handle.clone());
+        }
+
+        let parsed_url = url::Url::parse(&params.url)
+            .map_err(|e| ErrorData::invalid_params(format!("invalid URL: {e}"), None))?;
+        let target_host = parsed_url
+            .host_str()
+            .and_then(|h| sealmux_policy::normalize_host(h).ok());
+
+        // Enforce SSRF guard even for credential-less requests
+        if let Some(ref h) = target_host
+            && let Some(reason) = ssrf_block_reason(h, self.ctx.policy.allow_loopback_for_tests)
+        {
+            self.audit(
+                &agent.record.agent_name,
+                "smx_http_request",
+                unique_handles.iter().next().cloned(),
+                Some(h.clone()),
+                AuditDecision::Deny,
+                reason,
+            );
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                json!({ "error": "sealmux_policy_denied", "reason": reason }).to_string(),
+            )]));
+        }
+
+        let mut resolved = HashMap::new();
+        for handle in &unique_handles {
+            if let Err(err) = agent.allows_handle(handle) {
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_http_request",
+                    Some(handle.clone()),
+                    target_host.clone(),
+                    AuditDecision::Deny,
+                    err.to_string(),
+                );
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    json!({ "error": "sealmux_policy_denied", "handle": handle, "reason": err.to_string() })
+                        .to_string(),
+                )]));
+            }
+
+            let cred = match self.ctx.vault.get_credential_by_handle(handle) {
+                Ok(Some(c)) => c,
+                Ok(None) => {
+                    let reason = format!("credential handle '{handle}' not found");
+                    self.audit(
+                        &agent.record.agent_name,
+                        "smx_http_request",
+                        Some(handle.clone()),
+                        target_host.clone(),
+                        AuditDecision::Deny,
+                        &reason,
+                    );
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(
+                        json!({ "error": "sealmux_policy_denied", "handle": handle, "reason": reason })
+                            .to_string(),
+                    )]));
+                }
+                Err(e) => return Err(ErrorData::internal_error(e.to_string(), None)),
+            };
+
+            if let Err(err) = self.ctx.policy.evaluate_url(
+                handle,
+                &params.url,
+                method.as_str(),
+                &cred.meta.allowed_domains,
+                &cred.meta.injection_policy,
+            ) {
+                let reason = err.to_string();
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_http_request",
+                    Some(handle.clone()),
+                    target_host.clone(),
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    json!({ "error": "sealmux_policy_denied", "handle": handle, "reason": reason })
+                        .to_string(),
+                )]));
+            }
+
+            resolved.insert(handle.clone(), cred);
+        }
+
+        let resolve_fn =
+            |handle: &str, field: Option<&str>| -> sealmux_policy::Result<SecretString> {
+                let cred = resolved
+                    .get(handle)
+                    .ok_or_else(|| PolicyError::Credential(format!("missing handle '{handle}'")))?;
+                cred.payload().resolve_field(field).ok_or_else(|| {
+                    PolicyError::Credential(format!(
+                        "handle '{handle}' has no field '{}'",
+                        field.unwrap_or("default")
+                    ))
+                })
+            };
+
+        let final_url = substitute_placeholders(&params.url, resolve_fn)
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+
+        let mut req_builder = self.ctx.http.request(method, final_url.as_str());
+        if let Some(ms) = params.timeout_ms {
+            req_builder = req_builder.timeout(Duration::from_millis(ms.clamp(100, 120_000)));
+        }
+
+        for (k, v) in &params.headers {
+            let substituted = substitute_placeholders(v, resolve_fn)
+                .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+            req_builder = req_builder.header(k.as_str(), substituted.as_str());
+        }
+
+        if let Some(ref b) = params.body {
+            let substituted = substitute_placeholders(b, resolve_fn)
+                .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+            req_builder = req_builder.body(substituted.to_string());
+        }
+
+        let resp = req_builder.send().await.map_err(|e| {
+            ErrorData::internal_error(format!("upstream request failed: {e}"), None)
+        })?;
+
+        let status = resp.status().as_u16();
+        let mut resp_headers = HashMap::new();
+        let mut total_scrub_report = sealmux_policy::ScrubReport::default();
+
+        for (k, v) in resp.headers() {
+            if let Ok(s) = v.to_str() {
+                let (scrubbed, rep) = self.ctx.dlp.scrub_text(s);
+                total_scrub_report.merge(rep);
+                resp_headers.insert(k.to_string(), scrubbed);
+            }
+        }
+
+        let body_text = resp.text().await.unwrap_or_default();
+        let (scrubbed_body, body_rep) = self.ctx.dlp.scrub_text(&body_text);
+        total_scrub_report.merge(body_rep);
+
+        let decision = if total_scrub_report.was_scrubbed() {
+            AuditDecision::Scrubbed
+        } else {
+            AuditDecision::Allow
+        };
+        let handles_str = if unique_handles.is_empty() {
+            None
+        } else {
+            Some(unique_handles.into_iter().collect::<Vec<_>>().join(","))
+        };
+        self.audit(
+            &agent.record.agent_name,
+            "smx_http_request",
+            handles_str,
+            target_host,
+            decision,
+            format!(
+                "status={status} scrubbed={}",
+                total_scrub_report.total_redactions
+            ),
+        );
+
+        Ok(CallToolResult::structured(json!({
+            "status": status,
+            "headers": resp_headers,
+            "body": scrubbed_body,
+            "scrubbed_count": total_scrub_report.total_redactions,
+        })))
+    }
+
+    /// Execute an OAuth-authenticated HTTP request using a managed `oauth2` handle.
+    #[tool(
+        description = "Execute an HTTP request authenticated with a managed OAuth 2.0/2.1 handle (automatically refreshing via single-flight lock when near expiry)"
+    )]
+    pub async fn smx_oauth_request(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<OAuthRequestParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_oauth_request", Some(&params.handle))?;
+
+        let cred = self
+            .ctx
+            .vault
+            .get_credential_by_handle(&params.handle)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+            .ok_or_else(|| {
+                ErrorData::invalid_params(format!("handle '{}' not found", params.handle), None)
+            })?;
+
+        let target = match self.ctx.policy.evaluate_url(
+            &params.handle,
+            &params.url,
+            &params.method,
+            &cred.meta.allowed_domains,
+            &cred.meta.injection_policy,
+        ) {
+            Ok(v) => v,
+            Err(err) => {
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_oauth_request",
+                    Some(params.handle.clone()),
+                    url::Url::parse(&params.url)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_string)),
+                    AuditDecision::Deny,
+                    err.to_string(),
+                );
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    json!({ "error": "sealmux_policy_denied", "handle": params.handle, "reason": err.to_string() })
+                        .to_string(),
+                )]));
+            }
+        };
+
+        let access_token = match self
+            .ctx
+            .oauth
+            .ensure_fresh_access_token(&params.handle, false)
+            .await
+        {
+            Ok(t) => t,
+            Err(e) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    json!({ "error": "oauth_refresh_failed", "handle": params.handle, "reason": e.to_string() })
+                        .to_string(),
+                )]));
+            }
+        };
+
+        let method =
+            reqwest::Method::from_bytes(params.method.trim().to_ascii_uppercase().as_bytes())
+                .map_err(|_| ErrorData::invalid_params("unsupported HTTP method", None))?;
+        let mut builder = self
+            .ctx
+            .http
+            .request(method, &params.url)
+            .header("Authorization", format!("Bearer {}", access_token.as_str()));
+
+        for (k, v) in &params.headers {
+            if !k.eq_ignore_ascii_case("authorization") {
+                builder = builder.header(k.as_str(), v.as_str());
+            }
+        }
+        if let Some(ref b) = params.body {
+            builder = builder.body(b.clone());
+        }
+
+        let resp = builder.send().await.map_err(|e| {
+            ErrorData::internal_error(format!("upstream request failed: {e}"), None)
+        })?;
+
+        let status = resp.status().as_u16();
+        let mut resp_headers = HashMap::new();
+        let mut total_scrub = sealmux_policy::ScrubReport::default();
+        for (k, v) in resp.headers() {
+            if let Ok(s) = v.to_str() {
+                let (scrubbed, rep) = self.ctx.dlp.scrub_text(s);
+                total_scrub.merge(rep);
+                resp_headers.insert(k.to_string(), scrubbed);
+            }
+        }
+        let raw_body = resp.text().await.unwrap_or_default();
+        let (scrubbed_body, body_rep) = self.ctx.dlp.scrub_text(&raw_body);
+        total_scrub.merge(body_rep);
+
+        self.audit(
+            &agent.record.agent_name,
+            "smx_oauth_request",
+            Some(params.handle),
+            Some(target.normalized_host),
+            if total_scrub.was_scrubbed() {
+                AuditDecision::Scrubbed
+            } else {
+                AuditDecision::Allow
+            },
+            format!("status={status} scrubbed={}", total_scrub.total_redactions),
+        );
+
+        Ok(CallToolResult::structured(json!({
+            "status": status,
+            "headers": resp_headers,
+            "body": scrubbed_body,
+            "scrubbed_count": total_scrub.total_redactions,
+        })))
+    }
+
+    /// List email message summaries for a managed `mail_account` handle (DLP-scrubbed).
+    #[tool(
+        description = "List recent emails for a mail_account handle without exposing IMAP/SMTP credentials or OAuth tokens"
+    )]
+    pub async fn smx_mail_list(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<MailListParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_mail_list", Some(&params.handle))?;
+        match self
+            .ctx
+            .mail
+            .list_messages(
+                &agent.record.agent_name,
+                &params.handle,
+                params.folder.as_deref(),
+                params.query.as_deref(),
+                params.limit,
+            )
+            .await
+        {
+            Ok(messages) => Ok(self.scrubbed_json_result(json!({ "messages": messages }))),
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                e.to_string(),
+            )])),
+        }
+    }
+
+    /// Read a specific email by UID for a managed `mail_account` handle (DLP-scrubbed).
+    #[tool(
+        description = "Read an email message by UID for a mail_account handle without exposing credentials"
+    )]
+    pub async fn smx_mail_read(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<MailReadParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_mail_read", Some(&params.handle))?;
+        match self
+            .ctx
+            .mail
+            .read_message(
+                &agent.record.agent_name,
+                &params.handle,
+                &params.uid,
+                params.folder.as_deref(),
+            )
+            .await
+        {
+            Ok(msg) => Ok(self.scrubbed_json_result(serde_json::to_value(msg).unwrap_or_default())),
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                e.to_string(),
+            )])),
+        }
+    }
+
+    /// Send an email via a managed `mail_account` handle (strictly gated by `approval_tier`).
+    #[tool(
+        description = "Send an email through a managed mail_account handle (subject to credential approval_tier policy)"
+    )]
+    pub async fn smx_mail_send(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<MailSendParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_mail_send", Some(&params.handle))?;
+        match self
+            .ctx
+            .mail
+            .send_message(
+                &agent.record.agent_name,
+                &params.handle,
+                &params.to,
+                &params.subject,
+                &params.body,
+            )
+            .await
+        {
+            Ok(()) => Ok(CallToolResult::structured(json!({ "sent": true }))),
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                e.to_string(),
+            )])),
+        }
+    }
+
+    /// Extract a recent verification OTP code or magic link without exposing credentials or unrelated mail.
+    #[tool(
+        description = "Extract a 4-8 digit OTP code or verification link from recent emails matching optional sender/subject filters"
+    )]
+    pub async fn smx_mail_extract_otp(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<MailExtractOtpParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_mail_extract_otp", Some(&params.handle))?;
+        match self
+            .ctx
+            .mail
+            .extract_verification_code(
+                &agent.record.agent_name,
+                &params.handle,
+                params.sender_contains.as_deref(),
+                params.subject_contains.as_deref(),
+                params.max_age_secs,
+            )
+            .await
+        {
+            Ok(res) => Ok(self.scrubbed_json_result(serde_json::to_value(res).unwrap_or_default())),
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                e.to_string(),
+            )])),
+        }
+    }
+
+    /// Execute an authenticated browser action inside the isolated Playwright sidecar.
+    #[tool(
+        description = "Run a browser action (navigate, extract_text, click, fill, eval_selector, screenshot) using a persistent encrypted web session with zero-LLM auto-healing"
+    )]
+    pub async fn smx_browser_action(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<BrowserToolParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_browser_action", Some(&params.handle))?;
+        let action_params = BrowserActionParams {
+            action_type: params.action,
+            url: params.url,
+            selector: params.selector,
+            value: params.value,
+        };
+        match self
+            .ctx
+            .browser
+            .exec_action(
+                &agent.record.agent_name,
+                &params.handle,
+                action_params,
+                params.auto_heal.unwrap_or(true),
+            )
+            .await
+        {
+            Ok(outcome) => {
+                Ok(self.scrubbed_json_result(serde_json::to_value(outcome).unwrap_or_default()))
+            }
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                e.to_string(),
+            )])),
+        }
+    }
+
+    /// Report session health, expiry timestamps, refresh times, and human-action requirements.
+    #[tool(
+        description = "Inspect session health, expiry countdowns, last refresh/heartbeat timestamps, and needs_human state"
+    )]
+    pub async fn smx_session_health(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<SessionHealthParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent =
+            self.authorize_tool(&req_ctx, "smx_session_health", params.handle.as_deref())?;
+
+        let sessions = self
+            .ctx
+            .vault
+            .list_sessions()
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+
+        let mut out = Vec::new();
+        for (handle, kind, sess) in sessions {
+            if agent.allows_handle(&handle).is_err() {
+                continue;
+            }
+            if let Some(ref filter) = params.handle
+                && filter != &handle
+            {
+                continue;
+            }
+            out.push(json!({
+                "handle": handle,
+                "kind": kind.as_str(),
+                "status": sess.status.as_str(),
+                "expires_at": sess.expires_at,
+                "last_refreshed_at": sess.last_refreshed_at,
+                "last_heartbeat_at": sess.last_heartbeat_at,
+                "heartbeat_interval_secs": sess.heartbeat_interval_secs,
+                "recipe_name": sess.recipe_name,
+                "needs_human": sess.status == SessionStatus::NeedsHuman,
+                "last_error": sess.last_error,
+            }));
+        }
+
+        self.audit(
+            &agent.record.agent_name,
+            "smx_session_health",
+            params.handle,
+            None,
+            AuditDecision::Allow,
+            format!("returned {} session(s)", out.len()),
+        );
+        Ok(self.scrubbed_json_result(json!({ "sessions": out })))
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for SealMuxMcpServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(
+                "sealmux",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(
+                "SealMux Zero-Exposure Credential Broker. Secrets are never returned; use {{smx:<handle>}} placeholders or handle-scoped mail/oauth/browser tools.",
+            )
+    }
+}
+
+/// Serve the MCP protocol over stdio (`stdin`/`stdout`), keeping `stdout` strictly JSON-RPC pure.
+pub async fn run_stdio_server(
+    ctx: Arc<McpAppContext>,
+    agent: AuthenticatedAgent,
+) -> crate::error::Result<()> {
+    let server = SealMuxMcpServer::new(ctx, Some(agent));
+    let running = rmcp::serve_server(server, rmcp::transport::stdio())
+        .await
+        .map_err(|e| McpServerError::Transport(format!("stdio server init failed: {e}")))?;
+    running
+        .waiting()
+        .await
+        .map_err(|e| McpServerError::Transport(format!("stdio server exited with error: {e}")))?;
+    Ok(())
+}
+
+/// Serve the MCP protocol over an arbitrary `AsyncRead + AsyncWrite` pair (for clean in-process tests).
+pub async fn serve_mcp_io<T>(
+    ctx: Arc<McpAppContext>,
+    agent: AuthenticatedAgent,
+    io: T,
+) -> crate::error::Result<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let server = SealMuxMcpServer::new(ctx, Some(agent));
+    let running = rmcp::serve_server(server, io)
+        .await
+        .map_err(|e| McpServerError::Transport(format!("io server init failed: {e}")))?;
+    running
+        .waiting()
+        .await
+        .map_err(|e| McpServerError::Transport(format!("io server exited with error: {e}")))?;
+    Ok(())
+}

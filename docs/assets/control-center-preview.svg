@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#090D16"/>
+      <stop offset="100%" stop-color="#0B111E"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Browser Frame -->
+  <rect width="1200" height="520" rx="16" fill="url(#bg)" stroke="#334155" stroke-width="1.5"/>
+  <!-- Browser Titlebar -->
+  <rect x="1" y="1" width="1198" height="42" rx="15" fill="#111827"/>
+  <line x1="1" y1="43" x2="1199" y2="43" stroke="#1E293B"/>
+  <circle cx="24" cy="22" r="6" fill="#EF4444"/>
+  <circle cx="44" cy="22" r="6" fill="#F59E0B"/>
+  <circle cx="64" cy="22" r="6" fill="#10B981"/>
+  <rect x="260" y="10" width="680" height="24" rx="6" fill="#090D16" stroke="#1E293B"/>
+  <text x="600" y="26" font-family="JetBrains Mono, monospace" font-size="12" fill="#94A3B8" text-anchor="middle">http://127.0.0.1:47821  —  SealMux Control Center (HttpOnly Cookie + CSRF Protected)</text>
+
+  <!-- Left Sidebar -->
+  <rect x="1" y="44" width="230" height="475" rx="0" fill="#0D1320"/>
+  <line x1="231" y1="44" x2="231" y2="519" stroke="#1E293B"/>
+  <text x="24" y="82" font-family="Inter, sans-serif" font-size="18" font-weight="800" fill="#F8FAFC">SealMux</text>
+  <text x="24" y="100" font-family="JetBrains Mono, monospace" font-size="11" fill="#34D399">sqlite+aead_envelope</text>
+
+  <rect x="14" y="122" width="202" height="36" rx="8" fill="#10B981" fill-opacity="0.18" stroke="#10B981" stroke-opacity="0.45"/>
+  <text x="30" y="145" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#34D399">1. Dashboard &amp; Panic</text>
+  <text x="30" y="182" font-family="Inter, sans-serif" font-size="13" fill="#CBD5E1">2. Credentials &amp; Importer</text>
+  <text x="30" y="218" font-family="Inter, sans-serif" font-size="13" fill="#CBD5E1">3. AI Agents (8 Targets)</text>
+  <text x="30" y="254" font-family="Inter, sans-serif" font-size="13" fill="#CBD5E1">4. Sessions &amp; Browser</text>
+  <text x="30" y="290" font-family="Inter, sans-serif" font-size="13" fill="#CBD5E1">5. Audit Log &amp; DLP</text>
+
+  <rect x="14" y="444" width="202" height="54" rx="10" fill="#1F1215" stroke="#991B1B"/>
+  <text x="115" y="467" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#FCA5A5" text-anchor="middle">EMERGENCY KILL-SWITCH</text>
+  <text x="115" y="485" font-family="Inter, sans-serif" font-size="11" fill="#94A3B8" text-anchor="middle">Ready (503 Lock Armed)</text>
+
+  <!-- Main Workspace Top Bar -->
+  <text x="260" y="84" font-family="Inter, sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">Vault Telemetry &amp; Zero-Exposure Controls</text>
+  <rect x="975" y="64" width="196" height="32" rx="8" fill="#DC2626"/>
+  <text x="1073" y="85" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">ENGAGE KILL-SWITCH</text>
+
+  <!-- 4 Metric Cards -->
+  <g transform="translate(260, 112)">
+    <rect x="0" y="0" width="218" height="92" rx="12" fill="#111827" stroke="#1E293B"/>
+    <text x="16" y="28" font-family="Inter, sans-serif" font-size="12" fill="#94A3B8">VAULT STATE</text>
+    <text x="16" y="58" font-family="Inter, sans-serif" font-size="22" font-weight="700" fill="#34D399">Auto-Unsealed</text>
+    <text x="16" y="79" font-family="JetBrains Mono, monospace" font-size="11" fill="#64748B">os-keyring / 0600 fallback</text>
+
+    <rect x="232" y="0" width="218" height="92" rx="12" fill="#111827" stroke="#1E293B"/>
+    <text x="248" y="28" font-family="Inter, sans-serif" font-size="12" fill="#94A3B8">AI AGENTS</text>
+    <text x="248" y="58" font-family="Inter, sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">6 / 8 Wired</text>
+    <text x="248" y="79" font-family="JetBrains Mono, monospace" font-size="11" fill="#22D3EE">Scoped tokens active</text>
+
+    <rect x="464" y="0" width="218" height="92" rx="12" fill="#111827" stroke="#1E293B"/>
+    <text x="480" y="28" font-family="Inter, sans-serif" font-size="12" fill="#94A3B8">PERSISTENT SESSIONS</text>
+    <text x="480" y="58" font-family="Inter, sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">100% Healthy</text>
+    <text x="480" y="79" font-family="JetBrains Mono, monospace" font-size="11" fill="#34D399">Proactive refresh @ 75%</text>
+
+    <rect x="696" y="0" width="218" height="92" rx="12" fill="#111827" stroke="#1E293B"/>
+    <text x="712" y="28" font-family="Inter, sans-serif" font-size="12" fill="#94A3B8">AUDIT HASH CHAIN</text>
+    <text x="712" y="58" font-family="Inter, sans-serif" font-size="22" font-weight="700" fill="#A78BFA">Chain Valid</text>
+    <text x="712" y="79" font-family="JetBrains Mono, monospace" font-size="11" fill="#64748B">SHA-256 GENESIS verified</text>
+  </g>
+
+  <!-- Agent Cards Row -->
+  <g transform="translate(260, 224)">
+    <rect width="914" height="126" rx="12" fill="#111827" stroke="#1E293B"/>
+    <text x="18" y="28" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">Connected AI Agent Multiplexer</text>
+
+    <rect x="18" y="44" width="210" height="66" rx="8" fill="#0B1320" stroke="#047857"/>
+    <text x="30" y="66" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Claude Code</text>
+    <text x="30" y="84" font-family="JetBrains Mono, monospace" font-size="11" fill="#34D399">HTTP MCP  smx_8a3f...</text>
+    <text x="30" y="100" font-family="Inter, sans-serif" font-size="10.5" fill="#94A3B8">~/.claude.json (.bak saved)</text>
+
+    <rect x="240" y="44" width="210" height="66" rx="8" fill="#0B1320" stroke="#047857"/>
+    <text x="252" y="66" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">OpenCode (JSONC)</text>
+    <text x="252" y="84" font-family="JetBrains Mono, monospace" font-size="11" fill="#34D399">Remote MCP  Comments kept</text>
+    <text x="252" y="100" font-family="Inter, sans-serif" font-size="10.5" fill="#94A3B8">opencode.jsonc</text>
+
+    <rect x="462" y="44" width="210" height="66" rx="8" fill="#0B1320" stroke="#047857"/>
+    <text x="474" y="66" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">OpenAI Codex CLI</text>
+    <text x="474" y="84" font-family="JetBrains Mono, monospace" font-size="11" fill="#34D399">TOML HTTP  # comments kept</text>
+    <text x="474" y="100" font-family="Inter, sans-serif" font-size="10.5" fill="#94A3B8">~/.codex/config.toml</text>
+
+    <rect x="684" y="44" width="212" height="66" rx="8" fill="#0B1320" stroke="#1E293B"/>
+    <text x="696" y="66" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">Cursor / Windsurf / VS Code</text>
+    <text x="696" y="84" font-family="JetBrains Mono, monospace" font-size="11" fill="#22D3EE">One-Click Rotate / Restore</text>
+    <text x="696" y="100" font-family="Inter, sans-serif" font-size="10.5" fill="#94A3B8">+ Claude Desktop &amp; n8n snippet</text>
+  </g>
+
+  <!-- Live Audit Stream Row -->
+  <g transform="translate(260, 368)">
+    <rect width="914" height="128" rx="12" fill="#111827" stroke="#1E293B"/>
+    <text x="18" y="28" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">Real-Time Audit Stream &amp; DLP Redaction Log</text>
+    <text x="18" y="54" font-family="JetBrains Mono, monospace" font-size="11.5" fill="#34D399">[#104 ALLOW]    claude-code -&gt; api.openai.com         smx_http_request(openai_prod)</text>
+    <text x="18" y="78" font-family="JetBrains Mono, monospace" font-size="11.5" fill="#FBBF24">[#105 SCRUBBED] opencode    -&gt; httpbin.org            redacted 2 encoded secret echoes</text>
+    <text x="18" y="102" font-family="JetBrains Mono, monospace" font-size="11.5" fill="#F87171">[#106 DENY]     codex       -&gt; attacker.invalid       domain_lock_blocked (0 bytes leaked)</text>
+  </g>
+</svg>

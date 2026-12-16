@@ -1,0 +1,51 @@
+[package]
+name = "sealmux-cli"
+description = "Single-binary SealMux CLI, daemon, OS autostart service manager, embedded control center UI and doctor diagnostics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sealmux"
+path = "src/main.rs"
+
+[dependencies]
+sealmux-core.workspace = true
+sealmux-policy.workspace = true
+sealmux-importers.workspace = true
+sealmux-lifecycle.workspace = true
+sealmux-proxy.workspace = true
+sealmux-mcp.workspace = true
+sealmux-connectors.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+http.workspace = true
+bytes.workspace = true
+rust-embed.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+rustls.workspace = true
+reqwest.workspace = true
+secrecy.workspace = true
+time.workspace = true
+dirs.workspace = true
+uuid.workspace = true
+url.workspace = true
+hex.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+subtle.workspace = true
+which.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
