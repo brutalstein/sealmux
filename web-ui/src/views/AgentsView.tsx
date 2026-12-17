@@ -170,17 +170,17 @@ export function AgentsView({ client, onAgentsChanged }: AgentsViewProps) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-vault-ink">
+          <h1 className="text-xl font-semibold tracking-tight text-vault-ink sm:text-2xl">
             AI Agents Multiplexer
           </h1>
-          <p className="mt-1 text-sm text-vault-muted">
+          <p className="mt-1 max-w-[65ch] text-sm text-vault-muted">
             Inject SealMux capability tokens into local agent configurations without exposing raw vault secrets.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadAgents()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
+          className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Refresh
@@ -206,8 +206,12 @@ export function AgentsView({ client, onAgentsChanged }: AgentsViewProps) {
       ) : null}
 
       {loading ? (
-        <div className="rounded-lg border border-vault-hairline bg-vault-panel p-6 text-sm text-vault-muted">
-          Detecting installed AI agents...
+        <div className="surface-panel rounded-lg border border-vault-hairline bg-vault-panel p-5">
+          <p className="text-sm text-vault-muted">Detecting installed AI agents...</p>
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2" aria-hidden="true">
+            <div className="h-44 animate-pulse rounded-md border border-vault-hairline bg-vault-recess" />
+            <div className="h-44 animate-pulse rounded-md border border-vault-hairline bg-vault-recess" />
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -220,16 +224,26 @@ export function AgentsView({ client, onAgentsChanged }: AgentsViewProps) {
               <article
                 key={agent.name}
                 aria-label={agent.display_name}
-                className="flex flex-col justify-between rounded-lg border border-vault-hairline bg-vault-panel p-5"
+                className={`surface-panel flex flex-col justify-between rounded-lg border bg-vault-panel p-5 ${
+                  agent.connected
+                    ? "border-vault-hairline border-t-2 border-t-signal-ok/65"
+                    : "border-vault-hairline"
+                }`}
               >
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <div className="rounded-md border border-vault-hairline-strong bg-vault-recess p-2 text-signal-amber">
+                      <div
+                        className={`rounded-md border p-2 ${
+                          agent.connected
+                            ? "border-signal-ok/40 bg-emerald-950/35 text-signal-ok"
+                            : "border-vault-hairline-strong bg-vault-recess text-signal-amber"
+                        }`}
+                      >
                         <Bot className="h-4 w-4" aria-hidden="true" />
                       </div>
                       <div>
-                        <h2 className="text-base font-semibold text-vault-ink">
+                        <h2 className="text-base font-semibold tracking-tight text-vault-ink">
                           {agent.display_name}
                         </h2>
                         <p className="font-mono text-xs text-vault-dim">{agent.name}</p>
@@ -247,18 +261,24 @@ export function AgentsView({ client, onAgentsChanged }: AgentsViewProps) {
                         {agent.detected ? "detected" : "not detected"}
                       </span>
                       <span
-                        className={`rounded border px-2 py-0.5 font-mono text-xs ${
+                        className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-xs ${
                           agent.connected
                             ? "border-signal-ok/40 bg-emerald-950/40 text-signal-ok"
                             : "border-vault-hairline bg-vault-recess text-vault-muted"
                         }`}
                       >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            agent.connected ? "bg-signal-ok" : "bg-vault-dim"
+                          }`}
+                          aria-hidden="true"
+                        />
                         {agent.connected ? "connected" : "disconnected"}
                       </span>
                     </div>
                   </div>
 
-                  <dl className="space-y-1.5 rounded-md border border-vault-hairline bg-vault-recess p-3 text-xs">
+                  <dl className="surface-recess space-y-1.5 rounded-md border border-vault-hairline bg-vault-recess p-3 text-xs">
                     <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                       <dt className="shrink-0 text-vault-dim">Config Path</dt>
                       <dd className="min-w-0 break-all font-mono text-vault-ink">
@@ -318,7 +338,7 @@ export function AgentsView({ client, onAgentsChanged }: AgentsViewProps) {
                     type="button"
                     disabled={isBusy}
                     onClick={() => void handleConnect(agent)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-3 py-1.5 text-xs font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover disabled:opacity-50"
+                    className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-3 py-1.5 text-xs font-semibold text-vault-recess hover:bg-signal-amber-hover disabled:opacity-50"
                   >
                     <Plug className="h-3.5 w-3.5" aria-hidden="true" />
                     Connect
@@ -328,7 +348,7 @@ export function AgentsView({ client, onAgentsChanged }: AgentsViewProps) {
                     type="button"
                     disabled={isBusy}
                     onClick={() => void handleDisconnect(agent)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink transition-colors hover:border-signal-amber/60 disabled:opacity-50"
+                    className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 disabled:opacity-50"
                   >
                     <Unplug className="h-3.5 w-3.5" aria-hidden="true" />
                     Disconnect
@@ -338,7 +358,7 @@ export function AgentsView({ client, onAgentsChanged }: AgentsViewProps) {
                     type="button"
                     disabled={isBusy}
                     onClick={() => void handleRotate(agent)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink transition-colors hover:border-signal-amber/60 hover:text-signal-amber disabled:opacity-50"
+                    className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber disabled:opacity-50"
                   >
                     <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
                     Rotate Token
@@ -348,7 +368,7 @@ export function AgentsView({ client, onAgentsChanged }: AgentsViewProps) {
                     type="button"
                     disabled={isBusy}
                     onClick={() => void handleCopyConfig(agent)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-1.5 text-xs font-medium text-vault-ink transition-colors hover:border-signal-amber/60 hover:text-signal-amber disabled:opacity-50"
+                    className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber disabled:opacity-50"
                   >
                     <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
                     Copy Config

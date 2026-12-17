@@ -1,56 +1,70 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#090D16"/>
-      <stop offset="100%" stop-color="#0F172A"/>
+      <stop offset="0%" stop-color="#0F1115"/>
+      <stop offset="100%" stop-color="#14171E"/>
     </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#282D36" stroke-width="0.55" stroke-opacity="0.45"/>
+    </pattern>
   </defs>
 
-  <rect width="1200" height="420" rx="18" fill="url(#bg)" stroke="#1E293B" stroke-width="1.5"/>
-  <text x="40" y="42" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="20" font-weight="700" fill="#F8FAFC">Four Persistent Session &amp; Credential Domains</text>
-  <text x="40" y="65" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13.5" fill="#94A3B8">Hardware/OS auto-unseal on login + zero manual re-authentication across APIs, OAuth, Mail, and Web portals</text>
+  <rect width="1200" height="420" rx="16" fill="url(#bg)"/>
+  <rect width="1200" height="420" rx="16" fill="url(#grid)"/>
+  <rect x="1" y="1" width="1198" height="418" rx="15" fill="none" stroke="#3A414E" stroke-width="1.2"/>
 
-  <!-- Card 1: Stateless API Keys -->
+  <text x="40" y="42" font-family="Geist, Satoshi, Segoe UI, system-ui, sans-serif" font-size="20" font-weight="700" fill="#EEF1F6">Four Persistent Session &amp; Credential Domains</text>
+  <text x="40" y="65" font-family="Geist, Satoshi, Segoe UI, system-ui, sans-serif" font-size="13.5" fill="#9AA3B2">OS auto-unseal on login + zero manual re-authentication across APIs, OAuth, Mail, and Web portals</text>
+
+  <!-- Card 1 -->
   <g transform="translate(40, 92)">
-    <rect width="548" height="142" rx="14" fill="#111827" stroke="#0E7490" stroke-width="1.3"/>
-    <rect x="20" y="18" width="96" height="24" rx="6" fill="#06B6D4" fill-opacity="0.18"/>
-    <text x="68" y="34" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#22D3EE" text-anchor="middle">DOMAIN 1</text>
-    <text x="130" y="35" font-family="Inter, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">Stateless API Keys &amp; KV Bundles</text>
-    <text x="20" y="66" font-family="Inter, sans-serif" font-size="13" fill="#CBD5E1">Injected strictly on outbound TLS requests matching exact host or wildcard subdomain.</text>
-    <text x="20" y="88" font-family="Inter, sans-serif" font-size="13" fill="#94A3B8">Enforces HTTP method &amp; path globs, per-agent handle scopes, and webhook isolation.</text>
-    <text x="20" y="118" font-family="JetBrains Mono, monospace" font-size="12" fill="#34D399">smx_http_request  |  sealmux run --env KEY=smx:handle</text>
+    <rect width="548" height="142" rx="10" fill="#171A20" stroke="#3A414E" stroke-width="1.2"/>
+    <line x1="12" y1="1" x2="536" y2="1" stroke="#E5A93C" stroke-opacity="0.7" stroke-width="2"/>
+    <rect x="20" y="18" width="90" height="22" rx="5" fill="#E5A93C" fill-opacity="0.14" stroke="#E5A93C" stroke-opacity="0.4"/>
+    <text x="65" y="33" font-family="Geist Mono, monospace" font-size="11" font-weight="700" fill="#F0B94F" text-anchor="middle">DOMAIN 01</text>
+    <text x="124" y="34" font-family="Geist, Segoe UI, sans-serif" font-size="16" font-weight="700" fill="#EEF1F6">Stateless API Keys &amp; KV Bundles</text>
+    <text x="20" y="66" font-family="Geist, Segoe UI, sans-serif" font-size="13" fill="#EEF1F6">Injected strictly on outbound TLS requests matching exact host or wildcard subdomain.</text>
+    <text x="20" y="88" font-family="Geist, Segoe UI, sans-serif" font-size="12.5" fill="#9AA3B2">Enforces HTTP method &amp; path globs, per-agent handle scopes, and webhook isolation.</text>
+    <rect x="20" y="102" width="508" height="26" rx="5" fill="#111318" stroke="#282D36"/>
+    <text x="32" y="119" font-family="Geist Mono, monospace" font-size="11.5" fill="#E5A93C">smx_http_request   |   sealmux run --env KEY=smx:handle</text>
   </g>
 
-  <!-- Card 2: OAuth 2.0 / 2.1 -->
+  <!-- Card 2 -->
   <g transform="translate(612, 92)">
-    <rect width="548" height="142" rx="14" fill="#111827" stroke="#047857" stroke-width="1.3"/>
-    <rect x="20" y="18" width="96" height="24" rx="6" fill="#10B981" fill-opacity="0.18"/>
-    <text x="68" y="34" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#34D399" text-anchor="middle">DOMAIN 2</text>
-    <text x="130" y="35" font-family="Inter, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">OAuth 2.0 / 2.1 + PKCE S256</text>
-    <text x="20" y="66" font-family="Inter, sans-serif" font-size="13" fill="#CBD5E1">Proactive background refresh at 75% TTL via per-handle single-flight async mutex.</text>
-    <text x="20" y="88" font-family="Inter, sans-serif" font-size="13" fill="#94A3B8">Atomic refresh-token rotation + exponential jitter + bundled YAML provider recipes.</text>
-    <text x="20" y="118" font-family="JetBrains Mono, monospace" font-size="12" fill="#34D399">Google | GitHub | Microsoft | Slack | Notion | Linear</text>
+    <rect width="548" height="142" rx="10" fill="#171A20" stroke="#3A414E" stroke-width="1.2"/>
+    <line x1="12" y1="1" x2="536" y2="1" stroke="#34C38F" stroke-opacity="0.7" stroke-width="2"/>
+    <rect x="20" y="18" width="90" height="22" rx="5" fill="#34C38F" fill-opacity="0.14" stroke="#34C38F" stroke-opacity="0.4"/>
+    <text x="65" y="33" font-family="Geist Mono, monospace" font-size="11" font-weight="700" fill="#34C38F" text-anchor="middle">DOMAIN 02</text>
+    <text x="124" y="34" font-family="Geist, Segoe UI, sans-serif" font-size="16" font-weight="700" fill="#EEF1F6">OAuth 2.0 / 2.1 + PKCE S256</text>
+    <text x="20" y="66" font-family="Geist, Segoe UI, sans-serif" font-size="13" fill="#EEF1F6">Proactive background refresh at 75% TTL via per-handle single-flight async mutex.</text>
+    <text x="20" y="88" font-family="Geist, Segoe UI, sans-serif" font-size="12.5" fill="#9AA3B2">Atomic refresh-token rotation + exponential jitter + bundled YAML provider recipes.</text>
+    <rect x="20" y="102" width="508" height="26" rx="5" fill="#111318" stroke="#282D36"/>
+    <text x="32" y="119" font-family="Geist Mono, monospace" font-size="11.5" fill="#34C38F">Google  |  GitHub  |  Microsoft  |  Slack  |  Notion  |  Linear</text>
   </g>
 
-  <!-- Card 3: Native Mail -->
+  <!-- Card 3 -->
   <g transform="translate(40, 254)">
-    <rect width="548" height="142" rx="14" fill="#111827" stroke="#6D28D9" stroke-width="1.3"/>
-    <rect x="20" y="18" width="96" height="24" rx="6" fill="#8B5CF6" fill-opacity="0.18"/>
-    <text x="68" y="34" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#C4B5FD" text-anchor="middle">DOMAIN 3</text>
-    <text x="130" y="35" font-family="Inter, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">Native Zero-Exposure Mail &amp; OTP</text>
-    <text x="20" y="66" font-family="Inter, sans-serif" font-size="13" fill="#CBD5E1">Direct rustls IMAP/SMTP supporting both XOAUTH2 tokens and encrypted app passwords.</text>
-    <text x="20" y="88" font-family="Inter, sans-serif" font-size="13" fill="#94A3B8">DLP-scrubbed list/read, approval-gated send, plus targeted OTP &amp; magic-link extraction.</text>
-    <text x="20" y="118" font-family="JetBrains Mono, monospace" font-size="12" fill="#C4B5FD">smx_mail_list | smx_mail_read | smx_mail_send | extract_otp</text>
+    <rect width="548" height="142" rx="10" fill="#171A20" stroke="#3A414E" stroke-width="1.2"/>
+    <line x1="12" y1="1" x2="536" y2="1" stroke="#34C38F" stroke-opacity="0.7" stroke-width="2"/>
+    <rect x="20" y="18" width="90" height="22" rx="5" fill="#34C38F" fill-opacity="0.14" stroke="#34C38F" stroke-opacity="0.4"/>
+    <text x="65" y="33" font-family="Geist Mono, monospace" font-size="11" font-weight="700" fill="#34C38F" text-anchor="middle">DOMAIN 03</text>
+    <text x="124" y="34" font-family="Geist, Segoe UI, sans-serif" font-size="16" font-weight="700" fill="#EEF1F6">Native Zero-Exposure Mail &amp; OTP</text>
+    <text x="20" y="66" font-family="Geist, Segoe UI, sans-serif" font-size="13" fill="#EEF1F6">Direct rustls IMAP/SMTP supporting both XOAUTH2 tokens and encrypted app passwords.</text>
+    <text x="20" y="88" font-family="Geist, Segoe UI, sans-serif" font-size="12.5" fill="#9AA3B2">DLP-scrubbed list/read, approval-gated send, plus targeted OTP &amp; magic-link extraction.</text>
+    <rect x="20" y="102" width="508" height="26" rx="5" fill="#111318" stroke="#282D36"/>
+    <text x="32" y="119" font-family="Geist Mono, monospace" font-size="11.5" fill="#34C38F">smx_mail_list  |  smx_mail_read  |  smx_mail_send  |  extract_otp</text>
   </g>
 
-  <!-- Card 4: Web Portals -->
+  <!-- Card 4 -->
   <g transform="translate(612, 254)">
-    <rect width="548" height="142" rx="14" fill="#111827" stroke="#B45309" stroke-width="1.3"/>
-    <rect x="20" y="18" width="96" height="24" rx="6" fill="#F59E0B" fill-opacity="0.18"/>
-    <text x="68" y="34" font-family="Inter, sans-serif" font-size="11.5" font-weight="700" fill="#FBBF24" text-anchor="middle">DOMAIN 4</text>
-    <text x="130" y="35" font-family="Inter, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">API-less Web Portals &amp; Self-Healer</text>
-    <text x="20" y="66" font-family="Inter, sans-serif" font-size="13" fill="#CBD5E1">One-time headed Chromium capture -> zstd + XChaCha20 encrypted storageState .smxblob.</text>
-    <text x="20" y="88" font-family="Inter, sans-serif" font-size="13" fill="#94A3B8">Keep-alive heartbeats + isolated non-LLM YAML healer using RFC 6238 TOTP / mail OTP.</text>
-    <text x="20" y="118" font-family="JetBrains Mono, monospace" font-size="12" fill="#FBBF24">sealmux capture &lt;url&gt;  |  sidecar-browser (stdin/stdout IPC)</text>
+    <rect width="548" height="142" rx="10" fill="#171A20" stroke="#3A414E" stroke-width="1.2"/>
+    <line x1="12" y1="1" x2="536" y2="1" stroke="#E5A93C" stroke-opacity="0.7" stroke-width="2"/>
+    <rect x="20" y="18" width="90" height="22" rx="5" fill="#E5A93C" fill-opacity="0.14" stroke="#E5A93C" stroke-opacity="0.4"/>
+    <text x="65" y="33" font-family="Geist Mono, monospace" font-size="11" font-weight="700" fill="#F0B94F" text-anchor="middle">DOMAIN 04</text>
+    <text x="124" y="34" font-family="Geist, Segoe UI, sans-serif" font-size="16" font-weight="700" fill="#EEF1F6">API-less Web Portals &amp; Self-Healer</text>
+    <text x="20" y="66" font-family="Geist, Segoe UI, sans-serif" font-size="13" fill="#EEF1F6">One-time headed Chromium capture -&gt; zstd + XChaCha20 encrypted storageState .smxblob.</text>
+    <text x="20" y="88" font-family="Geist, Segoe UI, sans-serif" font-size="12.5" fill="#9AA3B2">Keep-alive heartbeats + isolated non-LLM YAML healer using RFC 6238 TOTP / mail OTP.</text>
+    <rect x="20" y="102" width="508" height="26" rx="5" fill="#111318" stroke="#282D36"/>
+    <text x="32" y="119" font-family="Geist Mono, monospace" font-size="11.5" fill="#E5A93C">sealmux capture &lt;url&gt;   |   sidecar-browser (stdin/stdout IPC)</text>
   </g>
 </svg>

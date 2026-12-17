@@ -336,7 +336,7 @@ export function AddCredentialModal({
               placeholder="openai_prod"
               value={handle}
               onChange={(e) => setHandle(e.target.value)}
-              className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+              className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
             />
           </div>
 
@@ -348,7 +348,7 @@ export function AddCredentialModal({
               id="cred-kind"
               value={kind}
               onChange={(e) => setKind(e.target.value as CredentialKind)}
-              className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
+              className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
             >
               <option value="api_key">api_key — API Key / Bearer Token</option>
               <option value="oauth2">oauth2 — OAuth 2.0 Client & Tokens</option>
@@ -383,7 +383,7 @@ export function AddCredentialModal({
               id="cred-tier"
               value={approvalTier}
               onChange={(e) => setApprovalTier(e.target.value as ApprovalTier)}
-              className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
+              className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
             >
               <option value="autonomous">autonomous</option>
               <option value="log_notify">log_notify</option>
@@ -402,7 +402,7 @@ export function AddCredentialModal({
               placeholder="llm, prod"
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
-              className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+              className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
             />
           </div>
 
@@ -417,7 +417,7 @@ export function AddCredentialModal({
               placeholder="GET, POST"
               value={methodsText}
               onChange={(e) => setMethodsText(e.target.value)}
-              className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+              className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
             />
           </div>
         </div>
@@ -433,12 +433,12 @@ export function AddCredentialModal({
             placeholder="/v1/chat/completions, /v1/models"
             value={pathsText}
             onChange={(e) => setPathsText(e.target.value)}
-            className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+            className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
           />
         </div>
 
         {/* Kind-specific Secret Material */}
-        <fieldset className="space-y-3 rounded-md border border-vault-hairline-strong bg-vault-recess p-4">
+        <fieldset className="surface-recess space-y-3 rounded-md border border-vault-hairline-strong bg-vault-recess p-4">
           <legend className="px-1.5 text-xs font-semibold text-signal-amber">
             Secret Payload ({kind}) — Masked Write-Only
           </legend>
@@ -899,7 +899,7 @@ export function AddCredentialModal({
                     }
                     disabled={kvPairs.length === 1}
                     aria-label={`Remove field ${idx + 1}`}
-                    className="inline-flex items-center justify-center rounded-md border border-vault-hairline-strong bg-vault-elevated px-2.5 py-2 text-vault-muted hover:text-vault-ink disabled:opacity-40"
+                    className="tactile-btn inline-flex items-center justify-center rounded-md border border-vault-hairline-strong bg-vault-elevated px-2.5 py-2 text-vault-muted hover:text-vault-ink disabled:opacity-40"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -908,7 +908,7 @@ export function AddCredentialModal({
               <button
                 type="button"
                 onClick={() => setKvPairs((prev) => [...prev, makeKvPair()])}
-                className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
+                className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 Add Field
@@ -931,14 +931,14 @@ export function AddCredentialModal({
             type="button"
             onClick={handleClose}
             disabled={submitting}
-            className="rounded-md border border-vault-hairline-strong bg-vault-elevated px-4 py-2 text-sm font-medium text-vault-ink hover:bg-vault-hairline disabled:opacity-50"
+            className="tactile-btn rounded-md border border-vault-hairline-strong bg-vault-elevated px-4 py-2 text-sm font-medium text-vault-ink hover:bg-vault-hairline disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={submitting}
-            className="rounded-md border border-signal-amber bg-signal-amber px-4 py-2 text-sm font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover disabled:opacity-50"
+            className="tactile-btn rounded-md border border-signal-amber bg-signal-amber px-4 py-2 text-sm font-semibold text-vault-recess hover:bg-signal-amber-hover disabled:opacity-50"
           >
             {submitting ? "Sealing..." : "Seal Credential"}
           </button>

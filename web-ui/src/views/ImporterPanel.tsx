@@ -111,14 +111,14 @@ export function ImporterPanel({ client, onApplied }: ImporterPanelProps) {
     <section
       id="credential-importer"
       aria-label="Credential Importer"
-      className="rounded-lg border border-vault-hairline bg-vault-panel p-5"
+      className="surface-panel rounded-lg border border-vault-hairline bg-vault-panel p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-vault-ink">
+          <h2 className="text-base font-semibold tracking-tight text-vault-ink">
             Credential Importer (Dry-Run First)
           </h2>
-          <p className="mt-1 text-sm text-vault-muted">
+          <p className="mt-1 max-w-[65ch] text-sm text-vault-muted">
             Drop or choose Bitwarden JSON, <code className="font-mono text-xs">.env</code>, browser CSV, or SealMux JSON. Raw secrets stay masked and are previewed before sealing.
           </p>
         </div>
@@ -133,14 +133,16 @@ export function ImporterPanel({ client, onApplied }: ImporterPanelProps) {
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
-          className={`flex flex-col items-center justify-center rounded-md border border-dashed p-6 text-center transition-colors ${
+          className={`surface-recess flex flex-col items-center justify-center rounded-md border border-dashed p-6 text-center transition-colors ${
             dragging
               ? "border-signal-amber bg-signal-amber/10"
               : "border-vault-hairline-strong bg-vault-recess"
           }`}
         >
-          <Upload className="h-6 w-6 text-signal-amber" aria-hidden="true" />
-          <p className="mt-2 text-sm font-medium text-vault-ink">
+          <div className="rounded-md border border-vault-hairline-strong bg-vault-panel p-2.5 text-signal-amber">
+            <Upload className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <p className="mt-3 text-sm font-medium text-vault-ink">
             Drag and drop export file here
           </p>
           <p className="mt-1 text-xs text-vault-dim">
@@ -157,7 +159,7 @@ export function ImporterPanel({ client, onApplied }: ImporterPanelProps) {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3.5 py-2 text-xs font-medium text-vault-ink transition-colors hover:border-signal-amber/60 hover:text-signal-amber"
+            className="tactile-btn mt-3 inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3.5 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
           >
             <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
             Choose File
@@ -172,7 +174,7 @@ export function ImporterPanel({ client, onApplied }: ImporterPanelProps) {
         </div>
 
         {/* Format override & optional Domain-Lock */}
-        <div className="space-y-4 rounded-md border border-vault-hairline bg-vault-recess p-4">
+        <div className="surface-recess space-y-4 rounded-md border border-vault-hairline bg-vault-recess p-4">
           <div>
             <label htmlFor="import-format" className="block text-sm font-medium text-vault-ink">
               Format Override
@@ -209,7 +211,7 @@ export function ImporterPanel({ client, onApplied }: ImporterPanelProps) {
               type="button"
               disabled={busyMode !== null}
               onClick={() => void runImport(stagedContent, format, true, defaultDomains)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber disabled:opacity-50"
+              className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber disabled:opacity-50"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               {busyMode === "dry_run" ? "Running Dry-Run..." : "Re-run Dry-Run"}
@@ -264,7 +266,7 @@ export function ImporterPanel({ client, onApplied }: ImporterPanelProps) {
                   void runImport(stagedContent, format, false, defaultDomains);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-4 py-2 text-xs font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover disabled:opacity-50"
+              className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-4 py-2 text-xs font-semibold text-vault-recess hover:bg-signal-amber-hover disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               {busyMode === "apply" ? "Applying..." : "Apply Import"}

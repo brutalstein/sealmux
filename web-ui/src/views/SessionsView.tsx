@@ -195,17 +195,17 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-vault-ink">
+          <h1 className="text-xl font-semibold tracking-tight text-vault-ink sm:text-2xl">
             Sessions & Browser Vault
           </h1>
-          <p className="mt-1 text-sm text-vault-muted">
+          <p className="mt-1 max-w-[65ch] text-sm text-vault-muted">
             Monitor live OAuth & web session TTLs, keep-alive heartbeats, and automated self-healer state.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void loadSessions()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
+          className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Refresh
@@ -224,12 +224,18 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
       {/* Sessions List */}
       <section aria-label="Managed Sessions" className="space-y-3">
         {loading ? (
-          <div className="rounded-lg border border-vault-hairline bg-vault-panel p-6 text-sm text-vault-muted">
-            Loading active vault sessions...
+          <div className="surface-panel rounded-lg border border-vault-hairline bg-vault-panel p-6">
+            <p className="text-sm text-vault-muted">Loading active vault sessions...</p>
+            <div className="mt-3 h-20 animate-pulse rounded bg-vault-recess" aria-hidden="true" />
           </div>
         ) : sessions.length === 0 ? (
-          <div className="rounded-lg border border-vault-hairline bg-vault-panel p-6 text-center text-sm text-vault-muted">
-            No renewable OAuth or browser sessions registered yet.
+          <div className="surface-panel flex flex-col items-center justify-center rounded-lg border border-vault-hairline bg-vault-panel px-6 py-10 text-center">
+            <div className="rounded-md border border-vault-hairline-strong bg-vault-recess p-3 text-signal-amber">
+              <Clock className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <p className="mt-3 text-sm text-vault-muted">
+              No renewable OAuth or browser sessions registered yet.
+            </p>
           </div>
         ) : (
           sessions.map((session) => {
@@ -246,15 +252,18 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                   ? "text-signal-ok"
                   : "text-vault-muted";
 
+            const cardBorder =
+              session.needs_human || session.status === "needs_human"
+                ? "border-signal-amber border-l-4 border-l-signal-amber"
+                : session.status === "active"
+                  ? "border-vault-hairline border-t-2 border-t-signal-ok/60"
+                  : "border-vault-hairline";
+
             return (
               <article
                 key={session.handle}
                 aria-label={`Session ${session.handle}`}
-                className={`rounded-lg border bg-vault-panel p-5 ${
-                  session.needs_human || session.status === "needs_human"
-                    ? "border-signal-amber"
-                    : "border-vault-hairline"
-                }`}
+                className={`surface-panel rounded-lg border bg-vault-panel p-5 ${cardBorder}`}
               >
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                   <div className="space-y-2.5">
@@ -273,7 +282,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                     </div>
 
                     <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3 sm:gap-4">
-                      <div className="rounded border border-vault-hairline bg-vault-recess px-3 py-2">
+                      <div className="surface-recess rounded border border-vault-hairline bg-vault-recess px-3 py-2">
                         <dt className="flex items-center gap-1 text-vault-dim">
                           <Clock className="h-3 w-3" aria-hidden="true" />
                           TTL Countdown
@@ -285,7 +294,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                         </dd>
                       </div>
 
-                      <div className="rounded border border-vault-hairline bg-vault-recess px-3 py-2">
+                      <div className="surface-recess rounded border border-vault-hairline bg-vault-recess px-3 py-2">
                         <dt className="text-vault-dim">Last Refreshed</dt>
                         <dd className="mt-1 font-mono text-vault-ink">
                           {formatRelativeTime(session.last_refreshed_at, nowMs)}
@@ -295,7 +304,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                         </dd>
                       </div>
 
-                      <div className="rounded border border-vault-hairline bg-vault-recess px-3 py-2">
+                      <div className="surface-recess rounded border border-vault-hairline bg-vault-recess px-3 py-2">
                         <dt className="flex items-center gap-1 text-vault-dim">
                           <HeartPulse className="h-3 w-3" aria-hidden="true" />
                           Last Heartbeat
@@ -344,7 +353,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleRefreshSession(session.handle)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-3.5 py-2 text-xs font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover disabled:opacity-50"
+                      className="tactile-btn inline-flex items-center justify-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-3.5 py-2 text-xs font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover disabled:opacity-50"
                     >
                       <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                       {isBusy ? "Working..." : "Refresh Now"}
@@ -370,7 +379,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                               [session.handle]: e.target.value,
                             }))
                           }
-                          className="w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-2.5 py-1.5 font-mono text-xs text-vault-ink focus:border-signal-amber focus:outline-none"
+                          className="surface-recess w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-2.5 py-1.5 font-mono text-xs text-vault-ink tabular-nums focus:border-signal-amber focus:outline-none"
                         />
                         <button
                           type="button"
@@ -381,7 +390,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                               session.heartbeat_interval_secs,
                             )
                           }
-                          className="shrink-0 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber disabled:opacity-50"
+                          className="tactile-btn shrink-0 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber disabled:opacity-50"
                         >
                           Save
                         </button>
@@ -398,13 +407,15 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
       {/* Capture Web Session Form */}
       <section
         aria-label="Capture Web Session"
-        className="rounded-lg border border-vault-hairline bg-vault-panel p-5"
+        className="surface-panel rounded-lg border border-vault-hairline border-t-2 border-t-signal-amber/55 bg-vault-panel p-5"
       >
         <div className="flex items-center gap-2">
-          <Camera className="h-4 w-4 text-signal-amber" aria-hidden="true" />
+          <div className="flex h-7 w-7 items-center justify-center rounded-md border border-signal-amber/30 bg-signal-amber/10 text-signal-amber">
+            <Camera className="h-4 w-4" aria-hidden="true" />
+          </div>
           <h2 className="text-base font-semibold text-vault-ink">Capture Web Session</h2>
         </div>
-        <p className="mt-1 text-sm text-vault-muted">
+        <p className="mt-1.5 text-sm text-vault-muted">
           Launch an isolated Chromium capture window via the browser sidecar to record cookies and storage state for a domain-locked handle.
         </p>
 
@@ -422,7 +433,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                 placeholder="portal_prod"
                 value={captureHandle}
                 onChange={(e) => setCaptureHandle(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+                className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
               />
             </div>
 
@@ -438,7 +449,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                 placeholder="https://portal.example.com/login"
                 value={captureUrl}
                 onChange={(e) => setCaptureUrl(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+                className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
               />
             </div>
 
@@ -453,7 +464,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
                 placeholder="generic-form-totp"
                 value={captureRecipe}
                 onChange={(e) => setCaptureRecipe(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+                className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
               />
             </div>
           </div>
@@ -510,7 +521,7 @@ export function SessionsView({ client, onSessionsChanged }: SessionsViewProps) {
             <button
               type="submit"
               disabled={captureBusy}
-              className="inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-4 py-2 text-xs font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover disabled:opacity-50"
+              className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-4 py-2 text-xs font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover disabled:opacity-50"
             >
               <Camera className="h-3.5 w-3.5" aria-hidden="true" />
               {captureBusy ? "Launching Sidecar..." : "Start Capture"}

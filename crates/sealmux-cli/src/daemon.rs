@@ -137,6 +137,15 @@ pub struct DaemonAppState {
 }
 
 impl DaemonAppState {
+    /// Synchronize KillSwitch and DLP scrubber from SQLite when `data_version` changes.
+    pub fn sync_external_vault_changes(&self) -> anyhow::Result<bool> {
+        Ok(sealmux_policy::sync_external_vault_changes(
+            self.mcp.vault.as_ref(),
+            &self.mcp.kill_switch,
+            &self.mcp.dlp,
+        )?)
+    }
+
     /// Construct daemon services from an opened vault.
     pub fn build(
         vault: Arc<dyn VaultRepository>,
@@ -149,8 +158,8 @@ impl DaemonAppState {
     ) -> anyhow::Result<Arc<Self>> {
         let dlp = DlpEngine::new();
         dlp.rebuild_from_vault(vault.as_ref())?;
-        let initial_kill = vault.get_kill_switch().unwrap_or(false);
-        let kill_switch = KillSwitch::new(initial_kill);
+        let kill_switch = KillSwitch::load_from_vault(vault.as_ref())?;
+        let _ = sealmux_policy::sync_external_vault_changes(vault.as_ref(), &kill_switch, &dlp)?;
         let oauth = Arc::new(OAuthRefresher::new(
             Arc::clone(&vault),
             dlp.clone(),
@@ -350,6 +359,24 @@ pub async fn run_daemon(
         }
     });
 
+    // 3b. Background external vault watcher (500ms) for CLI kill-switch & credential updates
+    let sync_state = Arc::clone(&state);
+    let sync_ct = ct.clone();
+    let vault_sync_task = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(500));
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                _ = sync_ct.cancelled() => break,
+                _ = ticker.tick() => {
+                    if let Err(err) = sync_state.sync_external_vault_changes() {
+                        tracing::debug!(error = %err, "vault cross-process sync tick error");
+                    }
+                }
+            }
+        }
+    });
+
     // 4. Unified HTTP server (/mcp + /api/v1/* + Web UI)
     let http_bind = SocketAddr::new(parsed_ip, port);
     let listener = TcpListener::bind(http_bind).await?;
@@ -376,6 +403,7 @@ pub async fn run_daemon(
     ct.cancel();
     oauth_task.abort();
     keepalive_task.abort();
+    vault_sync_task.abort();
     let _ = proxy_handle.shutdown().await;
     Ok(())
 }
@@ -644,6 +672,7 @@ async fn api_session_check(
 async fn api_status(
     State(state): State<Arc<DaemonAppState>>,
 ) -> Result<axum::Json<Value>, ApiError> {
+    let _ = state.sync_external_vault_changes();
     let vault = &state.mcp.vault;
     let creds = vault
         .list_credentials()
@@ -743,6 +772,7 @@ async fn api_killswitch(
             .resume(state.mcp.vault.as_ref(), "web-ui")
             .map_err(|e| ApiError::internal(e.to_string()))?;
     }
+    let _ = state.sync_external_vault_changes();
     Ok(axum::Json(json!({ "active": req.active })))
 }
 
@@ -872,6 +902,7 @@ async fn api_create_credential(
         .dlp
         .rebuild_from_vault(state.mcp.vault.as_ref())
         .map_err(|e| ApiError::internal(e.to_string()))?;
+    let _ = state.sync_external_vault_changes();
 
     if matches!(
         meta.kind,
@@ -939,6 +970,7 @@ async fn api_delete_credential(
         .dlp
         .rebuild_from_vault(state.mcp.vault.as_ref())
         .map_err(|e| ApiError::internal(e.to_string()))?;
+    let _ = state.sync_external_vault_changes();
 
     let _ = state.mcp.vault.append_audit(NewAuditEvent {
         agent_name: "web-ui".to_string(),
@@ -979,6 +1011,7 @@ async fn api_import(
             .dlp
             .rebuild_from_vault(state.mcp.vault.as_ref())
             .map_err(|e| ApiError::internal(e.to_string()))?;
+        let _ = state.sync_external_vault_changes();
     }
     let val = serde_json::to_value(report).map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(axum::Json(val))

@@ -519,7 +519,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 let unsealer = default_unsealer_for_dir(&vault_dir, use_headless);
                 fs::create_dir_all(&vault_dir)?;
                 unsealer.seal_dek(&dek)?;
-                let _ = SqliteVault::open(vault_dir.join("vault.db"), dek)?;
+                let _ = SqliteVault::open(&vault_dir, dek)?;
                 if json_mode {
                     println!(
                         "{}",

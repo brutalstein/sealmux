@@ -226,6 +226,114 @@ fn v4_ssrf_reason(v4: Ipv4Addr, allow_loopback_for_tests: bool) -> Option<&'stat
     Some("raw IPv4 literal targets are blocked by SSRF guard")
 }
 
+/// Check resolved IP addresses against SSRF rules (allows publicly routable IPs,
+/// rejects loopback unless `allow_loopback_for_tests`, private RFC1918, link-local/metadata,
+/// unspecified, CGNAT, multicast, broadcast, and IPv6 ULA/link-local).
+pub fn resolved_ip_ssrf_reason(ip: IpAddr, allow_loopback_for_tests: bool) -> Option<&'static str> {
+    match ip {
+        IpAddr::V4(v4) => resolved_v4_ssrf_reason(v4, allow_loopback_for_tests),
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return resolved_v4_ssrf_reason(mapped, allow_loopback_for_tests);
+            }
+            if v6.is_loopback() {
+                return if allow_loopback_for_tests {
+                    None
+                } else {
+                    Some("IPv6 loopback ::1 blocked by SSRF guard")
+                };
+            }
+            if v6.is_unspecified() {
+                return Some("IPv6 unspecified :: blocked by SSRF guard");
+            }
+            if v6.is_unicast_link_local() {
+                return Some("IPv6 link-local fe80::/10 blocked by SSRF guard");
+            }
+            if v6.is_unique_local() {
+                return Some("IPv6 unique-local fc00::/7 blocked by SSRF guard");
+            }
+            if v6.is_multicast() {
+                return Some("IPv6 multicast blocked by SSRF guard");
+            }
+            None
+        }
+    }
+}
+
+fn resolved_v4_ssrf_reason(v4: Ipv4Addr, allow_loopback_for_tests: bool) -> Option<&'static str> {
+    let octets = v4.octets();
+    if v4.is_loopback() {
+        return if allow_loopback_for_tests {
+            None
+        } else {
+            Some("loopback 127.0.0.0/8 blocked by SSRF guard")
+        };
+    }
+    if v4.is_link_local() {
+        return Some("link-local / cloud metadata 169.254.0.0/16 blocked by SSRF guard");
+    }
+    if v4.is_private() {
+        return Some("private RFC1918 IPv4 range blocked by SSRF guard");
+    }
+    if v4.is_unspecified() || octets[0] == 0 {
+        return Some("unspecified 0.0.0.0/8 IPv4 range blocked by SSRF guard");
+    }
+    // 100.64.0.0/10 shared address space (CGNAT)
+    if octets[0] == 100 && (octets[1] & 0b1100_0000) == 64 {
+        return Some("CGNAT 100.64.0.0/10 range blocked by SSRF guard");
+    }
+    if v4.is_multicast() || v4.is_broadcast() {
+        return Some("multicast/broadcast IPv4 blocked by SSRF guard");
+    }
+    None
+}
+
+/// Pre-flight DNS resolution check rejecting targets that resolve to loopback, private,
+/// link-local/metadata, CGNAT, or IPv6 ULA/link-local addresses (anti-DNS-rebinding guard).
+pub async fn validate_resolved_ips(
+    host: &str,
+    port: u16,
+    allow_loopback_for_tests: bool,
+) -> Result<()> {
+    let normalized = normalize_host(host)?;
+    if let Ok(ip) = normalized.parse::<IpAddr>() {
+        if let Some(reason) = resolved_ip_ssrf_reason(ip, allow_loopback_for_tests) {
+            return Err(PolicyError::SsrfBlocked {
+                host: normalized,
+                reason: reason.to_string(),
+            });
+        }
+        return Ok(());
+    }
+
+    let addrs = tokio::net::lookup_host((normalized.as_str(), port))
+        .await
+        .map_err(|e| PolicyError::SsrfBlocked {
+            host: normalized.clone(),
+            reason: format!("DNS resolution failed for '{normalized}': {e}"),
+        })?;
+
+    let mut count = 0usize;
+    for addr in addrs {
+        count += 1;
+        if let Some(reason) = resolved_ip_ssrf_reason(addr.ip(), allow_loopback_for_tests) {
+            return Err(PolicyError::SsrfBlocked {
+                host: normalized.clone(),
+                reason: format!("{reason} (resolved to {})", addr.ip()),
+            });
+        }
+    }
+
+    if count == 0 {
+        return Err(PolicyError::SsrfBlocked {
+            host: normalized.clone(),
+            reason: format!("DNS resolution returned no addresses for '{normalized}'"),
+        });
+    }
+
+    Ok(())
+}
+
 /// Deterministic Domain-Lock, SSRF, HTTP method, and URL path policy evaluator.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DomainPolicy {
@@ -460,5 +568,43 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn resolved_ip_ssrf_blocks_private_and_metadata_while_allowing_public() {
+        let blocked = [
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "::ffff:169.254.169.254",
+            "fc00::1",
+            "fe80::1",
+        ];
+        for ip_str in blocked {
+            let ip: IpAddr = ip_str.parse().unwrap();
+            assert!(
+                resolved_ip_ssrf_reason(ip, false).is_some(),
+                "expected resolved IP {ip_str} to be blocked"
+            );
+        }
+
+        let public_v4: IpAddr = "93.184.216.34".parse().unwrap();
+        let public_v6: IpAddr = "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap();
+        assert!(resolved_ip_ssrf_reason(public_v4, false).is_none());
+        assert!(resolved_ip_ssrf_reason(public_v6, false).is_none());
+    }
+
+    #[tokio::test]
+    async fn validate_resolved_ips_rejects_localhost_and_metadata() {
+        let res_local = validate_resolved_ips("localhost", 443, false).await;
+        assert!(matches!(res_local, Err(PolicyError::SsrfBlocked { .. })));
+
+        let res_meta = validate_resolved_ips("169.254.169.254", 80, false).await;
+        assert!(matches!(res_meta, Err(PolicyError::SsrfBlocked { .. })));
     }
 }

@@ -69,6 +69,7 @@ impl McpAppContext {
 
         let client = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .use_preconfigured_tls(tls_cfg)
             .build()?;
@@ -245,6 +246,12 @@ impl SealMuxMcpServer {
         tool_name: &str,
         handle: Option<&str>,
     ) -> std::result::Result<AuthenticatedAgent, ErrorData> {
+        let _ = sealmux_policy::sync_external_vault_changes(
+            self.ctx.vault.as_ref(),
+            &self.ctx.kill_switch,
+            &self.ctx.dlp,
+        );
+
         if self.ctx.kill_switch.is_active() {
             self.audit(
                 "mcp",
@@ -510,6 +517,47 @@ impl SealMuxMcpServer {
         let final_url = substitute_placeholders(&params.url, resolve_fn)
             .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
 
+        let final_parsed = url::Url::parse(final_url.as_str()).map_err(|e| {
+            ErrorData::invalid_params(format!("invalid substituted URL: {e}"), None)
+        })?;
+        let final_host = final_parsed
+            .host_str()
+            .and_then(|h| sealmux_policy::normalize_host(h).ok());
+        if final_host != target_host {
+            let reason = "URL host changed after placeholder substitution".to_string();
+            self.audit(
+                &agent.record.agent_name,
+                "smx_http_request",
+                unique_handles.iter().next().cloned(),
+                final_host,
+                AuditDecision::Deny,
+                &reason,
+            );
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                json!({ "error": "sealmux_policy_denied", "reason": reason }).to_string(),
+            )]));
+        }
+
+        if !self.ctx.policy.allow_loopback_for_tests
+            && let Some(ref h) = target_host
+        {
+            let port = final_parsed.port_or_known_default().unwrap_or(443);
+            if let Err(err) = sealmux_policy::validate_resolved_ips(h, port, false).await {
+                let reason = err.to_string();
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_http_request",
+                    unique_handles.iter().next().cloned(),
+                    Some(h.clone()),
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    json!({ "error": "sealmux_policy_denied", "reason": reason }).to_string(),
+                )]));
+            }
+        }
+
         let mut req_builder = self.ctx.http.request(method, final_url.as_str());
         if let Some(ms) = params.timeout_ms {
             req_builder = req_builder.timeout(Duration::from_millis(ms.clamp(100, 120_000)));
@@ -536,11 +584,10 @@ impl SealMuxMcpServer {
         let mut total_scrub_report = sealmux_policy::ScrubReport::default();
 
         for (k, v) in resp.headers() {
-            if let Ok(s) = v.to_str() {
-                let (scrubbed, rep) = self.ctx.dlp.scrub_text(s);
-                total_scrub_report.merge(rep);
-                resp_headers.insert(k.to_string(), scrubbed);
-            }
+            let (scrubbed_bytes, rep) = self.ctx.dlp.scrub_bytes(v.as_bytes());
+            total_scrub_report.merge(rep);
+            let val_str = String::from_utf8_lossy(&scrubbed_bytes).into_owned();
+            resp_headers.insert(k.to_string(), val_str);
         }
 
         let body_text = resp.text().await.unwrap_or_default();
@@ -623,6 +670,30 @@ impl SealMuxMcpServer {
             }
         };
 
+        if !self.ctx.policy.allow_loopback_for_tests {
+            let port = url::Url::parse(&params.url)
+                .ok()
+                .and_then(|u| u.port_or_known_default())
+                .unwrap_or(443);
+            if let Err(err) =
+                sealmux_policy::validate_resolved_ips(&target.normalized_host, port, false).await
+            {
+                let reason = err.to_string();
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_oauth_request",
+                    Some(params.handle.clone()),
+                    Some(target.normalized_host),
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    json!({ "error": "sealmux_policy_denied", "handle": params.handle, "reason": reason })
+                        .to_string(),
+                )]));
+            }
+        }
+
         let access_token = match self
             .ctx
             .oauth
@@ -664,11 +735,10 @@ impl SealMuxMcpServer {
         let mut resp_headers = HashMap::new();
         let mut total_scrub = sealmux_policy::ScrubReport::default();
         for (k, v) in resp.headers() {
-            if let Ok(s) = v.to_str() {
-                let (scrubbed, rep) = self.ctx.dlp.scrub_text(s);
-                total_scrub.merge(rep);
-                resp_headers.insert(k.to_string(), scrubbed);
-            }
+            let (scrubbed_bytes, rep) = self.ctx.dlp.scrub_bytes(v.as_bytes());
+            total_scrub.merge(rep);
+            let val_str = String::from_utf8_lossy(&scrubbed_bytes).into_owned();
+            resp_headers.insert(k.to_string(), val_str);
         }
         let raw_body = resp.text().await.unwrap_or_default();
         let (scrubbed_body, body_rep) = self.ctx.dlp.scrub_text(&raw_body);

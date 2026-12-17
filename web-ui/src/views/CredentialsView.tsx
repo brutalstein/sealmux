@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { KeyRound, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { ApiError, SealMuxClient } from "../api/client.ts";
 import type { CredentialSummary } from "../api/types.ts";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
@@ -89,10 +89,10 @@ export function CredentialsView({ client, onCredentialsChanged }: CredentialsVie
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-vault-ink">
+          <h1 className="text-xl font-semibold tracking-tight text-vault-ink sm:text-2xl">
             Sealed Credentials & Importer
           </h1>
-          <p className="mt-1 text-sm text-vault-muted">
+          <p className="mt-1 max-w-[65ch] text-sm text-vault-muted">
             Manage handle metadata, Domain-Lock rules, and approval tiers. Secret payloads remain sealed.
           </p>
         </div>
@@ -101,7 +101,7 @@ export function CredentialsView({ client, onCredentialsChanged }: CredentialsVie
           <button
             type="button"
             onClick={() => void loadCredentials()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
+            className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Refresh
@@ -109,7 +109,7 @@ export function CredentialsView({ client, onCredentialsChanged }: CredentialsVie
           <button
             type="button"
             onClick={() => setAddOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-3.5 py-2 text-xs font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover"
+            className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-3.5 py-2 text-xs font-semibold text-vault-recess hover:bg-signal-amber-hover"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Add Credential
@@ -120,7 +120,7 @@ export function CredentialsView({ client, onCredentialsChanged }: CredentialsVie
       {/* Search & Handles List */}
       <section
         aria-label="Vault Handles"
-        className="rounded-lg border border-vault-hairline bg-vault-panel"
+        className="surface-panel rounded-lg border border-vault-hairline bg-vault-panel"
       >
         <div className="flex flex-col gap-3 border-b border-vault-hairline p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1 sm:max-w-sm">
@@ -134,10 +134,10 @@ export function CredentialsView({ client, onCredentialsChanged }: CredentialsVie
               placeholder="Filter handles, domains, tags..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-md border border-vault-hairline-strong bg-vault-recess py-1.5 pr-3 pl-9 text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+              className="surface-recess w-full rounded-md border border-vault-hairline-strong bg-vault-recess py-1.5 pr-3 pl-9 text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
             />
           </div>
-          <span className="font-mono text-xs text-vault-muted">
+          <span className="font-mono text-xs tabular-nums text-vault-muted">
             {filtered.length} of {credentials.length} handles
           </span>
         </div>
@@ -149,12 +149,21 @@ export function CredentialsView({ client, onCredentialsChanged }: CredentialsVie
         ) : null}
 
         {loading ? (
-          <div className="p-6 text-sm text-vault-muted">Loading handles...</div>
+          <div className="space-y-2.5 p-6">
+            <p className="text-sm text-vault-muted">Loading handles...</p>
+            <div className="h-8 animate-pulse rounded bg-vault-recess" aria-hidden="true" />
+            <div className="h-8 animate-pulse rounded bg-vault-recess" aria-hidden="true" />
+          </div>
         ) : filtered.length === 0 ? (
-          <div className="p-6 text-center text-sm text-vault-muted">
-            {credentials.length === 0
-              ? "Vault has no credentials yet. Use Add Credential or the Importer below."
-              : "No credentials match the current filter."}
+          <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
+            <div className="rounded-md border border-vault-hairline-strong bg-vault-recess p-3 text-signal-amber">
+              <KeyRound className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <p className="mt-3 max-w-[48ch] text-sm text-vault-muted">
+              {credentials.length === 0
+                ? "Vault has no credentials yet. Use Add Credential or the Importer below."
+                : "No credentials match the current filter."}
+            </p>
           </div>
         ) : (
           <>

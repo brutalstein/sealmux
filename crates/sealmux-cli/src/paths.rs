@@ -99,7 +99,7 @@ pub fn open_vault(
         }
     };
 
-    let vault = Arc::new(SqliteVault::open(&db_path, dek.clone())?);
+    let vault = Arc::new(SqliteVault::open(vault_dir, dek.clone())?);
     Ok((vault, unsealer, dek))
 }
 

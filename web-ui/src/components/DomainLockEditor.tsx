@@ -93,13 +93,13 @@ export function DomainLockEditor({
               }
             }}
             onKeyDown={handleKeyDown}
-            className="w-full rounded-md border border-vault-hairline-strong bg-vault-recess py-2 pr-3 pl-9 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+            className="surface-recess w-full rounded-md border border-vault-hairline-strong bg-vault-recess py-2 pr-3 pl-9 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
           />
         </div>
         <button
           type="button"
           onClick={commitDomain}
-          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3.5 py-2 text-sm font-medium text-vault-ink transition-colors hover:border-signal-amber/60 hover:text-signal-amber"
+          className="tactile-btn inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3.5 py-2 text-sm font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           Add Domain

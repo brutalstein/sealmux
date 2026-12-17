@@ -42,7 +42,11 @@ export function CopyButton({
       type="button"
       onClick={() => void handleCopy()}
       aria-label={ariaLabel ?? label}
-      className={`inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-2.5 py-1.5 text-xs font-medium text-vault-ink transition-colors hover:border-signal-amber/60 hover:text-signal-amber ${className}`}
+      className={`tactile-btn inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+        copied
+          ? "border-signal-ok/50 bg-emerald-950/35 text-signal-ok"
+          : "border-vault-hairline-strong bg-vault-elevated text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
+      } ${className}`}
     >
       {copied ? (
         <>

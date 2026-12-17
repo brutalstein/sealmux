@@ -61,7 +61,7 @@ export function ConfirmDialog({
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="rounded-md border border-vault-hairline-strong bg-vault-elevated px-3.5 py-2 text-sm font-medium text-vault-ink transition-colors hover:bg-vault-hairline disabled:opacity-50"
+            className="tactile-btn rounded-md border border-vault-hairline-strong bg-vault-elevated px-3.5 py-2 text-sm font-medium text-vault-ink hover:bg-vault-hairline disabled:opacity-50"
           >
             {cancelLabel}
           </button>
@@ -70,7 +70,7 @@ export function ConfirmDialog({
             data-autofocus
             onClick={() => void onConfirm()}
             disabled={busy}
-            className={`rounded-md border px-3.5 py-2 text-sm font-semibold transition-colors disabled:opacity-50 ${confirmButtonClass}`}
+            className={`tactile-btn rounded-md border px-3.5 py-2 text-sm font-semibold disabled:opacity-50 ${confirmButtonClass}`}
           >
             {busy ? "Working..." : confirmLabel}
           </button>

@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FileCheck2,
   RefreshCw,
+  ScrollText,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -137,16 +138,16 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-vault-ink">
+          <h1 className="text-xl font-semibold tracking-tight text-vault-ink sm:text-2xl">
             Audit Log & DLP Alerts
           </h1>
-          <p className="mt-1 text-sm text-vault-muted">
+          <p className="mt-1 max-w-[65ch] text-sm text-vault-muted">
             Tamper-evident hash-chained access log. Highlighted rows mark DLP-scrubbed responses and denied attempts.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink">
+          <label className="tactile-btn inline-flex cursor-pointer items-center gap-2 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink">
             <input
               type="checkbox"
               checked={autoRefresh}
@@ -159,7 +160,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
           <button
             type="button"
             onClick={() => void loadAudit()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
+            className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-2 text-xs font-medium text-vault-ink hover:border-signal-amber/60 hover:text-signal-amber"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Refresh
@@ -169,7 +170,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
             type="button"
             disabled={verifying}
             onClick={() => void handleVerifyChain()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-3.5 py-2 text-xs font-semibold text-vault-recess transition-colors hover:bg-signal-amber-hover disabled:opacity-50"
+            className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-3.5 py-2 text-xs font-semibold text-vault-recess hover:bg-signal-amber-hover disabled:opacity-50"
           >
             <FileCheck2 className="h-4 w-4" aria-hidden="true" />
             {verifying ? "Verifying..." : "Verify Cryptographic Chain"}
@@ -190,10 +191,10 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
       {verifyReport ? (
         <section
           aria-label="Chain Verification Report"
-          className={`rounded-lg border p-4 ${
+          className={`surface-panel rounded-lg border border-l-4 p-4 ${
             verifyReport.valid
-              ? "border-signal-ok/50 bg-emerald-950/30"
-              : "border-signal-deny bg-red-950/40"
+              ? "border-signal-ok/50 border-l-signal-ok bg-emerald-950/30"
+              : "border-signal-deny border-l-signal-deny bg-red-950/40"
           }`}
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -209,7 +210,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
                     ? "Cryptographic Chain Verified"
                     : "Cryptographic Chain Verification Failed"}
                 </h2>
-                <p className="mt-0.5 font-mono text-xs text-vault-muted">
+                <p className="mt-0.5 font-mono text-xs tabular-nums text-vault-muted">
                   entries: {verifyReport.total_entries}
                   {verifyReport.head_hash ? ` · head: ${verifyReport.head_hash}` : ""}
                   {verifyReport.first_invalid_seq !== null
@@ -231,7 +232,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
       ) : null}
 
       {/* Filter Toolbar */}
-      <section className="rounded-lg border border-vault-hairline bg-vault-panel">
+      <section className="surface-panel rounded-lg border border-vault-hairline bg-vault-panel">
         <div className="flex flex-col gap-3 border-b border-vault-hairline p-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Decision filter">
             {(["ALL", "ALLOW", "DENY", "SCRUBBED", "ERROR"] as const).map((dec) => {
@@ -242,7 +243,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
                   type="button"
                   aria-pressed={active}
                   onClick={() => handleDecisionChange(dec)}
-                  className={`rounded-md border px-2.5 py-1.5 font-mono text-xs transition-colors ${
+                  className={`tactile-btn rounded-md border px-2.5 py-1.5 font-mono text-xs ${
                     active
                       ? dec === "DENY"
                         ? "border-signal-deny bg-signal-deny-solid font-semibold text-white"
@@ -268,12 +269,12 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
                 placeholder="Search agent, handle, host, reason..."
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                className="w-full rounded-md border border-vault-hairline-strong bg-vault-recess py-1.5 pr-3 pl-9 text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+                className="surface-recess w-full rounded-md border border-vault-hairline-strong bg-vault-recess py-1.5 pr-3 pl-9 text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
               />
             </div>
             <button
               type="submit"
-              className="rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60"
+              className="tactile-btn rounded-md border border-vault-hairline-strong bg-vault-elevated px-3 py-1.5 text-xs font-medium text-vault-ink hover:border-signal-amber/60"
             >
               Filter
             </button>
@@ -287,10 +288,20 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
         ) : null}
 
         {loading ? (
-          <div className="p-6 text-sm text-vault-muted">Loading audit stream...</div>
+          <div className="space-y-2.5 p-6">
+            <p className="text-sm text-vault-muted">Loading audit stream...</p>
+            <div className="h-8 animate-pulse rounded bg-vault-recess" aria-hidden="true" />
+            <div className="h-8 animate-pulse rounded bg-vault-recess" aria-hidden="true" />
+            <div className="h-8 animate-pulse rounded bg-vault-recess" aria-hidden="true" />
+          </div>
         ) : entries.length === 0 ? (
-          <div className="p-6 text-center text-sm text-vault-muted">
-            No audit entries match the current filters.
+          <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
+            <div className="rounded-md border border-vault-hairline-strong bg-vault-recess p-3 text-signal-amber">
+              <ScrollText className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <p className="mt-3 text-sm text-vault-muted">
+              No audit entries match the current filters.
+            </p>
           </div>
         ) : (
           <>
@@ -328,7 +339,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
                         <td className="px-3 py-2.5 font-mono tabular-nums text-vault-muted">
                           #{entry.seq}
                         </td>
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-vault-muted">
+                        <td className="px-3 py-2.5 font-mono text-[11px] tabular-nums text-vault-muted">
                           {formatTimestamp(entry.timestamp)}
                         </td>
                         <td className="px-3 py-2.5 font-mono text-vault-ink">
@@ -400,7 +411,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
 
         {/* Pagination footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-vault-hairline px-4 py-3 text-xs text-vault-muted">
-          <span className="font-mono">
+          <span className="font-mono tabular-nums">
             Showing {entries.length} of {total} entries
             {beforeSeq !== undefined ? ` (before #${beforeSeq})` : ""}
           </span>
@@ -410,7 +421,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
               type="button"
               disabled={cursorHistory.length === 0}
               onClick={handleNewer}
-              className="inline-flex items-center gap-1 rounded-md border border-vault-hairline-strong bg-vault-recess px-2.5 py-1 text-xs font-medium text-vault-ink hover:border-signal-amber/60 disabled:opacity-40"
+              className="tactile-btn inline-flex items-center gap-1 rounded-md border border-vault-hairline-strong bg-vault-recess px-2.5 py-1 text-xs font-medium text-vault-ink hover:border-signal-amber/60 disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
               Newer
@@ -419,7 +430,7 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
               type="button"
               disabled={!hasOlder}
               onClick={handleOlder}
-              className="inline-flex items-center gap-1 rounded-md border border-vault-hairline-strong bg-vault-recess px-2.5 py-1 text-xs font-medium text-vault-ink hover:border-signal-amber/60 disabled:opacity-40"
+              className="tactile-btn inline-flex items-center gap-1 rounded-md border border-vault-hairline-strong bg-vault-recess px-2.5 py-1 text-xs font-medium text-vault-ink hover:border-signal-amber/60 disabled:opacity-40"
             >
               Older
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />

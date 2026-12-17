@@ -16,7 +16,8 @@ use hudsucker::{
 use sealmux_core::{AuditDecision, NewAuditEvent, VaultRepository};
 use sealmux_policy::{
     AgentRateLimiter, AuthenticatedAgent, DlpEngine, DlpScrubber, DomainPolicy, KillSwitch,
-    PolicyError, authenticate_agent_token, extract_placeholders, substitute_placeholders,
+    PolicyError, authenticate_agent_token, extract_placeholders, normalize_host, ssrf_block_reason,
+    substitute_placeholders, sync_external_vault_changes,
 };
 use secrecy::SecretString;
 use serde_json::json;
@@ -142,6 +143,12 @@ impl HttpHandler for SealMuxProxyHandler {
         _ctx: &HttpContext,
         req: Request<Body>,
     ) -> RequestOrResponse {
+        let _ = sync_external_vault_changes(
+            self.state.vault.as_ref(),
+            &self.state.kill_switch,
+            &self.state.dlp,
+        );
+
         if self.state.kill_switch.is_active() {
             self.record_audit(
                 "proxy",
@@ -162,14 +169,75 @@ impl HttpHandler for SealMuxProxyHandler {
 
         if req.method() == Method::CONNECT {
             let (mut parts, body) = req.into_parts();
-            self.connect_authority = parts.uri.authority().map(|a| a.to_string());
+            let raw_authority = parts.uri.authority().map(|a| a.to_string());
+            let Some(auth_str) = raw_authority else {
+                let reason = "CONNECT request missing authority";
+                self.record_audit(
+                    "proxy",
+                    "proxy_connect",
+                    None,
+                    None,
+                    AuditDecision::Deny,
+                    reason,
+                );
+                return Self::json_error_response(
+                    StatusCode::FORBIDDEN,
+                    "sealmux_ssrf_blocked",
+                    None,
+                    reason,
+                )
+                .into();
+            };
+
+            let normalized_host = match normalize_host(&auth_str) {
+                Ok(h) => h,
+                Err(err) => {
+                    let reason = err.to_string();
+                    self.record_audit(
+                        "proxy",
+                        "proxy_connect",
+                        None,
+                        Some(auth_str),
+                        AuditDecision::Deny,
+                        &reason,
+                    );
+                    return Self::json_error_response(
+                        StatusCode::FORBIDDEN,
+                        "sealmux_ssrf_blocked",
+                        None,
+                        &reason,
+                    )
+                    .into();
+                }
+            };
+
+            if let Some(reason) =
+                ssrf_block_reason(&normalized_host, self.state.policy.allow_loopback_for_tests)
+            {
+                self.record_audit(
+                    "proxy",
+                    "proxy_connect",
+                    None,
+                    Some(normalized_host),
+                    AuditDecision::Deny,
+                    reason,
+                );
+                return Self::json_error_response(
+                    StatusCode::FORBIDDEN,
+                    "sealmux_ssrf_blocked",
+                    None,
+                    reason,
+                )
+                .into();
+            }
+
             if let Some(tok) = extract_token_from_headers(&parts.headers) {
                 if let Err((status, reason)) = self.authenticate(Some(&tok)) {
                     self.record_audit(
                         "proxy",
                         "proxy_connect",
                         None,
-                        self.connect_authority.clone(),
+                        Some(auth_str),
                         AuditDecision::Deny,
                         &reason,
                     );
@@ -183,6 +251,7 @@ impl HttpHandler for SealMuxProxyHandler {
                 }
                 self.connect_token = Some(tok);
             }
+            self.connect_authority = Some(auth_str);
             strip_proxy_auth_headers(&mut parts.headers);
             return Request::from_parts(parts, body).into();
         }
@@ -201,6 +270,157 @@ impl HttpHandler for SealMuxProxyHandler {
         };
 
         let (mut parts, body) = req.into_parts();
+
+        // Strict CONNECT authority vs. Host header & URI authority binding
+        if let Some(ref connect_auth) = self.connect_authority {
+            let connect_host = match normalize_host(connect_auth) {
+                Ok(h) => h,
+                Err(err) => {
+                    let reason = format!("invalid CONNECT authority '{connect_auth}': {err}");
+                    self.record_audit(
+                        "proxy",
+                        "proxy_inject",
+                        None,
+                        Some(connect_auth.clone()),
+                        AuditDecision::Deny,
+                        &reason,
+                    );
+                    return Self::json_error_response(
+                        StatusCode::FORBIDDEN,
+                        "sealmux_host_authority_mismatch",
+                        None,
+                        &reason,
+                    )
+                    .into();
+                }
+            };
+
+            let host_headers: Vec<&HeaderValue> = parts.headers.get_all(HOST).iter().collect();
+            if host_headers.len() > 1 {
+                let reason = "multiple Host headers inside CONNECT tunnel are prohibited";
+                self.record_audit(
+                    "proxy",
+                    "proxy_inject",
+                    None,
+                    Some(connect_host),
+                    AuditDecision::Deny,
+                    reason,
+                );
+                return Self::json_error_response(
+                    StatusCode::FORBIDDEN,
+                    "sealmux_host_authority_mismatch",
+                    None,
+                    reason,
+                )
+                .into();
+            }
+
+            if let Some(host_val) = host_headers.first() {
+                let Ok(host_str) = host_val.to_str() else {
+                    let reason = "non-UTF-8 Host header inside CONNECT tunnel";
+                    self.record_audit(
+                        "proxy",
+                        "proxy_inject",
+                        None,
+                        Some(connect_host),
+                        AuditDecision::Deny,
+                        reason,
+                    );
+                    return Self::json_error_response(
+                        StatusCode::FORBIDDEN,
+                        "sealmux_host_authority_mismatch",
+                        None,
+                        reason,
+                    )
+                    .into();
+                };
+                match normalize_host(host_str) {
+                    Ok(hdr_host) if hdr_host == connect_host => {}
+                    Ok(hdr_host) => {
+                        let reason = format!(
+                            "Host header '{hdr_host}' does not match CONNECT authority '{connect_host}'"
+                        );
+                        self.record_audit(
+                            "proxy",
+                            "proxy_inject",
+                            None,
+                            Some(connect_host),
+                            AuditDecision::Deny,
+                            &reason,
+                        );
+                        return Self::json_error_response(
+                            StatusCode::FORBIDDEN,
+                            "sealmux_host_authority_mismatch",
+                            None,
+                            &reason,
+                        )
+                        .into();
+                    }
+                    Err(err) => {
+                        let reason = format!("invalid Host header inside CONNECT tunnel: {err}");
+                        self.record_audit(
+                            "proxy",
+                            "proxy_inject",
+                            None,
+                            Some(connect_host),
+                            AuditDecision::Deny,
+                            &reason,
+                        );
+                        return Self::json_error_response(
+                            StatusCode::FORBIDDEN,
+                            "sealmux_host_authority_mismatch",
+                            None,
+                            &reason,
+                        )
+                        .into();
+                    }
+                }
+            }
+
+            if let Some(uri_auth) = parts.uri.authority() {
+                match normalize_host(uri_auth.as_str()) {
+                    Ok(uri_host) if uri_host == connect_host => {}
+                    Ok(uri_host) => {
+                        let reason = format!(
+                            "URI authority '{uri_host}' does not match CONNECT authority '{connect_host}'"
+                        );
+                        self.record_audit(
+                            "proxy",
+                            "proxy_inject",
+                            None,
+                            Some(connect_host),
+                            AuditDecision::Deny,
+                            &reason,
+                        );
+                        return Self::json_error_response(
+                            StatusCode::FORBIDDEN,
+                            "sealmux_host_authority_mismatch",
+                            None,
+                            &reason,
+                        )
+                        .into();
+                    }
+                    Err(err) => {
+                        let reason = format!("invalid URI authority inside CONNECT tunnel: {err}");
+                        self.record_audit(
+                            "proxy",
+                            "proxy_inject",
+                            None,
+                            Some(connect_host),
+                            AuditDecision::Deny,
+                            &reason,
+                        );
+                        return Self::json_error_response(
+                            StatusCode::FORBIDDEN,
+                            "sealmux_host_authority_mismatch",
+                            None,
+                            &reason,
+                        )
+                        .into();
+                    }
+                }
+            }
+        }
         let req_token = extract_token_from_headers(&parts.headers);
         strip_proxy_auth_headers(&mut parts.headers);
 
@@ -503,21 +723,28 @@ impl HttpHandler for SealMuxProxyHandler {
 
         let mut total_report = sealmux_policy::ScrubReport::default();
 
-        // Scrub response headers
-        let header_keys: Vec<(HeaderName, String)> = parts
-            .headers
-            .iter()
-            .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.clone(), s.to_string())))
-            .collect();
-        for (name, val) in header_keys {
-            let (scrubbed, rep) = self.state.dlp.scrub_text(&val);
+        // Scrub response headers losslessly (preserving multi-value headers and scanning raw bytes)
+        let old_headers = std::mem::take(&mut parts.headers);
+        let mut new_headers = http::HeaderMap::with_capacity(old_headers.len());
+        let mut current_name: Option<HeaderName> = None;
+        for (opt_name, val) in old_headers {
+            if let Some(name) = opt_name {
+                current_name = Some(name);
+            }
+            let Some(ref name) = current_name else {
+                continue;
+            };
+            let (scrubbed_bytes, rep) = self.state.dlp.scrub_bytes(val.as_bytes());
             if rep.was_scrubbed() {
                 total_report.merge(rep);
-                if let Ok(hv) = HeaderValue::from_str(&scrubbed) {
-                    parts.headers.insert(name, hv);
-                }
+                let hv = HeaderValue::from_bytes(&scrubbed_bytes)
+                    .unwrap_or_else(|_| HeaderValue::from_static("[SEALMUX_REDACTED]"));
+                new_headers.append(name.clone(), hv);
+            } else {
+                new_headers.append(name.clone(), val);
             }
         }
+        parts.headers = new_headers;
 
         // Scrub response body bytes
         let (scrubbed_body, body_rep) = self.state.dlp.scrub_bytes(&collected);
@@ -618,6 +845,14 @@ fn extract_token_from_headers(headers: &http::HeaderMap) -> Option<String> {
 }
 
 fn build_effective_url(parts: &http::request::Parts, connect_authority: Option<&str>) -> String {
+    let path_and_query = parts
+        .uri
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or("/");
+    if let Some(auth) = connect_authority {
+        return format!("https://{auth}{path_and_query}");
+    }
     if parts.uri.scheme().is_some() && parts.uri.authority().is_some() {
         return parts.uri.to_string();
     }
@@ -625,19 +860,8 @@ fn build_effective_url(parts: &http::request::Parts, connect_authority: Option<&
         .headers
         .get(HOST)
         .and_then(|v| v.to_str().ok())
-        .or(connect_authority)
         .unwrap_or("unknown");
-    let scheme = if connect_authority.is_some() {
-        "https"
-    } else {
-        "http"
-    };
-    let path_and_query = parts
-        .uri
-        .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or("/");
-    format!("{scheme}://{host}{path_and_query}")
+    format!("http://{host}{path_and_query}")
 }
 
 fn extract_host_for_audit(url_str: &str) -> Option<String> {

@@ -185,3 +185,135 @@ async fn proxy_injects_for_allowed_host_blocks_evil_host_and_scrubs_echoed_secre
 
     proxy.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn proxy_scrubs_multi_value_and_raw_byte_headers_losslessly() {
+    init_rustls_ring();
+
+    let dir = tempfile::tempdir().unwrap();
+    let dek = MasterKey::generate().unwrap();
+    let vault = Arc::new(SqliteVault::open(dir.path(), dek.clone()).unwrap());
+    let secret_val = "sk-proxy-live-secret-99887766";
+
+    vault
+        .upsert_credential(NewCredential {
+            handle: "openai_prod".to_string(),
+            allowed_domains: vec!["127.0.0.1".to_string()],
+            injection_policy: InjectionPolicy::default(),
+            tags: vec![],
+            payload: CredentialPayload::ApiKey {
+                value: secret_val.to_string(),
+                header_template: None,
+            },
+        })
+        .unwrap();
+
+    let dlp = DlpEngine::new();
+    dlp.rebuild_from_vault(vault.as_ref()).unwrap();
+
+    let minted = issue_and_store_agent_token(
+        vault.as_ref(),
+        "cookie-agent",
+        vec!["openai_prod".to_string()],
+        vec!["*".to_string()],
+        120,
+    )
+    .unwrap();
+
+    let upstream = MockTlsServer::spawn(move |_req| async move {
+        let mut raw_val = b"\xfe\xffsecret=".to_vec();
+        raw_val.extend_from_slice(secret_val.as_bytes());
+        let non_utf8_hv = http::HeaderValue::from_bytes(&raw_val).unwrap();
+
+        Response::builder()
+            .status(StatusCode::OK)
+            .header("set-cookie", "session=benign_cookie_123; Path=/")
+            .header(
+                "set-cookie",
+                format!("leaked={secret_val}; HttpOnly; Path=/"),
+            )
+            .header("x-binary-leak", non_utf8_hv)
+            .body(Bytes::from_static(b"ok"))
+            .unwrap()
+    })
+    .await
+    .unwrap();
+
+    let ca_mat = ensure_root_ca(dir.path(), &dek).unwrap();
+    let ca_pem = ca_mat.cert_pem.clone();
+    let proxy_state = Arc::new(ProxyState {
+        vault: vault.clone(),
+        dlp,
+        kill_switch: KillSwitch::new(false),
+        rate_limiter: AgentRateLimiter::new(),
+        policy: DomainPolicy::with_loopback_for_tests(true),
+        require_agent_auth: true,
+        default_agent_token: None,
+    });
+    let proxy = spawn_proxy_server(
+        "127.0.0.1:0".parse().unwrap(),
+        ca_mat.into_authority().unwrap(),
+        proxy_state,
+        vec![upstream.cert_der.clone()],
+    )
+    .await
+    .unwrap();
+
+    let proxy_url = format!(
+        "http://sealmux:{}@{}",
+        minted.token.expose_secret(),
+        proxy.addr
+    );
+    let ca_cert = reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap();
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(&proxy_url).unwrap())
+        .tls_certs_only([ca_cert])
+        .build()
+        .unwrap();
+
+    let resp = client
+        .get(format!("https://{}/cookies", upstream.addr))
+        .header("Authorization", "Bearer {{smx:openai_prod}}")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let cookies: Vec<String> = resp
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|hv| hv.to_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        cookies.len(),
+        2,
+        "both Set-Cookie headers must be preserved: {cookies:?}"
+    );
+    assert!(
+        cookies
+            .iter()
+            .any(|c| c == "session=benign_cookie_123; Path=/")
+    );
+    assert!(
+        cookies
+            .iter()
+            .any(|c| c == "leaked=[SEALMUX_REDACTED:openai_prod]; HttpOnly; Path=/")
+    );
+    assert!(!cookies.iter().any(|c| c.contains(secret_val)));
+
+    let bin_hdr = resp.headers().get("x-binary-leak").unwrap().as_bytes();
+    assert!(
+        !bin_hdr
+            .windows(secret_val.len())
+            .any(|w| w == secret_val.as_bytes()),
+        "non-UTF-8 header leaked raw secret"
+    );
+    assert!(
+        bin_hdr
+            .windows(b"[SEALMUX_REDACTED:openai_prod]".len())
+            .any(|w| w == b"[SEALMUX_REDACTED:openai_prod]")
+    );
+
+    proxy.shutdown().await.unwrap();
+}

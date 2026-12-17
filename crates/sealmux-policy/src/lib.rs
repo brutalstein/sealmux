@@ -10,11 +10,11 @@ pub mod token;
 
 pub use dlp::{DlpEngine, DlpScrubber, ScrubReport};
 pub use domain::{
-    DomainPolicy, ValidatedTarget, host_matches_pattern, normalize_host, ssrf_block_reason,
-    validate_domain_pattern,
+    DomainPolicy, ValidatedTarget, host_matches_pattern, normalize_host, resolved_ip_ssrf_reason,
+    ssrf_block_reason, validate_domain_pattern, validate_resolved_ips,
 };
 pub use error::{PolicyError, Result};
-pub use killswitch::KillSwitch;
+pub use killswitch::{KillSwitch, sync_external_vault_changes};
 pub use placeholder::{PlaceholderRef, extract_placeholders, substitute_placeholders};
 pub use token::{
     AgentRateLimiter, AuthenticatedAgent, MintedAgentToken, authenticate_agent_token,

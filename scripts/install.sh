@@ -3,9 +3,9 @@ set -euo pipefail
 
 # SealMux POSIX Installer (macOS / Linux / WSL2)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/sealmux/sealmux/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/brutalstein/sealmux/main/scripts/install.sh | bash
 
-REPO="${SEALMUX_REPO:-sealmux/sealmux}"
+REPO="${SEALMUX_REPO:-brutalstein/sealmux}"
 VERSION="${SEALMUX_VERSION:-latest}"
 INSTALL_DIR="${SEALMUX_INSTALL_DIR:-$HOME/.local/bin}"
 RUN_INIT="${SEALMUX_SKIP_INIT:-0}"
@@ -90,8 +90,16 @@ main() {
       verify_sha256 "${tmpdir}/${archive_name}" "$expected"
       tar -xzf "${tmpdir}/${archive_name}" -C "$tmpdir"
       install -m 0755 "${tmpdir}/sealmux" "$INSTALL_DIR/sealmux"
+    elif command -v git >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1; then
+      log "Release archive unavailable at ${base_url}; cloning https://github.com/${REPO}.git and building from source..."
+      git clone --depth 1 "https://github.com/${REPO}.git" "${tmpdir}/src"
+      if [ -d "${tmpdir}/src/web-ui" ] && [ ! -f "${tmpdir}/src/web-ui/dist/index.html" ] && command -v npm >/dev/null 2>&1; then
+        (cd "${tmpdir}/src/web-ui" && npm ci && npm run build)
+      fi
+      (cd "${tmpdir}/src" && cargo build --release -p sealmux-cli --bin sealmux)
+      install -m 0755 "${tmpdir}/src/target/release/sealmux" "$INSTALL_DIR/sealmux"
     else
-      err "Failed to download release archive from ${base_url}. Clone repository and run cargo build --release instead."
+      err "Failed to download release archive from ${base_url}, and git/cargo are not available for source build."
     fi
   fi
 

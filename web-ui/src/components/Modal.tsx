@@ -118,7 +118,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-vault-obsidian/80 p-3 backdrop-blur-xs sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -132,11 +132,11 @@ export function Modal({
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
-        className={`w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-lg border border-vault-hairline-strong bg-vault-panel text-vault-ink shadow-2xl`}
+        className={`surface-panel w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-lg border border-vault-hairline-strong border-t-2 border-t-signal-amber/60 bg-vault-panel text-vault-ink`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-vault-hairline px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-vault-hairline bg-vault-recess/45 px-5 py-4">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-base font-semibold text-vault-ink">
+            <h2 id={titleId} className="text-base font-semibold tracking-tight text-vault-ink">
               {title}
             </h2>
             {description ? (
@@ -149,7 +149,7 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="shrink-0 rounded-md border border-transparent p-1.5 text-vault-muted transition-colors hover:border-vault-hairline hover:bg-vault-elevated hover:text-vault-ink"
+            className="tactile-btn shrink-0 rounded-md border border-transparent p-1.5 text-vault-muted hover:border-vault-hairline-strong hover:bg-vault-elevated hover:text-vault-ink"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

@@ -29,8 +29,8 @@ pub struct ServiceManifest {
     pub service_name: &'static str,
 }
 
-/// Build the native service definition for Windows Task Scheduler, macOS `launchd`, or Linux `systemd --user`.
-pub fn service_manifest_path_and_content(
+/// Build a Windows Task Scheduler XML manifest explicitly (also testable on non-Windows hosts).
+pub fn build_windows_task_manifest(
     vault_dir: &Path,
     exe_path: &Path,
     port: u16,
@@ -41,9 +41,8 @@ pub fn service_manifest_path_and_content(
     let vault_str = vault_dir.to_string_lossy();
     let args = format!("daemon --vault \"{vault_str}\" --port {port} --proxy-port {proxy_port}");
 
-    if cfg!(target_os = "windows") {
-        let content = format!(
-            r#"<?xml version="1.0" encoding="UTF-16"?>
+    let content = format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>SealMux Zero-Exposure Credential Broker Daemon</Description>
@@ -78,15 +77,45 @@ pub fn service_manifest_path_and_content(
   </Actions>
 </Task>
 "#,
-            xml_escape(exe_str),
-            xml_escape(&args)
-        );
-        ServiceManifest {
-            platform: "windows-task-scheduler",
-            path: vault_dir.join("service").join("sealmux-daemon.xml"),
-            content,
-            service_name: "SealMuxDaemon",
+        xml_escape(exe_str),
+        xml_escape(&args)
+    );
+    ServiceManifest {
+        platform: "windows-task-scheduler",
+        path: vault_dir.join("service").join("sealmux-daemon.xml"),
+        content,
+        service_name: "SealMuxDaemon",
+    }
+}
+
+/// Encode a generated [`ServiceManifest`] into exact on-disk bytes.
+/// Windows Task Scheduler manifests declaring `encoding="UTF-16"` are encoded as UTF-16LE with BOM.
+pub fn encode_service_manifest_bytes(manifest: &ServiceManifest) -> Vec<u8> {
+    if manifest.platform == "windows-task-scheduler" {
+        let mut bytes = Vec::with_capacity(2 + manifest.content.len() * 2);
+        bytes.extend_from_slice(&[0xFF, 0xFE]);
+        for unit in manifest.content.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
         }
+        bytes
+    } else {
+        manifest.content.as_bytes().to_vec()
+    }
+}
+
+/// Build the native service definition for Windows Task Scheduler, macOS `launchd`, or Linux `systemd --user`.
+pub fn service_manifest_path_and_content(
+    vault_dir: &Path,
+    exe_path: &Path,
+    port: u16,
+    proxy_port: u16,
+) -> ServiceManifest {
+    let exe_clean = exe_path.to_string_lossy();
+    let exe_str = exe_clean.strip_prefix(r"\\?\").unwrap_or(&exe_clean);
+    let vault_str = vault_dir.to_string_lossy();
+
+    if cfg!(target_os = "windows") {
+        build_windows_task_manifest(vault_dir, exe_path, port, proxy_port)
     } else if cfg!(target_os = "macos") {
         let log_dir = vault_dir.join("logs");
         let content = format!(
@@ -192,7 +221,8 @@ fn install_service(manifest: &ServiceManifest, vault_dir: &Path) -> Result<Strin
         fs::create_dir_all(parent)?;
     }
     fs::create_dir_all(vault_dir.join("logs"))?;
-    fs::write(&manifest.path, &manifest.content).with_context(|| {
+    let bytes = encode_service_manifest_bytes(manifest);
+    fs::write(&manifest.path, bytes).with_context(|| {
         format!(
             "failed to write service manifest '{}'",
             manifest.path.display()
@@ -404,5 +434,32 @@ mod tests {
         assert!(m.content.contains("47821"));
         assert!(m.content.contains("47822"));
         assert!(m.content.contains("daemon"));
+    }
+
+    #[test]
+    fn windows_task_xml_encodes_utf16le_with_bom_and_unicode_paths() {
+        let vault = Path::new(r"C:\Users\CenkÜsta\.sealmux");
+        let exe = Path::new(r"\\?\C:\Users\CenkÜsta\R&D\sealmux.exe");
+        let manifest = build_windows_task_manifest(vault, exe, 47821, 47822);
+        assert_eq!(manifest.platform, "windows-task-scheduler");
+        assert!(
+            manifest
+                .content
+                .starts_with(r#"<?xml version="1.0" encoding="UTF-16"?>"#)
+        );
+        assert!(manifest.content.contains("CenkÜsta"));
+        assert!(manifest.content.contains("R&amp;D"));
+
+        let encoded = encode_service_manifest_bytes(&manifest);
+        assert!(encoded.len() >= 2);
+        assert_eq!(&encoded[..2], &[0xFF, 0xFE]);
+        assert_eq!((encoded.len() - 2) % 2, 0);
+
+        let units: Vec<u16> = encoded[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let decoded = String::from_utf16(&units).expect("valid UTF-16LE XML");
+        assert_eq!(decoded, manifest.content);
     }
 }

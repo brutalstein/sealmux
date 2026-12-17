@@ -2,9 +2,10 @@ name: SealMux CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -41,7 +42,20 @@ jobs:
           npm ci
           npm run typecheck
           npm run build
-          npm test
+
+      - name: Install Playwright Chromium (Linux)
+        if: runner.os == 'Linux'
+        working-directory: sidecar-browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright Chromium (Windows)
+        if: runner.os == 'Windows'
+        working-directory: sidecar-browser
+        run: npx playwright install chromium
+
+      - name: Test sidecar-browser
+        working-directory: sidecar-browser
+        run: npm test
 
   rust-workspace:
     name: Rust Workspace (${{ matrix.os }})

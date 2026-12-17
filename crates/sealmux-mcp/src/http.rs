@@ -81,6 +81,12 @@ async fn mcp_guard_middleware(
         return json_err(StatusCode::FORBIDDEN, "dns_rebinding_rejected", reason);
     }
 
+    let _ = sealmux_policy::sync_external_vault_changes(
+        state.ctx.vault.as_ref(),
+        &state.ctx.kill_switch,
+        &state.ctx.dlp,
+    );
+
     if state.ctx.kill_switch.is_active() {
         return json_err(
             StatusCode::SERVICE_UNAVAILABLE,

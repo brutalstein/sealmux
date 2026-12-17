@@ -69,9 +69,15 @@ cd sidecar-browser && npm ci && npm run build && npx playwright install chromium
 
 # Build single release binary
 cargo build --release -p sealmux-cli --bin sealmux
+
+# Option 1 (POSIX): install directly to ~/.local/bin and add to PATH
+./scripts/install.sh
+
+# Option 2 (Windows PowerShell): install to %LOCALAPPDATA%\SealMux\bin and add to User PATH
+# .\scripts\install.ps1
 ```
 
-**Or use the installer helpers:**
+**Or use the one-line installer helpers:**
 
 - **macOS / Linux / WSL2:**
   ```bash
@@ -96,8 +102,8 @@ sealmux import .env --format dotenv
 # 3. Auto-discover and configure every installed AI coding agent safely
 sealmux connect --all
 
-# 4. Launch the daemon and open the local Control Center UI
-sealmux daemon &
+# 4. Launch the daemon (if not already started via OS service) and open the local Control Center UI
+sealmux daemon &     # PowerShell: Start-Process sealmux -ArgumentList daemon
 sealmux ui
 ```
 

@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -101,6 +102,9 @@ pub trait VaultRepository: Send + Sync {
 
     /// Run SQLite `PRAGMA quick_check` or integrity verification.
     fn check_integrity(&self) -> Result<bool>;
+
+    /// Lightweight monotonic version covering both external SQLite commits and local writes.
+    fn data_version(&self) -> Result<i64>;
 }
 
 /// SQLite + mandatory XChaCha20-Poly1305 AEAD envelope implementation of [`VaultRepository`].
@@ -109,6 +113,7 @@ pub struct SqliteVault {
     dek: MasterKey,
     db_path: Option<PathBuf>,
     vault_dir: PathBuf,
+    local_version: Arc<AtomicI64>,
 }
 
 impl std::fmt::Debug for SqliteVault {
@@ -141,6 +146,7 @@ impl SqliteVault {
             dek,
             db_path: Some(db_path),
             vault_dir,
+            local_version: Arc::new(AtomicI64::new(0)),
         };
         vault.configure_and_migrate()?;
         Ok(vault)
@@ -156,6 +162,7 @@ impl SqliteVault {
             dek,
             db_path: None,
             vault_dir,
+            local_version: Arc::new(AtomicI64::new(0)),
         };
         vault.configure_and_migrate()?;
         Ok(vault)
@@ -181,7 +188,7 @@ impl SqliteVault {
                 conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", *key_hex))?;
             }
             conn.execute_batch(
-                "PRAGMA foreign_keys = ON;\nPRAGMA journal_mode = WAL;\nPRAGMA synchronous = NORMAL;",
+                "PRAGMA foreign_keys = ON;\nPRAGMA busy_timeout = 5000;\nPRAGMA journal_mode = WAL;\nPRAGMA synchronous = NORMAL;",
             )?;
 
             let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -334,6 +341,7 @@ impl VaultRepository for SqliteVault {
             )?;
 
             tx.commit()?;
+            self.local_version.fetch_add(1, Ordering::SeqCst);
 
             Ok(CredentialMetadata {
                 id,
@@ -435,6 +443,9 @@ impl VaultRepository for SqliteVault {
         self.with_connection(|conn| {
             let affected =
                 conn.execute("DELETE FROM credentials WHERE handle = ?1", params![handle])?;
+            if affected > 0 {
+                self.local_version.fetch_add(1, Ordering::SeqCst);
+            }
             Ok(affected > 0)
         })
     }
@@ -663,6 +674,7 @@ impl VaultRepository for SqliteVault {
                 "#,
                 params![if active { "1" } else { "0" }],
             )?;
+            self.local_version.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })
     }
@@ -872,6 +884,13 @@ impl VaultRepository for SqliteVault {
             let status: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
             Ok(status.eq_ignore_ascii_case("ok"))
         })
+    }
+
+    fn data_version(&self) -> Result<i64> {
+        let dv: i64 = self
+            .with_connection(|conn| Ok(conn.query_row("PRAGMA data_version", [], |r| r.get(0))?))?;
+        let local = self.local_version.load(Ordering::Acquire);
+        Ok(dv.wrapping_add(local))
     }
 }
 

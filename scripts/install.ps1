@@ -8,13 +8,14 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Repo = $(if ($env:SEALMUX_REPO) { $env:SEALMUX_REPO } else { "sealmux/sealmux" }),
+    [string]$Repo = $(if ($env:SEALMUX_REPO) { $env:SEALMUX_REPO } else { "brutalstein/sealmux" }),
     [string]$Version = $(if ($env:SEALMUX_VERSION) { $env:SEALMUX_VERSION } else { "latest" }),
     [string]$InstallDir = $(if ($env:SEALMUX_INSTALL_DIR) { $env:SEALMUX_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "SealMux\bin" }),
     [switch]$SkipInit
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.ServicePointManager]::SecurityProtocol
 
 function Write-Log([string]$Message) {
     Write-Host "[sealmux-install] $Message" -ForegroundColor Cyan
@@ -55,20 +56,53 @@ if ((Test-Path ".\Cargo.toml") -and (Test-Path ".\crates\sealmux-cli\Cargo.toml"
     try {
         $zipPath = Join-Path $tmpDir $archiveName
         $sumsPath = Join-Path $tmpDir "SHA256SUMS"
+        $downloaded = $false
         Write-Log "Downloading $archiveName from $baseUrl..."
-        Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -UseBasicParsing
-        Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS" -OutFile $sumsPath -UseBasicParsing
-
-        $line = Get-Content $sumsPath | Where-Object { $_ -match [regex]::Escape($archiveName) } | Select-Object -First 1
-        if (-not $line) { throw "SHA256SUMS missing entry for $archiveName" }
-        $expectedHash = ($line -split '\s+')[0].ToLowerInvariant()
-        $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actualHash -ne $expectedHash) {
-            throw "SHA-256 mismatch for $archiveName (expected $expectedHash, got $actualHash)"
+        try {
+            Invoke-WebRequest -Uri "$baseUrl/$archiveName" -OutFile $zipPath -UseBasicParsing
+            Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS" -OutFile $sumsPath -UseBasicParsing
+            $downloaded = $true
+        } catch {
+            Write-Log "Release archive unavailable at $baseUrl ($($_.Exception.Message))."
         }
 
-        Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
-        Copy-Item (Join-Path $tmpDir "sealmux.exe") $destExe -Force
+        if ($downloaded) {
+            $line = Get-Content $sumsPath | Where-Object { $_ -match [regex]::Escape($archiveName) } | Select-Object -First 1
+            if (-not $line) { throw "SHA256SUMS missing entry for $archiveName" }
+            $expectedHash = ($line -split '\s+')[0].ToLowerInvariant()
+            $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $expectedHash) {
+                throw "SHA-256 mismatch for $archiveName (expected $expectedHash, got $actualHash)"
+            }
+
+            Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
+            Copy-Item (Join-Path $tmpDir "sealmux.exe") $destExe -Force
+        } elseif ((Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            Write-Log "Cloning https://github.com/$Repo.git and building from source..."
+            $srcDir = Join-Path $tmpDir "src"
+            git clone --depth 1 "https://github.com/$Repo.git" $srcDir
+            if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
+            $webUiDir = Join-Path $srcDir "web-ui"
+            if ((Test-Path $webUiDir) -and -not (Test-Path (Join-Path $webUiDir "dist\index.html")) -and (Get-Command npm -ErrorAction SilentlyContinue)) {
+                Push-Location $webUiDir
+                try {
+                    npm ci
+                    npm run build
+                } finally {
+                    Pop-Location
+                }
+            }
+            Push-Location $srcDir
+            try {
+                cargo build --release -p sealmux-cli --bin sealmux
+                if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+            } finally {
+                Pop-Location
+            }
+            Copy-Item (Join-Path $srcDir "target\release\sealmux.exe") $destExe -Force
+        } else {
+            throw "Failed to download release archive from $baseUrl, and git/cargo are not available to build from source."
+        }
     } finally {
         Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
     }

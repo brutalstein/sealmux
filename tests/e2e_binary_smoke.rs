@@ -14,40 +14,43 @@ fn locate_sealmux_binary() -> anyhow::Result<PathBuf> {
         }
     }
 
-    let exe_name = if cfg!(windows) {
-        "sealmux.exe"
-    } else {
-        "sealmux"
-    };
+    let output = Command::new("cargo")
+        .args([
+            "build",
+            "-p",
+            "sealmux-cli",
+            "--bin",
+            "sealmux",
+            "--message-format=json",
+        ])
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "cargo build -p sealmux-cli failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
-    if let Ok(curr) = std::env::current_exe()
-        && let Some(deps_dir) = curr.parent()
-        && let Some(profile_dir) = deps_dir.parent()
-    {
-        let candidate = profile_dir.join(exe_name);
-        if candidate.is_file() {
-            return Ok(candidate);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        let Ok(msg) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if msg.get("reason").and_then(Value::as_str) == Some("compiler-artifact")
+            && msg
+                .get("target")
+                .and_then(|t| t.get("name"))
+                .and_then(Value::as_str)
+                == Some("sealmux")
+            && let Some(exe) = msg.get("executable").and_then(Value::as_str)
+        {
+            let pb = PathBuf::from(exe);
+            if pb.is_file() {
+                return Ok(pb);
+            }
         }
     }
 
-    // Build cleanly if running `cargo test --test e2e_binary_smoke` before building binaries.
-    let status = Command::new("cargo")
-        .args(["build", "-p", "sealmux-cli", "--bin", "sealmux"])
-        .status()?;
-    anyhow::ensure!(status.success(), "cargo build -p sealmux-cli failed");
-
-    let curr = std::env::current_exe()?;
-    let profile_dir = curr
-        .parent()
-        .and_then(|p| p.parent())
-        .ok_or_else(|| anyhow::anyhow!("cannot infer target profile dir from {:?}", curr))?;
-    let candidate = profile_dir.join(exe_name);
-    anyhow::ensure!(
-        candidate.is_file(),
-        "compiled sealmux binary missing at {}",
-        candidate.display()
-    );
-    Ok(candidate)
+    anyhow::bail!("could not locate compiled sealmux binary from cargo build JSON output");
 }
 
 fn run_cli(

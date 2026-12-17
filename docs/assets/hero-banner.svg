@@ -1,92 +1,98 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" width="1200" height="380">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#070B14"/>
-      <stop offset="55%" stop-color="#0D1526"/>
-      <stop offset="100%" stop-color="#08131E"/>
+      <stop offset="0%" stop-color="#0F1115"/>
+      <stop offset="60%" stop-color="#141820"/>
+      <stop offset="100%" stop-color="#111318"/>
     </linearGradient>
-    <radialGradient id="glow1" cx="20%" cy="35%" r="45%">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    <radialGradient id="amberGlow" cx="14%" cy="28%" r="42%">
+      <stop offset="0%" stop-color="#E5A93C" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#E5A93C" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glow2" cx="84%" cy="65%" r="45%">
-      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#06B6D4" stop-opacity="0"/>
+    <radialGradient id="okGlow" cx="84%" cy="76%" r="36%">
+      <stop offset="0%" stop-color="#34C38F" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#34C38F" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="shieldGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#10B981"/>
-      <stop offset="100%" stop-color="#06B6D4"/>
-    </linearGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E293B" stroke-width="0.6" stroke-opacity="0.45"/>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#282D36" stroke-width="0.6" stroke-opacity="0.5"/>
     </pattern>
   </defs>
 
-  <rect width="1200" height="380" rx="20" fill="url(#bg)"/>
-  <rect width="1200" height="380" rx="20" fill="url(#grid)"/>
-  <rect width="1200" height="380" rx="20" fill="url(#glow1)"/>
-  <rect width="1200" height="380" rx="20" fill="url(#glow2)"/>
-  <rect x="1" y="1" width="1198" height="378" rx="19" fill="none" stroke="#1F2937" stroke-width="1.5"/>
+  <rect width="1200" height="380" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="380" rx="18" fill="url(#grid)"/>
+  <rect width="1200" height="380" rx="18" fill="url(#amberGlow)"/>
+  <rect width="1200" height="380" rx="18" fill="url(#okGlow)"/>
+  <rect x="1" y="1" width="1198" height="378" rx="17" fill="none" stroke="#3A414E" stroke-width="1.2"/>
+  <line x1="28" y1="2" x2="1172" y2="2" stroke="#E5A93C" stroke-opacity="0.45" stroke-width="1.5"/>
 
-  <!-- Left Shield Logo -->
-  <g transform="translate(56, 62)">
-    <rect x="0" y="0" width="96" height="96" rx="22" fill="#0F172A" stroke="#1E293B" stroke-width="1.5"/>
-    <path d="M48 16 L76 28 V52 C76 68 63 80 48 85 C33 80 20 68 20 52 V28 Z" fill="url(#shieldGrad)" fill-opacity="0.16" stroke="url(#shieldGrad)" stroke-width="2.5"/>
-    <rect x="37" y="45" width="22" height="17" rx="4" fill="url(#shieldGrad)"/>
-    <path d="M42 45 V38 C42 34.7 44.7 32 48 32 C51.3 32 54 34.7 54 38 V45" fill="none" stroke="#E2E8F0" stroke-width="2.5" stroke-linecap="round"/>
-    <circle cx="48" cy="53" r="2.2" fill="#090D16"/>
+  <!-- Left Shield Emblem -->
+  <g transform="translate(52, 56)">
+    <rect x="0" y="0" width="92" height="92" rx="14" fill="#171A20" stroke="#3A414E" stroke-width="1.3"/>
+    <path d="M46 15 L73 27 V50 C73 66 61 77 46 82 C31 77 19 66 19 50 V27 Z" fill="#E5A93C" fill-opacity="0.12" stroke="#E5A93C" stroke-width="2.2"/>
+    <rect x="36" y="44" width="20" height="16" rx="3.5" fill="#E5A93C"/>
+    <path d="M41 44 V37.5 C41 34.4 43.3 32 46 32 C48.7 32 51 34.4 51 37.5 V44" fill="none" stroke="#EEF1F6" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="46" cy="52" r="2" fill="#111318"/>
   </g>
 
   <!-- Title & Tagline -->
-  <text x="176" y="102" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="44" font-weight="800" fill="#F8FAFC" letter-spacing="-1">SealMux</text>
-  <rect x="366" y="72" width="112" height="28" rx="14" fill="#10B981" fill-opacity="0.15" stroke="#10B981" stroke-opacity="0.5"/>
-  <text x="422" y="90" font-family="JetBrains Mono, Consolas, monospace" font-size="13" font-weight="700" fill="#34D399" text-anchor="middle">v0.1.0 SINGLE BIN</text>
+  <text x="168" y="96" font-family="Geist, Satoshi, Segoe UI Variable, Segoe UI, system-ui, sans-serif" font-size="44" font-weight="800" fill="#EEF1F6" letter-spacing="-1.2">SealMux</text>
+  <rect x="358" y="66" width="126" height="28" rx="6" fill="#E5A93C" fill-opacity="0.14" stroke="#E5A93C" stroke-opacity="0.5"/>
+  <text x="421" y="84" font-family="Geist Mono, JetBrains Mono, Cascadia Code, monospace" font-size="12" font-weight="700" fill="#F0B94F" text-anchor="middle">v0.1.0 SINGLE BIN</text>
 
-  <text x="176" y="138" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="20" font-weight="500" fill="#94A3B8">Zero-Exposure AI Credential Broker &amp; Persistent Session Multiplexer</text>
+  <text x="168" y="132" font-family="Geist, Satoshi, Segoe UI Variable, Segoe UI, system-ui, sans-serif" font-size="19" font-weight="500" fill="#9AA3B2">Zero-Exposure AI Credential Broker &amp; Persistent Session Multiplexer</text>
 
-  <!-- Feature Pills -->
-  <g transform="translate(56, 186)">
-    <rect x="0" y="0" width="180" height="32" rx="8" fill="#111827" stroke="#334155"/>
-    <text x="90" y="20" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0" text-anchor="middle">Zero Plaintext Leakage</text>
+  <!-- Spec Pills -->
+  <g transform="translate(52, 180)">
+    <rect x="0" y="0" width="176" height="32" rx="6" fill="#171A20" stroke="#282D36"/>
+    <circle cx="14" cy="16" r="3" fill="#34C38F"/>
+    <text x="26" y="20" font-family="Geist Mono, JetBrains Mono, monospace" font-size="12" fill="#EEF1F6">Zero Plaintext Leak</text>
 
-    <rect x="192" y="0" width="178" height="32" rx="8" fill="#111827" stroke="#334155"/>
-    <text x="281" y="20" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0" text-anchor="middle">XChaCha20 + Argon2id</text>
+    <rect x="188" y="0" width="184" height="32" rx="6" fill="#171A20" stroke="#282D36"/>
+    <circle cx="202" cy="16" r="3" fill="#E5A93C"/>
+    <text x="214" y="20" font-family="Geist Mono, JetBrains Mono, monospace" font-size="12" fill="#EEF1F6">XChaCha20 + Argon2id</text>
 
-    <rect x="382" y="0" width="160" height="32" rx="8" fill="#111827" stroke="#334155"/>
-    <text x="462" y="20" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0" text-anchor="middle">8 AI Agent Targets</text>
+    <rect x="384" y="0" width="166" height="32" rx="6" fill="#171A20" stroke="#282D36"/>
+    <circle cx="398" cy="16" r="3" fill="#E5A93C"/>
+    <text x="410" y="20" font-family="Geist Mono, JetBrains Mono, monospace" font-size="12" fill="#EEF1F6">8 Agent Connectors</text>
 
-    <rect x="0" y="44" width="180" height="32" rx="8" fill="#111827" stroke="#334155"/>
-    <text x="90" y="64" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0" text-anchor="middle">MCP + MITM Proxy</text>
+    <rect x="0" y="44" width="176" height="32" rx="6" fill="#171A20" stroke="#282D36"/>
+    <circle cx="14" cy="60" r="3" fill="#34C38F"/>
+    <text x="26" y="64" font-family="Geist Mono, JetBrains Mono, monospace" font-size="12" fill="#EEF1F6">MCP + MITM Proxy</text>
 
-    <rect x="192" y="44" width="178" height="32" rx="8" fill="#111827" stroke="#334155"/>
-    <text x="281" y="64" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0" text-anchor="middle">5-Encoding DLP Scrub</text>
+    <rect x="188" y="44" width="184" height="32" rx="6" fill="#171A20" stroke="#282D36"/>
+    <circle cx="202" cy="60" r="3" fill="#34C38F"/>
+    <text x="214" y="64" font-family="Geist Mono, JetBrains Mono, monospace" font-size="12" fill="#EEF1F6">5-Encoding DLP Scrub</text>
 
-    <rect x="382" y="44" width="160" height="32" rx="8" fill="#111827" stroke="#334155"/>
-    <text x="462" y="64" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0" text-anchor="middle">Pure Rust + rustls</text>
+    <rect x="384" y="44" width="166" height="32" rx="6" fill="#171A20" stroke="#282D36"/>
+    <circle cx="398" cy="60" r="3" fill="#E5A93C"/>
+    <text x="410" y="64" font-family="Geist Mono, JetBrains Mono, monospace" font-size="12" fill="#EEF1F6">Pure Rust + rustls</text>
   </g>
 
-  <!-- Quickstart command pill bottom left -->
-  <g transform="translate(56, 294)">
-    <rect x="0" y="0" width="542" height="44" rx="10" fill="#05080F" stroke="#1E293B"/>
-    <text x="18" y="27" font-family="JetBrains Mono, Consolas, monospace" font-size="14" fill="#34D399">$ sealmux init &amp;&amp; sealmux connect --all &amp;&amp; sealmux ui</text>
+  <!-- Recessed Command Track -->
+  <g transform="translate(52, 290)">
+    <rect x="0" y="0" width="550" height="44" rx="8" fill="#111318" stroke="#282D36"/>
+    <text x="16" y="27" font-family="Geist Mono, JetBrains Mono, Cascadia Code, monospace" font-size="13.5" fill="#E5A93C">$</text>
+    <text x="32" y="27" font-family="Geist Mono, JetBrains Mono, Cascadia Code, monospace" font-size="13.5" fill="#EEF1F6">sealmux init &amp;&amp; sealmux connect --all &amp;&amp; sealmux ui</text>
   </g>
 
-  <!-- Right Side Comparison Panel -->
-  <g transform="translate(650, 44)">
-    <!-- Legacy Card -->
-    <rect x="0" y="0" width="494" height="134" rx="14" fill="#160F16" stroke="#7F1D1D" stroke-width="1.2"/>
-    <rect x="16" y="16" width="142" height="24" rx="6" fill="#991B1B" fill-opacity="0.35"/>
-    <text x="87" y="32" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#FCA5A5" text-anchor="middle">WITHOUT SEALMUX</text>
-    <text x="16" y="64" font-family="JetBrains Mono, Consolas, monospace" font-size="13" fill="#FCA5A5">OPENAI_API_KEY=sk-proj-live-9x...</text>
-    <text x="16" y="88" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13" fill="#CBD5E1">Agent reads .env or env vars in plaintext.</text>
-    <text x="16" y="108" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13" fill="#94A3B8">Prompt injection curl -&gt; key exfiltrated instantly.</text>
+  <!-- Right Side Contrast Bay -->
+  <g transform="translate(646, 44)">
+    <!-- Legacy Exposure -->
+    <rect x="0" y="0" width="502" height="134" rx="10" fill="#171417" stroke="#7F1D1D" stroke-width="1.2"/>
+    <rect x="0" y="0" width="4" height="134" rx="2" fill="#EF4444"/>
+    <rect x="18" y="16" width="142" height="22" rx="5" fill="#B91C1C" fill-opacity="0.35" stroke="#EF4444" stroke-opacity="0.45"/>
+    <text x="89" y="31" font-family="Geist Mono, JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#FCA5A5" text-anchor="middle">WITHOUT SEALMUX</text>
+    <text x="18" y="64" font-family="Geist Mono, JetBrains Mono, monospace" font-size="13" fill="#FCA5A5">OPENAI_API_KEY=sk-proj-live-9x...</text>
+    <text x="18" y="88" font-family="Geist, Satoshi, Segoe UI, system-ui, sans-serif" font-size="13" fill="#EEF1F6">Agent reads plaintext .env and shell secrets directly.</text>
+    <text x="18" y="109" font-family="Geist, Satoshi, Segoe UI, system-ui, sans-serif" font-size="12.5" fill="#9AA3B2">Indirect prompt injection exfiltrates keys in one HTTP call.</text>
 
-    <!-- SealMux Card -->
-    <rect x="0" y="156" width="494" height="138" rx="14" fill="#0A1B1A" stroke="#047857" stroke-width="1.4"/>
-    <rect x="16" y="172" width="132" height="24" rx="6" fill="#10B981" fill-opacity="0.2"/>
-    <text x="82" y="188" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#34D399" text-anchor="middle">WITH SEALMUX</text>
-    <text x="16" y="220" font-family="JetBrains Mono, Consolas, monospace" font-size="13" fill="#34D399">Authorization: Bearer {{smx:openai_prod}}</text>
-    <text x="16" y="244" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13" fill="#E2E8F0">Real key injected ONLY in-memory on allowlisted egress.</text>
-    <text x="16" y="264" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="13" fill="#94A3B8">Attacker domain -&gt; 403 Blocked + Reflected secret Scrubbed.</text>
+    <!-- SealMux Protection -->
+    <rect x="0" y="156" width="502" height="138" rx="10" fill="#141A18" stroke="#1E4D3B" stroke-width="1.3"/>
+    <rect x="0" y="156" width="4" height="138" rx="2" fill="#34C38F"/>
+    <rect x="18" y="172" width="128" height="22" rx="5" fill="#34C38F" fill-opacity="0.16" stroke="#34C38F" stroke-opacity="0.45"/>
+    <text x="82" y="187" font-family="Geist Mono, JetBrains Mono, monospace" font-size="11" font-weight="700" fill="#34C38F" text-anchor="middle">WITH SEALMUX</text>
+    <text x="18" y="220" font-family="Geist Mono, JetBrains Mono, monospace" font-size="13" fill="#E5A93C">Authorization: Bearer {{smx:openai_prod}}</text>
+    <text x="18" y="244" font-family="Geist, Satoshi, Segoe UI, system-ui, sans-serif" font-size="13" fill="#EEF1F6">Secret injected strictly in-memory on allowlisted TLS egress.</text>
+    <text x="18" y="265" font-family="Geist, Satoshi, Segoe UI, system-ui, sans-serif" font-size="12.5" fill="#9AA3B2">Attacker domain -&gt; 403 Blocked + Reflected secret Scrubbed.</text>
   </g>
 </svg>
