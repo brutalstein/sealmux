@@ -29,12 +29,25 @@ pub struct ServiceManifest {
     pub service_name: &'static str,
 }
 
+/// Current Windows account as `DOMAIN\user` (falls back to `user`).
+fn current_windows_user() -> String {
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    match std::env::var("USERDOMAIN") {
+        Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
+        _ => user,
+    }
+}
+
 /// Build a Windows Task Scheduler XML manifest explicitly (also testable on non-Windows hosts).
+///
+/// `user_id` scopes the logon trigger and principal to one account: without it the task
+/// fires for every user's logon, which Windows only lets administrators register.
 pub fn build_windows_task_manifest(
     vault_dir: &Path,
     exe_path: &Path,
     port: u16,
     proxy_port: u16,
+    user_id: &str,
 ) -> ServiceManifest {
     let exe_clean = exe_path.to_string_lossy();
     let exe_str = exe_clean.strip_prefix(r"\\?\").unwrap_or(&exe_clean);
@@ -49,11 +62,13 @@ pub fn build_windows_task_manifest(
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
+      <UserId>{user}</UserId>
       <Enabled>true</Enabled>
     </LogonTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">
+      <UserId>{user}</UserId>
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
@@ -71,14 +86,15 @@ pub fn build_windows_task_manifest(
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>{}</Command>
-      <Arguments>{}</Arguments>
+      <Command>{exe}</Command>
+      <Arguments>{args}</Arguments>
     </Exec>
   </Actions>
 </Task>
 "#,
-        xml_escape(exe_str),
-        xml_escape(&args)
+        user = xml_escape(user_id),
+        exe = xml_escape(exe_str),
+        args = xml_escape(&args)
     );
     ServiceManifest {
         platform: "windows-task-scheduler",
@@ -115,7 +131,13 @@ pub fn service_manifest_path_and_content(
     let vault_str = vault_dir.to_string_lossy();
 
     if cfg!(target_os = "windows") {
-        build_windows_task_manifest(vault_dir, exe_path, port, proxy_port)
+        build_windows_task_manifest(
+            vault_dir,
+            exe_path,
+            port,
+            proxy_port,
+            &current_windows_user(),
+        )
     } else if cfg!(target_os = "macos") {
         let log_dir = vault_dir.join("logs");
         let content = format!(
@@ -440,8 +462,16 @@ mod tests {
     fn windows_task_xml_encodes_utf16le_with_bom_and_unicode_paths() {
         let vault = Path::new(r"C:\Users\CenkÜsta\.sealmux");
         let exe = Path::new(r"\\?\C:\Users\CenkÜsta\R&D\sealmux.exe");
-        let manifest = build_windows_task_manifest(vault, exe, 47821, 47822);
+        let manifest = build_windows_task_manifest(vault, exe, 47821, 47822, r"CENKPC\CenkÜsta&Co");
         assert_eq!(manifest.platform, "windows-task-scheduler");
+        // Trigger and principal are both scoped to the user so non-admins can register it.
+        assert_eq!(
+            manifest
+                .content
+                .matches(r"<UserId>CENKPC\CenkÜsta&amp;Co</UserId>")
+                .count(),
+            2
+        );
         assert!(
             manifest
                 .content
