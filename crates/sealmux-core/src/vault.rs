@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use secrecy::SecretBox;
+use secrecy::{SecretBox, SecretString};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::audit::{GENESIS_PREV_HASH, compute_audit_entry_hash};
@@ -11,11 +12,12 @@ use crate::crypto::{EnvelopeAad, MasterKey, decrypt_record_envelope, encrypt_rec
 use crate::error::{CoreError, Result};
 use crate::models::{
     AgentTokenRecord, AuditDecision, AuditEntry, AuditQuery, AuditVerificationReport,
-    CredentialKind, CredentialMetadata, CredentialPayload, DecryptedCredential, InjectionPolicy,
-    NewAuditEvent, NewCredential, SessionRecord, SessionStatus, now_rfc3339, validate_handle_name,
+    CredentialKind, CredentialMetadata, CredentialPayload, CredentialRequestRecord,
+    CredentialRequestStatus, DecryptedCredential, InjectionPolicy, NewAuditEvent, NewCredential,
+    NewCredentialRequest, SessionRecord, SessionStatus, now_rfc3339, validate_handle_name,
 };
 
-const CURRENT_SCHEMA_VERSION: i64 = 1;
+const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 /// Returns the active database cipher mode reported by `sealmux doctor`.
 pub fn storage_cipher_mode() -> &'static str {
@@ -57,6 +59,14 @@ pub trait VaultRepository: Send + Sync {
 
     /// Delete a credential by handle. Returns `true` if a row was removed.
     fn delete_credential_by_handle(&self, handle: &str) -> Result<bool>;
+
+    /// Update non-secret `provider_id` and `account_label` metadata without re-encrypting payload.
+    fn set_credential_labels(
+        &self,
+        handle: &str,
+        provider_id: Option<&str>,
+        account_label: Option<&str>,
+    ) -> Result<bool>;
 
     /// Persist a new scoped agent capability token record.
     fn insert_agent_token(&self, token: AgentTokenRecord) -> Result<AgentTokenRecord>;
@@ -105,6 +115,58 @@ pub trait VaultRepository: Send + Sync {
 
     /// Lightweight monotonic version covering both external SQLite commits and local writes.
     fn data_version(&self) -> Result<i64>;
+
+    /// Encrypt and store reusable OAuth client credentials (`client_id` + optional `client_secret`)
+    /// inside `vault_meta` so users are not prompted repeatedly.
+    fn put_oauth_client_config(
+        &self,
+        provider: &str,
+        client_id: &str,
+        client_secret: Option<&str>,
+    ) -> Result<()>;
+
+    /// Load and decrypt stored OAuth client credentials for `provider`, if previously saved.
+    fn get_oauth_client_config(
+        &self,
+        provider: &str,
+    ) -> Result<Option<(String, Option<SecretString>)>>;
+
+    /// Create a new agent-initiated pending credential request awaiting human approval.
+    fn create_credential_request(
+        &self,
+        req: NewCredentialRequest,
+    ) -> Result<CredentialRequestRecord>;
+
+    /// Look up a credential request by ID (automatically marking pending expired requests as `expired`).
+    fn get_credential_request(&self, id: &str) -> Result<Option<CredentialRequestRecord>>;
+
+    /// List credential requests ordered newest-first, optionally filtered by status.
+    fn list_credential_requests(
+        &self,
+        status_filter: Option<CredentialRequestStatus>,
+    ) -> Result<Vec<CredentialRequestRecord>>;
+
+    /// Count recent credential requests submitted by `agent_name` at or after `since_rfc3339`.
+    fn count_recent_credential_requests(
+        &self,
+        agent_name: &str,
+        since_rfc3339: &str,
+    ) -> Result<usize>;
+
+    /// Transition a pending, non-expired request atomically to `fulfilled` or `declined`.
+    fn resolve_credential_request(
+        &self,
+        id: &str,
+        new_status: CredentialRequestStatus,
+        fulfilled_handle: Option<&str>,
+    ) -> Result<CredentialRequestRecord>;
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredOAuthClientConfig {
+    client_id: String,
+    #[serde(default)]
+    client_secret: Option<String>,
 }
 
 /// SQLite + mandatory XChaCha20-Poly1305 AEAD envelope implementation of [`VaultRepository`].
@@ -204,6 +266,8 @@ impl SqliteVault {
                         allowed_domains TEXT NOT NULL,
                         injection_policy TEXT NOT NULL,
                         tags TEXT NOT NULL DEFAULT '[]',
+                        provider_id TEXT,
+                        account_label TEXT,
                         version INTEGER NOT NULL DEFAULT 1,
                         created_at TEXT NOT NULL,
                         updated_at TEXT NOT NULL
@@ -255,8 +319,29 @@ impl SqliteVault {
 
                     CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_log(seq DESC);
                     CREATE INDEX IF NOT EXISTS idx_tokens_agent ON agent_tokens(agent_name);
+
+                    CREATE TABLE IF NOT EXISTS credential_requests (
+                        id TEXT PRIMARY KEY,
+                        agent_name TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        purpose TEXT NOT NULL,
+                        requested_handle TEXT,
+                        requested_domains TEXT NOT NULL DEFAULT '[]',
+                        requested_scopes TEXT NOT NULL DEFAULT '[]',
+                        status TEXT NOT NULL,
+                        fulfilled_handle TEXT,
+                        created_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL,
+                        resolved_at TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_cred_requests_status
+                        ON credential_requests(status, created_at DESC);
                     "#,
                 )?;
+                if version < 2 {
+                    ensure_column_exists(&tx, "credentials", "provider_id", "TEXT")?;
+                    ensure_column_exists(&tx, "credentials", "account_label", "TEXT")?;
+                }
                 tx.execute_batch(&format!("PRAGMA user_version = {CURRENT_SCHEMA_VERSION};"))?;
                 tx.commit()?;
             }
@@ -315,14 +400,17 @@ impl VaultRepository for SqliteVault {
                 r#"
                 INSERT INTO credentials (
                     id, handle, kind, encrypted_payload, allowed_domains,
-                    injection_policy, tags, version, created_at, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                    injection_policy, tags, provider_id, account_label,
+                    version, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                 ON CONFLICT(handle) DO UPDATE SET
                     kind = excluded.kind,
                     encrypted_payload = excluded.encrypted_payload,
                     allowed_domains = excluded.allowed_domains,
                     injection_policy = excluded.injection_policy,
                     tags = excluded.tags,
+                    provider_id = COALESCE(excluded.provider_id, credentials.provider_id),
+                    account_label = COALESCE(excluded.account_label, credentials.account_label),
                     version = excluded.version,
                     updated_at = excluded.updated_at
                 "#,
@@ -334,10 +422,18 @@ impl VaultRepository for SqliteVault {
                     &domains_json,
                     &policy_json,
                     &tags_json,
+                    &input.provider_id,
+                    &input.account_label,
                     version,
                     &created_at,
                     &now,
                 ],
+            )?;
+
+            let (provider_id, account_label): (Option<String>, Option<String>) = tx.query_row(
+                "SELECT provider_id, account_label FROM credentials WHERE id = ?1",
+                params![&id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
 
             tx.commit()?;
@@ -350,6 +446,8 @@ impl VaultRepository for SqliteVault {
                 allowed_domains: input.allowed_domains,
                 injection_policy: input.injection_policy,
                 tags: input.tags,
+                provider_id,
+                account_label,
                 version,
                 created_at,
                 updated_at: now,
@@ -364,7 +462,8 @@ impl VaultRepository for SqliteVault {
                 .query_row(
                     r#"
                     SELECT id, handle, kind, encrypted_payload, allowed_domains,
-                           injection_policy, tags, version, created_at, updated_at
+                           injection_policy, tags, version, created_at, updated_at,
+                           provider_id, account_label
                     FROM credentials WHERE handle = ?1
                     "#,
                     params![handle],
@@ -386,7 +485,8 @@ impl VaultRepository for SqliteVault {
                 .query_row(
                     r#"
                     SELECT id, handle, kind, encrypted_payload, allowed_domains,
-                           injection_policy, tags, version, created_at, updated_at
+                           injection_policy, tags, version, created_at, updated_at,
+                           provider_id, account_label
                     FROM credentials WHERE id = ?1
                     "#,
                     params![id],
@@ -406,7 +506,7 @@ impl VaultRepository for SqliteVault {
             let mut stmt = conn.prepare(
                 r#"
                 SELECT id, handle, kind, allowed_domains, injection_policy,
-                       tags, version, created_at, updated_at
+                       tags, version, created_at, updated_at, provider_id, account_label
                 FROM credentials ORDER BY handle ASC
                 "#,
             )?;
@@ -425,7 +525,8 @@ impl VaultRepository for SqliteVault {
             let mut stmt = conn.prepare(
                 r#"
                 SELECT id, handle, kind, encrypted_payload, allowed_domains,
-                       injection_policy, tags, version, created_at, updated_at
+                       injection_policy, tags, version, created_at, updated_at,
+                       provider_id, account_label
                 FROM credentials ORDER BY handle ASC
                 "#,
             )?;
@@ -443,6 +544,31 @@ impl VaultRepository for SqliteVault {
         self.with_connection(|conn| {
             let affected =
                 conn.execute("DELETE FROM credentials WHERE handle = ?1", params![handle])?;
+            if affected > 0 {
+                self.local_version.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(affected > 0)
+        })
+    }
+
+    fn set_credential_labels(
+        &self,
+        handle: &str,
+        provider_id: Option<&str>,
+        account_label: Option<&str>,
+    ) -> Result<bool> {
+        let now = now_rfc3339();
+        self.with_connection(|conn| {
+            let affected = conn.execute(
+                r#"
+                UPDATE credentials
+                SET provider_id = COALESCE(?2, provider_id),
+                    account_label = COALESCE(?3, account_label),
+                    updated_at = ?4
+                WHERE handle = ?1
+                "#,
+                params![handle, provider_id, account_label, &now],
+            )?;
             if affected > 0 {
                 self.local_version.fetch_add(1, Ordering::SeqCst);
             }
@@ -892,6 +1018,356 @@ impl VaultRepository for SqliteVault {
         let local = self.local_version.load(Ordering::Acquire);
         Ok(dv.wrapping_add(local))
     }
+
+    fn put_oauth_client_config(
+        &self,
+        provider: &str,
+        client_id: &str,
+        client_secret: Option<&str>,
+    ) -> Result<()> {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+
+        let prov = provider.trim().to_ascii_lowercase();
+        if prov.is_empty() {
+            return Err(CoreError::Validation(
+                "OAuth provider name cannot be empty".to_string(),
+            ));
+        }
+        if client_id.trim().is_empty() {
+            return Err(CoreError::Validation(
+                "OAuth client_id cannot be empty".to_string(),
+            ));
+        }
+
+        let cfg = StoredOAuthClientConfig {
+            client_id: client_id.trim().to_string(),
+            client_secret: client_secret
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+        };
+        let plaintext = Zeroizing::new(serde_json::to_vec(&cfg)?);
+        let aad = EnvelopeAad::new("oauth_client", &prov, 1);
+        let ciphertext = encrypt_record_envelope(&self.dek, &plaintext, &aad)?;
+        let encoded = STANDARD.encode(&ciphertext);
+        let meta_key = format!("oauth_client:{prov}");
+
+        self.with_connection(|conn| {
+            conn.execute(
+                r#"
+                INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                "#,
+                params![meta_key, encoded],
+            )?;
+            self.local_version.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+    }
+
+    fn get_oauth_client_config(
+        &self,
+        provider: &str,
+    ) -> Result<Option<(String, Option<SecretString>)>> {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+
+        let prov = provider.trim().to_ascii_lowercase();
+        if prov.is_empty() {
+            return Ok(None);
+        }
+        let meta_key = format!("oauth_client:{prov}");
+        let encoded_opt: Option<String> = self.with_connection(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT value FROM vault_meta WHERE key = ?1",
+                    params![meta_key],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })?;
+
+        let Some(encoded) = encoded_opt else {
+            return Ok(None);
+        };
+        let ciphertext = STANDARD.decode(encoded.as_bytes()).map_err(|e| {
+            CoreError::Validation(format!("corrupt oauth_client vault_meta encoding: {e}"))
+        })?;
+        let aad = EnvelopeAad::new("oauth_client", &prov, 1);
+        let plaintext = decrypt_record_envelope(&self.dek, &ciphertext, &aad)?;
+        let cfg: StoredOAuthClientConfig = serde_json::from_slice(&plaintext)?;
+        let secret = cfg
+            .client_secret
+            .filter(|s| !s.is_empty())
+            .map(SecretString::from);
+        Ok(Some((cfg.client_id, secret)))
+    }
+
+    fn create_credential_request(
+        &self,
+        req: NewCredentialRequest,
+    ) -> Result<CredentialRequestRecord> {
+        if let Some(ref h) = req.requested_handle {
+            validate_handle_name(h)?;
+        }
+        let now_dt = time::OffsetDateTime::now_utc();
+        let ttl = if req.ttl_secs <= 0 { 900 } else { req.ttl_secs };
+        let exp_dt = now_dt + time::Duration::seconds(ttl);
+        let fmt = &time::format_description::well_known::Rfc3339;
+        let created_at = now_dt.format(fmt).unwrap_or_else(|_| now_rfc3339());
+        let expires_at = exp_dt.format(fmt).unwrap_or_else(|_| now_rfc3339());
+        let uid = uuid::Uuid::new_v4().simple().to_string();
+        let id = format!("req_{}", &uid[..12]);
+        let domains_json = serde_json::to_string(&req.requested_domains)?;
+        let scopes_json = serde_json::to_string(&req.requested_scopes)?;
+
+        self.with_connection(|conn| {
+            conn.execute(
+                r#"
+                INSERT INTO credential_requests (
+                    id, agent_name, provider, purpose, requested_handle,
+                    requested_domains, requested_scopes, status, fulfilled_handle,
+                    created_at, expires_at, resolved_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', NULL, ?8, ?9, NULL)
+                "#,
+                params![
+                    &id,
+                    &req.agent_name,
+                    &req.provider,
+                    &req.purpose,
+                    &req.requested_handle,
+                    &domains_json,
+                    &scopes_json,
+                    &created_at,
+                    &expires_at,
+                ],
+            )?;
+            self.local_version.fetch_add(1, Ordering::SeqCst);
+            Ok(CredentialRequestRecord {
+                id,
+                agent_name: req.agent_name,
+                provider: req.provider,
+                purpose: req.purpose,
+                requested_handle: req.requested_handle,
+                requested_domains: req.requested_domains,
+                requested_scopes: req.requested_scopes,
+                status: CredentialRequestStatus::Pending,
+                fulfilled_handle: None,
+                created_at,
+                expires_at,
+                resolved_at: None,
+            })
+        })
+    }
+
+    fn get_credential_request(&self, id: &str) -> Result<Option<CredentialRequestRecord>> {
+        self.with_connection(|conn| {
+            expire_stale_requests_in_conn(conn)?;
+            let row = conn
+                .query_row(
+                    r#"
+                    SELECT id, agent_name, provider, purpose, requested_handle,
+                           requested_domains, requested_scopes, status, fulfilled_handle,
+                           created_at, expires_at, resolved_at
+                    FROM credential_requests WHERE id = ?1
+                    "#,
+                    params![id],
+                    decode_credential_request_row,
+                )
+                .optional()?;
+            Ok(row)
+        })
+    }
+
+    fn list_credential_requests(
+        &self,
+        status_filter: Option<CredentialRequestStatus>,
+    ) -> Result<Vec<CredentialRequestRecord>> {
+        self.with_connection(|conn| {
+            expire_stale_requests_in_conn(conn)?;
+            let mut out = Vec::new();
+            if let Some(status) = status_filter {
+                let mut stmt = conn.prepare(
+                    r#"
+                    SELECT id, agent_name, provider, purpose, requested_handle,
+                           requested_domains, requested_scopes, status, fulfilled_handle,
+                           created_at, expires_at, resolved_at
+                    FROM credential_requests
+                    WHERE status = ?1
+                    ORDER BY created_at DESC, id DESC
+                    "#,
+                )?;
+                let rows =
+                    stmt.query_map(params![status.as_str()], decode_credential_request_row)?;
+                for item in rows {
+                    out.push(item?);
+                }
+            } else {
+                let mut stmt = conn.prepare(
+                    r#"
+                    SELECT id, agent_name, provider, purpose, requested_handle,
+                           requested_domains, requested_scopes, status, fulfilled_handle,
+                           created_at, expires_at, resolved_at
+                    FROM credential_requests
+                    ORDER BY created_at DESC, id DESC
+                    "#,
+                )?;
+                let rows = stmt.query_map([], decode_credential_request_row)?;
+                for item in rows {
+                    out.push(item?);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn count_recent_credential_requests(
+        &self,
+        agent_name: &str,
+        since_rfc3339: &str,
+    ) -> Result<usize> {
+        self.with_connection(|conn| {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM credential_requests WHERE agent_name = ?1 AND created_at >= ?2",
+                params![agent_name, since_rfc3339],
+                |row| row.get(0),
+            )?;
+            Ok(count.max(0) as usize)
+        })
+    }
+
+    fn resolve_credential_request(
+        &self,
+        id: &str,
+        new_status: CredentialRequestStatus,
+        fulfilled_handle: Option<&str>,
+    ) -> Result<CredentialRequestRecord> {
+        if !matches!(
+            new_status,
+            CredentialRequestStatus::Fulfilled | CredentialRequestStatus::Declined
+        ) {
+            return Err(CoreError::Validation(format!(
+                "credential request can only be resolved to fulfilled or declined, not {}",
+                new_status
+            )));
+        }
+        if new_status == CredentialRequestStatus::Fulfilled && fulfilled_handle.is_none() {
+            return Err(CoreError::Validation(
+                "fulfilled credential request must specify a handle".to_string(),
+            ));
+        }
+        let now = now_rfc3339();
+        self.with_connection(|conn| {
+            let tx = conn.transaction()?;
+            expire_stale_requests_in_conn(&tx)?;
+            let existing = tx
+                .query_row(
+                    r#"
+                    SELECT id, agent_name, provider, purpose, requested_handle,
+                           requested_domains, requested_scopes, status, fulfilled_handle,
+                           created_at, expires_at, resolved_at
+                    FROM credential_requests WHERE id = ?1
+                    "#,
+                    params![id],
+                    decode_credential_request_row,
+                )
+                .optional()?
+                .ok_or_else(|| {
+                    CoreError::NotFound(format!("credential request '{id}' not found"))
+                })?;
+
+            if existing.status != CredentialRequestStatus::Pending {
+                return Err(CoreError::Validation(format!(
+                    "credential request '{id}' is already '{}' and cannot be changed",
+                    existing.status
+                )));
+            }
+
+            tx.execute(
+                r#"
+                UPDATE credential_requests
+                SET status = ?2, fulfilled_handle = ?3, resolved_at = ?4
+                WHERE id = ?1 AND status = 'pending'
+                "#,
+                params![id, new_status.as_str(), fulfilled_handle, &now],
+            )?;
+            let updated = tx.query_row(
+                r#"
+                SELECT id, agent_name, provider, purpose, requested_handle,
+                       requested_domains, requested_scopes, status, fulfilled_handle,
+                       created_at, expires_at, resolved_at
+                FROM credential_requests WHERE id = ?1
+                "#,
+                params![id],
+                decode_credential_request_row,
+            )?;
+            tx.commit()?;
+            self.local_version.fetch_add(1, Ordering::SeqCst);
+            Ok(updated)
+        })
+    }
+}
+
+fn expire_stale_requests_in_conn(conn: &Connection) -> Result<()> {
+    let now_dt = time::OffsetDateTime::now_utc();
+    let now_str = now_rfc3339();
+    let mut to_expire = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, expires_at FROM credential_requests WHERE status = 'pending'")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, exp_str) = row?;
+            let expired = match time::OffsetDateTime::parse(
+                &exp_str,
+                &time::format_description::well_known::Rfc3339,
+            ) {
+                Ok(exp_dt) => now_dt >= exp_dt,
+                Err(_) => true,
+            };
+            if expired {
+                to_expire.push(id);
+            }
+        }
+    }
+    for id in to_expire {
+        conn.execute(
+            "UPDATE credential_requests SET status = 'expired', resolved_at = ?2 WHERE id = ?1 AND status = 'pending'",
+            params![id, &now_str],
+        )?;
+    }
+    Ok(())
+}
+
+fn decode_credential_request_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<CredentialRequestRecord> {
+    let domains_json: String = row.get(5)?;
+    let scopes_json: String = row.get(6)?;
+    let status_str: String = row.get(7)?;
+    let requested_domains: Vec<String> = serde_json::from_str(&domains_json).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let requested_scopes: Vec<String> = serde_json::from_str(&scopes_json).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let status = status_str.parse::<CredentialRequestStatus>().map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    Ok(CredentialRequestRecord {
+        id: row.get(0)?,
+        agent_name: row.get(1)?,
+        provider: row.get(2)?,
+        purpose: row.get(3)?,
+        requested_handle: row.get(4)?,
+        requested_domains,
+        requested_scopes,
+        status,
+        fulfilled_handle: row.get(8)?,
+        created_at: row.get(9)?,
+        expires_at: row.get(10)?,
+        resolved_at: row.get(11)?,
+    })
 }
 
 fn decode_metadata_only(row: &rusqlite::Row<'_>) -> rusqlite::Result<CredentialMetadata> {
@@ -920,10 +1396,39 @@ fn decode_metadata_only(row: &rusqlite::Row<'_>) -> rusqlite::Result<CredentialM
         allowed_domains,
         injection_policy,
         tags,
+        provider_id: row.get(9)?,
+        account_label: row.get(10)?,
         version: row.get(6)?,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
     })
+}
+
+fn ensure_column_exists(
+    tx: &rusqlite::Transaction<'_>,
+    table: &str,
+    column: &str,
+    sql_type: &str,
+) -> Result<()> {
+    let pragma = format!("PRAGMA table_info({table})");
+    let mut stmt = tx.prepare(&pragma)?;
+    let mut rows = stmt.query([])?;
+    let mut exists = false;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name.eq_ignore_ascii_case(column) {
+            exists = true;
+            break;
+        }
+    }
+    drop(rows);
+    drop(stmt);
+    if !exists {
+        tx.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN {column} {sql_type};"
+        ))?;
+    }
+    Ok(())
 }
 
 fn decode_credential_row(
@@ -956,6 +1461,8 @@ fn decode_credential_row(
             allowed_domains,
             injection_policy,
             tags,
+            provider_id: row.get(10)?,
+            account_label: row.get(11)?,
             version: row.get(7)?,
             created_at: row.get(8)?,
             updated_at: row.get(9)?,
@@ -1066,6 +1573,8 @@ mod tests {
                 allowed_domains: vec!["api.openai.com".to_string()],
                 injection_policy: InjectionPolicy::default(),
                 tags: vec!["llm".to_string()],
+                provider_id: Some("openai".to_string()),
+                account_label: None,
                 payload: CredentialPayload::ApiKey {
                     value: "sk-secret-alpha-12345".to_string(),
                     header_template: None,
@@ -1083,6 +1592,8 @@ mod tests {
                     ..Default::default()
                 },
                 tags: vec![],
+                provider_id: Some("github".to_string()),
+                account_label: None,
                 payload: CredentialPayload::ApiKey {
                     value: "ghp_secret_beta_98765".to_string(),
                     header_template: None,
@@ -1098,6 +1609,8 @@ mod tests {
                 allowed_domains: vec!["api.openai.com".to_string()],
                 injection_policy: InjectionPolicy::default(),
                 tags: vec!["llm".to_string()],
+                provider_id: Some("openai".to_string()),
+                account_label: None,
                 payload: CredentialPayload::ApiKey {
                     value: "sk-secret-alpha-v2".to_string(),
                     header_template: None,
@@ -1212,6 +1725,8 @@ mod tests {
                 allowed_domains: vec!["api.github.com".to_string()],
                 injection_policy: InjectionPolicy::default(),
                 tags: vec![],
+                provider_id: Some("github".to_string()),
+                account_label: None,
                 payload: CredentialPayload::Oauth2 {
                     provider: "github".to_string(),
                     client_id: "cid".to_string(),

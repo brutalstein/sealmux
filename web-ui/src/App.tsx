@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bot,
   Clock,
+  Inbox,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -19,9 +20,16 @@ import { AgentsView } from "./views/AgentsView.tsx";
 import { AuditView } from "./views/AuditView.tsx";
 import { CredentialsView } from "./views/CredentialsView.tsx";
 import { DashboardView } from "./views/DashboardView.tsx";
+import { RequestsView } from "./views/RequestsView.tsx";
 import { SessionsView } from "./views/SessionsView.tsx";
 
-export type NavTab = "dashboard" | "credentials" | "agents" | "sessions" | "audit";
+export type NavTab =
+  | "dashboard"
+  | "credentials"
+  | "requests"
+  | "agents"
+  | "sessions"
+  | "audit";
 type AuthState = "bootstrapping" | "authenticated" | "locked";
 
 export interface AppProps {
@@ -32,6 +40,7 @@ export interface AppProps {
 const NAV_ITEMS: { id: NavTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "credentials", label: "Credentials", icon: KeyRound },
+  { id: "requests", label: "Requests", icon: Inbox },
   { id: "agents", label: "AI Agents", icon: Bot },
   { id: "sessions", label: "Sessions", icon: Clock },
   { id: "audit", label: "Audit Log", icon: ScrollText },
@@ -388,6 +397,13 @@ export function App({ client: injectedClient, initialTab = "dashboard" }: AppPro
             <CredentialsView
               client={client}
               onCredentialsChanged={() => void refreshStatus()}
+            />
+          ) : null}
+
+          {activeTab === "requests" ? (
+            <RequestsView
+              client={client}
+              onRequestsChanged={() => void refreshStatus()}
             />
           ) : null}
 

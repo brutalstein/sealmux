@@ -2,6 +2,12 @@ provider: microsoft
 display_name: Microsoft Identity Platform v2.0
 authorize_url: https://login.microsoftonline.com/common/oauth2/v2.0/authorize
 token_url: https://login.microsoftonline.com/common/oauth2/v2.0/token
+device_authorization_url: https://login.microsoftonline.com/common/oauth2/v2.0/devicecode
+userinfo_url: https://graph.microsoft.com/v1.0/me
+identity_fields:
+  - mail
+  - userPrincipalName
+  - displayName
 pkce_required: true
 default_scopes:
   - openid
@@ -14,3 +20,20 @@ allowed_domains:
   - outlook.office365.com
   - login.microsoftonline.com
 extra_auth_params: {}
+scope_presets:
+  - id: mail-read
+    label: Outlook Mail (read-only)
+    description: Read Outlook email messages without sending or deleting
+    scopes: [openid, profile, email, offline_access, Mail.Read]
+  - id: calendar
+    label: Outlook Calendar
+    description: Read and manage calendar events
+    scopes: [openid, profile, email, offline_access, Calendars.ReadWrite]
+  - id: user-profile
+    label: Basic Microsoft profile
+    description: Read signed-in Microsoft profile and email
+    scopes: [openid, profile, email, offline_access, User.Read]
+oauth_setup_guide:
+  - Open https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade and click "New registration".
+  - Add a Mobile & Desktop redirect URI (http://127.0.0.1) and enable "Allow public client flows" under Authentication.
+  - Paste the Application (client) ID when prompted; SealMux saves it encrypted in your vault.

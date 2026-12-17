@@ -1,0 +1,29 @@
+id: linear
+display_name: Linear
+kind: api_key
+default_handle: linear_personal
+docs_url: https://linear.app/settings/api
+allowed_domains:
+  - api.linear.app
+env_var_names:
+  - LINEAR_
+keywords:
+  - linear
+  - issue
+  - sprint
+key_patterns:
+  - regex: "^lin_api_[A-Za-z0-9]{20,}$"
+    confidence: high
+    description: Linear personal API key (lin_api_*)
+inject:
+  - "header:Authorization: {secret}"
+verify:
+  method: POST
+  url: https://api.linear.app/graphql
+  expected_status: [200]
+  headers:
+    Content-Type: application/json
+  body: '{"query":"{ viewer { id name email } }"}'
+  identity_fields:
+    - data.viewer.name
+    - data.viewer.email

@@ -46,6 +46,7 @@ base64.workspace = true
 getrandom.workspace = true
 subtle.workspace = true
 which.workspace = true
+rpassword.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

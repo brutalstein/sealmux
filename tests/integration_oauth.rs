@@ -16,8 +16,9 @@ use sealmux_lifecycle::{
     LifecycleError, OAuthRecipe, OAuthRecipeRegistry, OAuthRefresher, PkceSession,
     build_authorize_url,
 };
-use sealmux_policy::DlpEngine;
+use sealmux_policy::{DlpEngine, DomainPolicy};
 use sealmux_suite::init_rustls_ring;
+use secrecy::ExposeSecret;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
@@ -139,10 +140,9 @@ async fn pkce_proactive_refresh_single_flight_rotation_and_revocation() {
         display_name: "Mock OAuth".to_string(),
         authorize_url: format!("http://{addr}/oauth/authorize"),
         token_url: format!("http://{addr}/oauth/token"),
-        pkce_required: true,
         default_scopes: vec!["read".to_string()],
         allowed_domains: vec!["api.example.com".to_string()],
-        extra_auth_params: HashMap::new(),
+        ..Default::default()
     };
     let auth_url = build_authorize_url(
         &recipe,
@@ -247,4 +247,250 @@ async fn pkce_proactive_refresh_single_flight_rotation_and_revocation() {
 
     let after_revoke = vault.get_session(&stored.meta.id).unwrap().unwrap();
     assert_eq!(after_revoke.status, SessionStatus::NeedsHuman);
+}
+
+#[tokio::test]
+async fn device_flow_and_loopback_save_identity_client_config_and_refresh() {
+    init_rustls_ring();
+
+    let poll_attempts = Arc::new(AtomicUsize::new(0));
+    let refresh_calls = Arc::new(AtomicUsize::new(0));
+    let current_rt = Arc::new(tokio::sync::Mutex::new(String::new()));
+
+    #[derive(Clone)]
+    struct DeviceMockState {
+        poll_attempts: Arc<AtomicUsize>,
+        refresh_calls: Arc<AtomicUsize>,
+        current_rt: Arc<tokio::sync::Mutex<String>>,
+    }
+
+    async fn device_code_endpoint() -> impl IntoResponse {
+        Json(serde_json::json!({
+            "device_code": "dev-code-abc",
+            "user_code": "ABCD-1234",
+            "verification_uri": "https://example.invalid/device",
+            "verification_uri_complete": "https://example.invalid/device?user_code=ABCD-1234",
+            "expires_in": 600,
+            "interval": 0
+        }))
+    }
+
+    async fn device_token_endpoint(
+        State(st): State<DeviceMockState>,
+        Form(form): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        match form.get("grant_type").map(String::as_str).unwrap_or("") {
+            "urn:ietf:params:oauth:grant-type:device_code" => {
+                let n = st.poll_attempts.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({
+                            "error": "authorization_pending",
+                            "error_description": "user has not completed browser approval yet"
+                        })),
+                    );
+                }
+                let rt = "dev-refresh-1".to_string();
+                *st.current_rt.lock().await = rt.clone();
+                (
+                    StatusCode::OK,
+                    Json(serde_json::json!({
+                        "access_token": "dev-access-secret-1",
+                        "refresh_token": rt,
+                        "expires_in": 3600,
+                        "scope": "openid email"
+                    })),
+                )
+            }
+            "authorization_code" => {
+                let rt = "loopback-refresh-1".to_string();
+                *st.current_rt.lock().await = rt.clone();
+                (
+                    StatusCode::OK,
+                    Json(serde_json::json!({
+                        "access_token": "loopback-access-secret-1",
+                        "refresh_token": rt,
+                        "expires_in": 3600,
+                        "scope": "openid email"
+                    })),
+                )
+            }
+            "refresh_token" => {
+                let count = st.refresh_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                let next_rt = format!("refreshed-rt-{count}");
+                *st.current_rt.lock().await = next_rt.clone();
+                (
+                    StatusCode::OK,
+                    Json(serde_json::json!({
+                        "access_token": format!("refreshed-at-{count}"),
+                        "refresh_token": next_rt,
+                        "expires_in": 3600
+                    })),
+                )
+            }
+            _ => (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "unsupported_grant_type" })),
+            ),
+        }
+    }
+
+    async fn userinfo_endpoint() -> impl IntoResponse {
+        Json(serde_json::json!({
+            "email": "alice@company.com",
+            "name": "Alice"
+        }))
+    }
+
+    let state = DeviceMockState {
+        poll_attempts: Arc::clone(&poll_attempts),
+        refresh_calls: Arc::clone(&refresh_calls),
+        current_rt: Arc::clone(&current_rt),
+    };
+    let app = Router::new()
+        .route("/device/code", post(device_code_endpoint))
+        .route("/oauth/token", post(device_token_endpoint))
+        .route("/userinfo", axum::routing::get(userinfo_endpoint))
+        .with_state(state);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(SqliteVault::open(dir.path(), MasterKey::generate().unwrap()).unwrap());
+
+    // 1. Encrypted OAuth client config persists in vault_meta and stays invisible in credential handles
+    vault
+        .put_oauth_client_config(
+            "google",
+            "mock-client-id-123",
+            Some("mock-client-secret-xyz"),
+        )
+        .unwrap();
+    assert!(vault.list_credentials().unwrap().is_empty());
+    let (loaded_id, loaded_sec) = vault
+        .get_oauth_client_config("google")
+        .unwrap()
+        .expect("saved oauth client config");
+    assert_eq!(loaded_id, "mock-client-id-123");
+    assert_eq!(
+        loaded_sec.as_ref().map(|s| s.expose_secret()),
+        Some("mock-client-secret-xyz")
+    );
+
+    let dlp = DlpEngine::new();
+    let mut registry = OAuthRecipeRegistry::load(None).unwrap();
+    registry.register(OAuthRecipe {
+        provider: "google".to_string(),
+        display_name: "Mock Google".to_string(),
+        authorize_url: format!("http://{addr}/oauth/authorize"),
+        token_url: format!("http://{addr}/oauth/token"),
+        device_authorization_url: Some(format!("http://{addr}/device/code")),
+        userinfo_url: Some(format!("http://{addr}/userinfo")),
+        identity_fields: vec!["email".to_string()],
+        default_scopes: vec!["openid".to_string(), "email".to_string()],
+        allowed_domains: vec!["127.0.0.1".to_string()],
+        ..Default::default()
+    });
+
+    let refresher = OAuthRefresher::new(vault.clone(), dlp, registry, vec![]).unwrap();
+    let test_policy = DomainPolicy::with_loopback_for_tests(true);
+
+    // 2. Device Flow with auto-derived handle (`handle = None`), pending poll, userinfo lookup
+    let device = refresher
+        .request_device_code("google", &loaded_id, &[])
+        .await
+        .unwrap();
+    assert_eq!(device.user_code, "ABCD-1234");
+
+    let (meta, session) = refresher
+        .complete_device_flow(
+            None,
+            "google",
+            &loaded_id,
+            loaded_sec.as_ref().map(|s| s.expose_secret()),
+            &device,
+            None,
+            vec![],
+            std::time::Duration::from_secs(5),
+            &test_policy,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(poll_attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(meta.handle, "google_alice_company_com");
+    assert_eq!(meta.provider_id.as_deref(), Some("google"));
+    assert_eq!(meta.account_label.as_deref(), Some("alice@company.com"));
+    assert_eq!(session.status, SessionStatus::Active);
+
+    // 3. Simulate 75% TTL elapsed -> proactive refresh rotates token while preserving identity metadata
+    vault
+        .upsert_session(SessionRecord {
+            last_refreshed_at: Some(
+                (OffsetDateTime::now_utc() - time::Duration::seconds(3000))
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap(),
+            ),
+            expires_at: Some(
+                (OffsetDateTime::now_utc() + time::Duration::seconds(100))
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap(),
+            ),
+            ..session
+        })
+        .unwrap();
+
+    let refreshed = refresher
+        .ensure_fresh_access_token(&meta.handle, false)
+        .await
+        .unwrap();
+    assert_eq!(&*refreshed, "refreshed-at-1");
+    assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
+
+    let after = vault
+        .get_credential_by_handle(&meta.handle)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after.meta.account_label.as_deref(),
+        Some("alice@company.com")
+    );
+    assert_eq!(after.meta.provider_id.as_deref(), Some("google"));
+
+    // 4. Loopback PKCE exchange also populates identity metadata and stores encrypted tokens
+    let pkce = PkceSession::generate().unwrap();
+    let (lb_meta, lb_sess) = refresher
+        .exchange_authorization_code_with_options(
+            None,
+            "google",
+            &loaded_id,
+            loaded_sec.as_ref().map(|s| s.expose_secret()),
+            "auth-code-loopback",
+            "http://127.0.0.1:9999/oauth/callback",
+            Some(&pkce),
+            None,
+            vec![],
+            &test_policy,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(lb_meta.handle, "google_alice_company_com_2");
+    assert_eq!(lb_meta.account_label.as_deref(), Some("alice@company.com"));
+    assert_eq!(lb_sess.status, SessionStatus::Active);
+    let stored_lb = vault
+        .get_credential_by_handle(&lb_meta.handle)
+        .unwrap()
+        .unwrap();
+    match stored_lb.payload() {
+        CredentialPayload::Oauth2 { access_token, .. } => {
+            assert_eq!(access_token.as_deref(), Some("loopback-access-secret-1"));
+        }
+        other => panic!("unexpected payload {other:?}"),
+    }
 }

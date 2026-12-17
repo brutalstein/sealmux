@@ -4,17 +4,22 @@ import type {
   AgentName,
   AgentSnippetResponse,
   AgentStatus,
+  ApproveCredentialRequest,
+  ApproveCredentialResponse,
   AuditListQuery,
   AuditListResponse,
   AuditVerifyResponse,
   CaptureSessionRequest,
   CaptureSessionResponse,
   CreateCredentialRequest,
+  CredentialRequestRecord,
   CredentialSummary,
   DeleteCredentialResponse,
+  DetectSecretResponse,
   ImportRequest,
   ImportResponse,
   KillSwitchStatus,
+  ProviderSummary,
   SessionInfo,
   SessionResponse,
   StatusResponse,
@@ -313,5 +318,42 @@ export class SealMuxClient {
     return this.request<AuditVerifyResponse>("/api/v1/audit/verify", {
       method: "POST",
     });
+  }
+
+  public listProviders(): Promise<{ providers: ProviderSummary[] }> {
+    return this.request<{ providers: ProviderSummary[] }>("/api/v1/providers");
+  }
+
+  public detectSecret(secret: string): Promise<DetectSecretResponse> {
+    return this.request<DetectSecretResponse>("/api/v1/providers/detect", {
+      method: "POST",
+      body: { secret },
+    });
+  }
+
+  public listRequests(): Promise<{ requests: CredentialRequestRecord[] }> {
+    return this.request<{ requests: CredentialRequestRecord[] }>("/api/v1/requests");
+  }
+
+  public approveRequest(
+    id: string,
+    payload: ApproveCredentialRequest,
+  ): Promise<ApproveCredentialResponse> {
+    return this.request<ApproveCredentialResponse>(
+      `/api/v1/requests/${encodeURIComponent(id)}/approve`,
+      {
+        method: "POST",
+        body: payload,
+      },
+    );
+  }
+
+  public declineRequest(
+    id: string,
+  ): Promise<{ request: CredentialRequestRecord }> {
+    return this.request<{ request: CredentialRequestRecord }>(
+      `/api/v1/requests/${encodeURIComponent(id)}/decline`,
+      { method: "POST" },
+    );
   }
 }

@@ -55,6 +55,7 @@ async-trait = "0.1.92"
 dirs = "7.0.0"
 tempfile = "3.27.0"
 which = "8.0.7"
+rpassword = "7"
 
 # crypto & secrets
 chacha20poly1305 = "0.11.0"

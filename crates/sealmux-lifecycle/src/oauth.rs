@@ -11,11 +11,15 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngExt;
 use sealmux_core::{
-    AuditDecision, CredentialKind, CredentialPayload, InjectionPolicy, NewAuditEvent,
-    NewCredential, SessionRecord, SessionStatus, VaultRepository, now_rfc3339,
+    AuditDecision, CredentialKind, CredentialMetadata, CredentialPayload, InjectionPolicy,
+    NewAuditEvent, NewCredential, SessionRecord, SessionStatus, VaultRepository, now_rfc3339,
 };
-use sealmux_policy::DlpEngine;
+use sealmux_policy::{
+    DlpEngine, DlpScrubber, DomainPolicy, ScopePreset, propose_handle, validate_resolved_ips,
+};
+use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
@@ -49,18 +53,53 @@ pub struct OAuthRecipe {
     pub authorize_url: String,
     /// Token exchange and refresh endpoint URL.
     pub token_url: String,
+    /// Optional OAuth 2.0 Device Authorization Grant endpoint (RFC 8628).
+    #[serde(default)]
+    pub device_authorization_url: Option<String>,
+    /// Optional non-secret OIDC/API userinfo endpoint for account labeling.
+    #[serde(default)]
+    pub userinfo_url: Option<String>,
+    /// Dot-separated JSON fields checked in order on the userinfo response.
+    #[serde(default)]
+    pub identity_fields: Vec<String>,
     /// Whether PKCE S256 is required/enabled.
     #[serde(default = "default_true")]
     pub pkce_required: bool,
     /// Default requested OAuth scopes.
     #[serde(default)]
     pub default_scopes: Vec<String>,
+    /// Curated human-readable scope presets for `--scopes` or interactive selection.
+    #[serde(default)]
+    pub scope_presets: Vec<ScopePreset>,
+    /// Plain-language steps shown when no client ID is configured yet.
+    #[serde(default)]
+    pub oauth_setup_guide: Vec<String>,
     /// Allowed API target domains for tokens minted under this recipe.
     #[serde(default)]
     pub allowed_domains: Vec<String>,
     /// Extra query parameters appended to authorization URL (e.g. `access_type=offline`).
     #[serde(default)]
     pub extra_auth_params: HashMap<String, String>,
+}
+
+impl Default for OAuthRecipe {
+    fn default() -> Self {
+        Self {
+            provider: String::new(),
+            display_name: String::new(),
+            authorize_url: String::new(),
+            token_url: String::new(),
+            device_authorization_url: None,
+            userinfo_url: None,
+            identity_fields: Vec::new(),
+            pkce_required: true,
+            default_scopes: Vec::new(),
+            scope_presets: Vec::new(),
+            oauth_setup_guide: Vec::new(),
+            allowed_domains: Vec::new(),
+            extra_auth_params: HashMap::new(),
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -199,14 +238,43 @@ pub fn build_authorize_url(
 }
 
 #[derive(Debug, Deserialize)]
-struct OAuthTokenResponse {
-    access_token: String,
+pub struct OAuthTokenResponse {
+    pub access_token: String,
     #[serde(default)]
-    refresh_token: Option<String>,
+    pub refresh_token: Option<String>,
     #[serde(default)]
-    expires_in: Option<i64>,
+    pub expires_in: Option<i64>,
     #[serde(default)]
-    scope: Option<String>,
+    pub scope: Option<String>,
+}
+
+/// Response from an OAuth 2.0 Device Authorization Grant endpoint (RFC 8628).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceCodeResponse {
+    /// Device verification code sent when polling the token endpoint.
+    pub device_code: String,
+    /// Short user verification code displayed to the human.
+    pub user_code: String,
+    /// Verification URL the user opens in any browser (even on another device).
+    #[serde(alias = "verification_url")]
+    pub verification_uri: String,
+    /// Optional URL already prefilled with `user_code`.
+    #[serde(default)]
+    pub verification_uri_complete: Option<String>,
+    /// Lifetime in seconds of `device_code` and `user_code`.
+    #[serde(default = "default_device_expires_in")]
+    pub expires_in: u64,
+    /// Minimum polling interval in seconds (`0` skips second-level sleep in local mock tests).
+    #[serde(default = "default_device_interval")]
+    pub interval: u64,
+}
+
+fn default_device_expires_in() -> u64 {
+    900
+}
+
+fn default_device_interval() -> u64 {
+    5
 }
 
 #[derive(Debug, Deserialize)]
@@ -346,6 +414,7 @@ impl OAuthRefresher {
 
         let mut builder = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .use_preconfigured_tls(build_rustls_client_config(&extra_roots)?);
         if !extra_roots.is_empty() {
@@ -411,6 +480,260 @@ impl OAuthRefresher {
         guard.get(provider).cloned()
     }
 
+    /// Look up a registered provider recipe (read-only clone).
+    pub fn recipe(&self, provider: &str) -> Result<OAuthRecipe> {
+        self.lookup_recipe(provider)
+    }
+
+    /// Request a device verification code for RFC 8628 headless/WSL2/CLI login.
+    pub async fn request_device_code(
+        &self,
+        provider: &str,
+        client_id: &str,
+        scopes: &[String],
+    ) -> Result<DeviceCodeResponse> {
+        let recipe = self.lookup_recipe(provider)?;
+        let device_url = recipe.device_authorization_url.as_deref().ok_or_else(|| {
+            LifecycleError::OAuth(format!(
+                "provider '{}' does not configure device_authorization_url",
+                recipe.provider
+            ))
+        })?;
+        let scope_str = if scopes.is_empty() {
+            recipe.default_scopes.join(" ")
+        } else {
+            scopes.join(" ")
+        };
+
+        let mut form = vec![("client_id", client_id)];
+        if !scope_str.is_empty() {
+            form.push(("scope", scope_str.as_str()));
+        }
+
+        let resp = self
+            .http
+            .post(device_url)
+            .header("Accept", "application/json")
+            .form(&form)
+            .send()
+            .await?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(LifecycleError::OAuth(format!(
+                "device authorization request failed ({status}): {text}"
+            )));
+        }
+
+        Ok(resp.json().await?)
+    }
+
+    /// Poll the OAuth token endpoint until the user finishes authorizing `device.user_code`
+    /// or `timeout` elapses, handling `authorization_pending` and `slow_down` per RFC 8628.
+    pub async fn poll_device_token(
+        &self,
+        provider: &str,
+        client_id: &str,
+        client_secret: Option<&str>,
+        device: &DeviceCodeResponse,
+        timeout: Duration,
+    ) -> Result<OAuthTokenResponse> {
+        let recipe = self.lookup_recipe(provider)?;
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut interval_secs = device.interval;
+
+        loop {
+            let step = if interval_secs == 0 {
+                Duration::from_millis(25)
+            } else {
+                Duration::from_secs(interval_secs.clamp(1, 30))
+            };
+            tokio::time::sleep(step).await;
+
+            if tokio::time::Instant::now() >= deadline {
+                return Err(LifecycleError::OAuth(
+                    "device authorization timed out before user approval".to_string(),
+                ));
+            }
+
+            let mut form: Vec<(&str, &str)> = vec![
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("device_code", device.device_code.as_str()),
+                ("client_id", client_id),
+            ];
+            if let Some(secret) = client_secret {
+                form.push(("client_secret", secret));
+            }
+
+            let resp = self
+                .http
+                .post(&recipe.token_url)
+                .header("Accept", "application/json")
+                .form(&form)
+                .send()
+                .await?;
+
+            let status = resp.status();
+            let body_text = resp.text().await.unwrap_or_default();
+
+            if status.is_success()
+                && let Ok(tok) = serde_json::from_str::<OAuthTokenResponse>(&body_text)
+            {
+                return Ok(tok);
+            }
+
+            if let Ok(err_body) = serde_json::from_str::<OAuthErrorResponse>(&body_text) {
+                match err_body.error.as_str() {
+                    "authorization_pending" => continue,
+                    "slow_down" => {
+                        interval_secs = interval_secs.saturating_add(5);
+                        continue;
+                    }
+                    "access_denied" => {
+                        return Err(LifecycleError::OAuth(
+                            "authorization denied by user".to_string(),
+                        ));
+                    }
+                    "expired_token" => {
+                        return Err(LifecycleError::OAuth(
+                            "device code expired before approval".to_string(),
+                        ));
+                    }
+                    other => {
+                        return Err(LifecycleError::OAuth(format!(
+                            "device token error '{other}': {}",
+                            err_body.error_description.unwrap_or_default()
+                        )));
+                    }
+                }
+            }
+
+            return Err(LifecycleError::OAuth(format!(
+                "device token polling failed ({status}): {body_text}"
+            )));
+        }
+    }
+
+    /// Query the provider's allowlisted `userinfo_url` (with SSRF + zero-redirect guards) to
+    /// obtain a non-secret display identity (`email`, `login`, `name`).
+    pub async fn fetch_account_identity(
+        &self,
+        recipe: &OAuthRecipe,
+        access_token: &str,
+        policy: &DomainPolicy,
+    ) -> Option<String> {
+        let userinfo_url = recipe.userinfo_url.as_deref()?;
+        let parsed = Url::parse(userinfo_url).ok()?;
+        let validated = policy
+            .evaluate_url(
+                &recipe.provider,
+                userinfo_url,
+                "GET",
+                &recipe.allowed_domains,
+                &InjectionPolicy::default(),
+            )
+            .ok()?;
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        if validate_resolved_ips(
+            &validated.normalized_host,
+            port,
+            policy.allow_loopback_for_tests,
+        )
+        .await
+        .is_err()
+        {
+            return None;
+        }
+
+        let resp = self
+            .http
+            .get(userinfo_url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "sealmux-oauth/1.0")
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .ok()?;
+
+        if resp.status().is_redirection() || !resp.status().is_success() {
+            return None;
+        }
+
+        let raw = resp.text().await.ok()?;
+        let candidate_dlp = DlpEngine::new();
+        candidate_dlp.rebuild(&[(
+            recipe.provider.clone(),
+            SecretString::from(access_token.to_string()),
+        )]);
+        let (clean1, _) = self.dlp.scrub_text(&raw);
+        let (clean2, _) = candidate_dlp.scrub_text(&clean1);
+        let json_val: Value = serde_json::from_str(&clean2).ok()?;
+
+        let fields: Vec<&str> = if recipe.identity_fields.is_empty() {
+            vec!["email", "login", "name", "userPrincipalName"]
+        } else {
+            recipe.identity_fields.iter().map(String::as_str).collect()
+        };
+
+        for field in fields {
+            let mut cursor = &json_val;
+            let mut ok = true;
+            for seg in field.split('.') {
+                if let Some(next) = cursor.get(seg) {
+                    cursor = next;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok
+                && let Some(s) = cursor.as_str().map(str::trim)
+                && !s.is_empty()
+            {
+                let (s_clean, _) = candidate_dlp.scrub_text(s);
+                let trunc: String = s_clean.chars().take(120).collect();
+                if !trunc.is_empty() {
+                    return Some(trunc);
+                }
+            }
+        }
+        None
+    }
+
+    /// Complete an OAuth Device Flow authorization, resolve userinfo identity, auto-derive handle
+    /// `<provider>_<account>` if omitted, persist encrypted tokens, and activate session refresh.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn complete_device_flow(
+        &self,
+        handle_opt: Option<&str>,
+        provider: &str,
+        client_id: &str,
+        client_secret: Option<&str>,
+        device: &DeviceCodeResponse,
+        allowed_domains_override: Option<Vec<String>>,
+        scopes: Vec<String>,
+        timeout: Duration,
+        policy: &DomainPolicy,
+    ) -> Result<(CredentialMetadata, SessionRecord)> {
+        let recipe = self.lookup_recipe(provider)?;
+        let tok = self
+            .poll_device_token(provider, client_id, client_secret, device, timeout)
+            .await?;
+        self.persist_oauth_token(
+            &recipe,
+            handle_opt,
+            client_id,
+            client_secret,
+            tok,
+            allowed_domains_override,
+            scopes,
+            "oauth_device_flow_completed",
+            policy,
+        )
+        .await
+    }
+
     /// Exchange an authorization `code` + PKCE `code_verifier` at `recipe.token_url`, encrypt the
     /// resulting tokens in the vault, and register the active `sessions` row.
     #[allow(clippy::too_many_arguments)]
@@ -426,6 +749,38 @@ impl OAuthRefresher {
         allowed_domains_override: Option<Vec<String>>,
         scopes: Vec<String>,
     ) -> Result<SessionRecord> {
+        let (_meta, session) = self
+            .exchange_authorization_code_with_options(
+                Some(handle),
+                provider,
+                client_id,
+                client_secret,
+                code,
+                redirect_uri,
+                pkce,
+                allowed_domains_override,
+                scopes,
+                &DomainPolicy::strict(),
+            )
+            .await?;
+        Ok(session)
+    }
+
+    /// Extended PKCE/authorization code exchange supporting auto handle naming and userinfo lookup.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn exchange_authorization_code_with_options(
+        &self,
+        handle_opt: Option<&str>,
+        provider: &str,
+        client_id: &str,
+        client_secret: Option<&str>,
+        code: &str,
+        redirect_uri: &str,
+        pkce: Option<&PkceSession>,
+        allowed_domains_override: Option<Vec<String>>,
+        scopes: Vec<String>,
+        policy: &DomainPolicy,
+    ) -> Result<(CredentialMetadata, SessionRecord)> {
         let recipe = self.lookup_recipe(provider)?;
 
         let mut form: Vec<(&str, &str)> = vec![
@@ -460,6 +815,50 @@ impl OAuthRefresher {
         }
 
         let tok: OAuthTokenResponse = resp.json().await?;
+        self.persist_oauth_token(
+            &recipe,
+            handle_opt,
+            client_id,
+            client_secret,
+            tok,
+            allowed_domains_override,
+            scopes,
+            "oauth_authorization_code_exchanged",
+            policy,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn persist_oauth_token(
+        &self,
+        recipe: &OAuthRecipe,
+        handle_opt: Option<&str>,
+        client_id: &str,
+        client_secret: Option<&str>,
+        tok: OAuthTokenResponse,
+        allowed_domains_override: Option<Vec<String>>,
+        scopes: Vec<String>,
+        audit_reason: &str,
+        policy: &DomainPolicy,
+    ) -> Result<(CredentialMetadata, SessionRecord)> {
+        let identity = self
+            .fetch_account_identity(recipe, &tok.access_token, policy)
+            .await;
+
+        let handle = match handle_opt {
+            Some(h) => h.to_string(),
+            None => {
+                let existing = self.vault.list_credentials()?;
+                let existing_refs: Vec<&str> = existing.iter().map(|c| c.handle.as_str()).collect();
+                let base = match &identity {
+                    Some(acct) => format!("{}_{}", recipe.provider, acct),
+                    None => format!("{}_personal", recipe.provider),
+                };
+                propose_handle(&base, &existing_refs)
+            }
+        };
+
         let expires_in = tok.expires_in.unwrap_or(3600).max(1);
         let now_dt = OffsetDateTime::now_utc();
         let expires_dt = now_dt + time::Duration::seconds(expires_in);
@@ -477,10 +876,12 @@ impl OAuthRefresher {
         let allowed_domains = allowed_domains_override.unwrap_or(recipe.allowed_domains.clone());
 
         let meta = self.vault.upsert_credential(NewCredential {
-            handle: handle.to_string(),
+            handle: handle.clone(),
             allowed_domains,
             injection_policy: InjectionPolicy::default(),
-            tags: vec![format!("oauth:{provider}")],
+            tags: vec![format!("oauth:{}", recipe.provider)],
+            provider_id: Some(recipe.provider.clone()),
+            account_label: identity,
             payload: CredentialPayload::Oauth2 {
                 provider: recipe.provider.clone(),
                 client_id: client_id.to_string(),
@@ -489,19 +890,19 @@ impl OAuthRefresher {
                 refresh_token: tok.refresh_token,
                 expires_in: Some(expires_in),
                 scopes: final_scopes,
-                token_url_override: Some(recipe.token_url),
+                token_url_override: Some(recipe.token_url.clone()),
             },
         })?;
 
         let session = self.vault.upsert_session(SessionRecord {
-            credential_id: meta.id,
+            credential_id: meta.id.clone(),
             status: SessionStatus::Active,
             expires_at: Some(expires_str),
             last_refreshed_at: Some(now_str.clone()),
             last_heartbeat_at: None,
             heartbeat_interval_secs: 0,
             encrypted_blob_path: None,
-            recipe_name: Some(recipe.provider),
+            recipe_name: Some(recipe.provider.clone()),
             last_error: None,
             updated_at: now_str,
         })?;
@@ -510,13 +911,13 @@ impl OAuthRefresher {
         let _ = self.vault.append_audit(NewAuditEvent {
             agent_name: "lifecycle".to_string(),
             action: "oauth_connect".to_string(),
-            handle: Some(handle.to_string()),
+            handle: Some(handle),
             target_host: extract_host(&meta.allowed_domains),
             decision: AuditDecision::Allow,
-            reason: "oauth_authorization_code_exchanged".to_string(),
+            reason: audit_reason.to_string(),
         });
 
-        Ok(session)
+        Ok((meta, session))
     }
 
     /// Return a valid OAuth access token for `handle`, performing a single-flight locked refresh
@@ -621,6 +1022,12 @@ impl OAuthRefresher {
             allowed_domains: cred.meta.allowed_domains.clone(),
             injection_policy: cred.meta.injection_policy.clone(),
             tags: cred.meta.tags.clone(),
+            provider_id: cred
+                .meta
+                .provider_id
+                .clone()
+                .or_else(|| Some(provider.clone())),
+            account_label: cred.meta.account_label.clone(),
             payload: CredentialPayload::Oauth2 {
                 provider: provider.clone(),
                 client_id,

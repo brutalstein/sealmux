@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Sparkles, Trash2 } from "lucide-react";
 import { ApiError, SealMuxClient } from "../api/client.ts";
 import type {
   ApprovalTier,
@@ -7,6 +7,7 @@ import type {
   CredentialKind,
   CredentialSecretPayload,
   CredentialSummary,
+  DetectSecretResponse,
 } from "../api/types.ts";
 import { DomainLockEditor } from "../components/DomainLockEditor.tsx";
 import { Modal } from "../components/Modal.tsx";
@@ -57,6 +58,9 @@ export function AddCredentialModal({
   // Secret fields (cleared on submit and close; never displayed in plain text)
   const [apiKeyValue, setApiKeyValue] = useState("");
   const [headerTemplate, setHeaderTemplate] = useState("");
+  const [allowBodyInjection, setAllowBodyInjection] = useState(false);
+  const [detectedProviderId, setDetectedProviderId] = useState<string | null>(null);
+  const [detection, setDetection] = useState<DetectSecretResponse | null>(null);
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -99,6 +103,9 @@ export function AddCredentialModal({
 
     setApiKeyValue("");
     setHeaderTemplate("");
+    setAllowBodyInjection(false);
+    setDetectedProviderId(null);
+    setDetection(null);
 
     setUsername("");
     setPassword("");
@@ -133,6 +140,32 @@ export function AddCredentialModal({
       resetAllFields();
     }
   }, [open, resetAllFields]);
+
+  useEffect(() => {
+    if (!open || kind !== "api_key" || apiKeyValue.trim().length < 8) {
+      setDetection(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await client.detectSecret(apiKeyValue);
+          if (!cancelled) {
+            setDetection(res);
+          }
+        } catch {
+          if (!cancelled) {
+            setDetection(null);
+          }
+        }
+      })();
+    }, 100);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, kind, apiKeyValue, client]);
 
   const handleClose = () => {
     if (submitting) {
@@ -293,6 +326,8 @@ export function AddCredentialModal({
       approval_tier: approvalTier,
       allowed_methods: splitCommaList(methodsText).map((m) => m.toUpperCase()),
       allowed_paths: splitCommaList(pathsText),
+      allow_body_injection: allowBodyInjection,
+      ...(detectedProviderId ? { provider_id: detectedProviderId } : {}),
       secret,
     };
 
@@ -444,35 +479,100 @@ export function AddCredentialModal({
           </legend>
 
           {kind === "api_key" ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label htmlFor="secret-api-value" className="block text-xs font-medium text-vault-ink">
-                  API Key Value *
-                </label>
-                <input
-                  id="secret-api-value"
-                  type="password"
-                  autoComplete="off"
-                  required
-                  value={apiKeyValue}
-                  onChange={(e) => setApiKeyValue(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-panel px-3 py-2 font-mono text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
-                />
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="secret-api-value" className="block text-xs font-medium text-vault-ink">
+                    API Key Value *
+                  </label>
+                  <input
+                    id="secret-api-value"
+                    type="password"
+                    autoComplete="off"
+                    required
+                    value={apiKeyValue}
+                    onChange={(e) => setApiKeyValue(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-panel px-3 py-2 font-mono text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="secret-header-tpl" className="block text-xs font-medium text-vault-ink">
+                    Header Template (optional)
+                  </label>
+                  <input
+                    id="secret-header-tpl"
+                    type="text"
+                    autoComplete="off"
+                    placeholder="Bearer {{value}}"
+                    value={headerTemplate}
+                    onChange={(e) => setHeaderTemplate(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-panel px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+                  />
+                </div>
               </div>
-              <div>
-                <label htmlFor="secret-header-tpl" className="block text-xs font-medium text-vault-ink">
-                  Header Template (optional)
-                </label>
+
+              {(() => {
+                const topCandidate = detection?.candidates[0];
+                if (!detection || (!topCandidate && !detection.non_secret_warning)) {
+                  return null;
+                }
+                return (
+                  <div
+                    data-testid="detection-preview"
+                    className="rounded-md border border-signal-amber/40 bg-vault-panel px-3.5 py-2.5 text-xs"
+                  >
+                    {topCandidate ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-1.5 font-medium text-vault-ink">
+                            <Sparkles className="h-3.5 w-3.5 text-signal-amber" aria-hidden="true" />
+                            <span>
+                              Detected provider:{" "}
+                              <strong>{topCandidate.display_name}</strong> (
+                              {topCandidate.confidence} confidence)
+                            </span>
+                          </div>
+                          <p className="text-vault-muted">{topCandidate.reason}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetectedProviderId(topCandidate.provider_id);
+                            if (detection.proposed_handle) {
+                              setHandle(detection.proposed_handle);
+                            }
+                            if (detection.allowed_domains.length > 0) {
+                              setDomains(detection.allowed_domains);
+                            }
+                          }}
+                          className="tactile-btn rounded border border-signal-amber/60 bg-signal-amber/15 px-2.5 py-1 text-xs font-medium text-signal-amber hover:bg-signal-amber/25"
+                        >
+                          Apply suggested handle & domains
+                        </button>
+                      </div>
+                    ) : null}
+                    {detection.non_secret_warning ? (
+                      <p className="mt-1 text-signal-amber">{detection.non_secret_warning}</p>
+                    ) : null}
+                  </div>
+                );
+              })()}
+
+              <label className="flex items-start gap-2 rounded-md border border-vault-hairline bg-vault-panel px-3 py-2 text-xs text-vault-muted">
                 <input
-                  id="secret-header-tpl"
-                  type="text"
-                  autoComplete="off"
-                  placeholder="Bearer {{value}}"
-                  value={headerTemplate}
-                  onChange={(e) => setHeaderTemplate(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-panel px-3 py-2 font-mono text-sm text-vault-ink placeholder:text-vault-dim focus:border-signal-amber focus:outline-none"
+                  id="cred-allow-body"
+                  type="checkbox"
+                  checked={allowBodyInjection}
+                  onChange={(e) => setAllowBodyInjection(e.target.checked)}
+                  className="mt-0.5 rounded border-vault-hairline-strong accent-signal-amber"
                 />
-              </div>
+                <span>
+                  <span className="font-medium text-vault-ink">
+                    Allow body injection (advanced opt-in)
+                  </span>{" "}
+                  — Off by default so agents cannot smuggle secrets into request bodies or issue comments. Enable only for legacy APIs requiring credentials inside the request body.
+                </span>
+              </label>
             </div>
           ) : null}
 

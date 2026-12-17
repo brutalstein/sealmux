@@ -532,6 +532,7 @@ mod tests {
             allowed_paths: vec!["/v1/chat/*".to_string()],
             header_template: None,
             approval_tier: ApprovalTier::Autonomous,
+            ..Default::default()
         };
         let domains = vec!["api.openai.com".to_string()];
 

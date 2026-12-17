@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -16,8 +16,9 @@ use hudsucker::{
 use sealmux_core::{AuditDecision, NewAuditEvent, VaultRepository};
 use sealmux_policy::{
     AgentRateLimiter, AuthenticatedAgent, DlpEngine, DlpScrubber, DomainPolicy, KillSwitch,
-    PolicyError, authenticate_agent_token, extract_placeholders, normalize_host, ssrf_block_reason,
-    substitute_placeholders, sync_external_vault_changes,
+    PlaceholderLocation, PolicyError, ProviderRegistry, authenticate_agent_token,
+    extract_placeholders, extract_url_placeholder_locations, normalize_host, ssrf_block_reason,
+    substitute_placeholders, sync_external_vault_changes, validate_placeholder_location,
 };
 use secrecy::SecretString;
 use serde_json::json;
@@ -438,23 +439,32 @@ impl HttpHandler for SealMuxProxyHandler {
         };
 
         let full_url = build_effective_url(&parts, self.connect_authority.as_deref());
-        let mut refs = extract_placeholders(&full_url);
+        let mut located_refs = extract_url_placeholder_locations(&full_url);
 
         let header_entries: Vec<(HeaderName, String)> = parts
             .headers
             .iter()
             .filter_map(|(name, val)| val.to_str().ok().map(|s| (name.clone(), s.to_string())))
             .collect();
-        for (_, val) in &header_entries {
-            refs.extend(extract_placeholders(val));
+        for (name, val) in &header_entries {
+            for r in extract_placeholders(val) {
+                located_refs.push((
+                    PlaceholderLocation::Header {
+                        name: name.as_str().to_string(),
+                    },
+                    r,
+                ));
+            }
         }
 
         let utf8_body = std::str::from_utf8(&collected).ok();
         if let Some(body_str) = utf8_body {
-            refs.extend(extract_placeholders(body_str));
+            for r in extract_placeholders(body_str) {
+                located_refs.push((PlaceholderLocation::Body, r));
+            }
         }
 
-        if refs.is_empty() {
+        if located_refs.is_empty() {
             // If an explicit token was supplied, still validate it; if auth is strictly required
             // and no default token is bound, reject unauthenticated traffic cleanly.
             if (req_token.is_some() || self.state.require_agent_auth)
@@ -477,6 +487,38 @@ impl HttpHandler for SealMuxProxyHandler {
                 .into();
             }
 
+            let empty_allowed = HashSet::new();
+            let url_dlp = self
+                .state
+                .dlp
+                .scan_outbound(full_url.as_bytes(), &empty_allowed);
+            let body_dlp = self.state.dlp.scan_outbound(&collected, &empty_allowed);
+            if url_dlp.was_scrubbed() || body_dlp.was_scrubbed() {
+                let leak_handle = url_dlp
+                    .handles
+                    .keys()
+                    .chain(body_dlp.handles.keys())
+                    .next()
+                    .cloned();
+                let reason =
+                    "outbound DLP blocked raw/encoded secret material in URL or body".to_string();
+                self.record_audit(
+                    "proxy",
+                    "proxy_passthrough",
+                    leak_handle.clone(),
+                    extract_host_for_audit(&full_url),
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Self::json_error_response(
+                    StatusCode::FORBIDDEN,
+                    "sealmux_outbound_dlp_blocked",
+                    leak_handle.as_deref(),
+                    &reason,
+                )
+                .into();
+            }
+
             let rebuilt = Request::from_parts(parts, Body::from(Full::new(collected)));
             return rebuilt.into();
         }
@@ -484,7 +526,7 @@ impl HttpHandler for SealMuxProxyHandler {
         let agent = match self.authenticate(req_token.as_deref()) {
             Ok(a) => a,
             Err((status, reason)) => {
-                let first_handle = refs.first().map(|r| r.handle.as_str());
+                let first_handle = located_refs.first().map(|(_, r)| r.handle.as_str());
                 self.record_audit(
                     "unknown",
                     "proxy_inject",
@@ -505,7 +547,7 @@ impl HttpHandler for SealMuxProxyHandler {
 
         // Pre-validate EVERY referenced handle BEFORE substituting a single byte.
         let mut unique_handles = BTreeSet::new();
-        for r in &refs {
+        for (_, r) in &located_refs {
             unique_handles.insert(r.handle.clone());
         }
 
@@ -595,6 +637,50 @@ impl HttpHandler for SealMuxProxyHandler {
             }
 
             resolved_creds.insert(handle.clone(), cred);
+        }
+
+        let mut allowed_url_handles = HashSet::new();
+        let mut allowed_body_handles = HashSet::new();
+        for (loc, pref) in &located_refs {
+            if let Some(cred) = resolved_creds.get(&pref.handle) {
+                let provider_spec = cred
+                    .meta
+                    .provider_id
+                    .as_deref()
+                    .and_then(|pid| ProviderRegistry::builtin().get(pid));
+                if let Err(err) = validate_placeholder_location(
+                    &pref.handle,
+                    loc,
+                    provider_spec,
+                    &cred.meta.injection_policy,
+                ) {
+                    let reason = err.to_string();
+                    self.record_audit(
+                        &agent.record.agent_name,
+                        "proxy_inject",
+                        Some(pref.handle.clone()),
+                        target_host_for_audit.clone(),
+                        AuditDecision::Deny,
+                        &reason,
+                    );
+                    return Self::json_error_response(
+                        StatusCode::FORBIDDEN,
+                        "sealmux_injection_location_denied",
+                        Some(&pref.handle),
+                        &reason,
+                    )
+                    .into();
+                }
+                match loc {
+                    PlaceholderLocation::Query { .. } => {
+                        allowed_url_handles.insert(pref.handle.clone());
+                    }
+                    PlaceholderLocation::Body => {
+                        allowed_body_handles.insert(pref.handle.clone());
+                    }
+                    PlaceholderLocation::Header { .. } | PlaceholderLocation::UrlPath => {}
+                }
+            }
         }
 
         let resolve_fn =
@@ -689,6 +775,40 @@ impl HttpHandler for SealMuxProxyHandler {
         } else {
             collected
         };
+
+        let final_url_after_sub = build_effective_url(&parts, self.connect_authority.as_deref());
+        let url_out_dlp = self
+            .state
+            .dlp
+            .scan_outbound(final_url_after_sub.as_bytes(), &allowed_url_handles);
+        let body_out_dlp = self
+            .state
+            .dlp
+            .scan_outbound(&out_bytes, &allowed_body_handles);
+        if url_out_dlp.was_scrubbed() || body_out_dlp.was_scrubbed() {
+            let leak_handle = url_out_dlp
+                .handles
+                .keys()
+                .chain(body_out_dlp.handles.keys())
+                .next()
+                .cloned();
+            let reason = "outbound DLP blocked secret material in URL or request body".to_string();
+            self.record_audit(
+                &agent.record.agent_name,
+                "proxy_inject",
+                leak_handle.clone(),
+                target_host_for_audit,
+                AuditDecision::Deny,
+                &reason,
+            );
+            return Self::json_error_response(
+                StatusCode::FORBIDDEN,
+                "sealmux_outbound_dlp_blocked",
+                leak_handle.as_deref(),
+                &reason,
+            )
+            .into();
+        }
 
         parts.headers.remove(TRANSFER_ENCODING);
         if let Ok(len_val) = HeaderValue::from_str(&out_bytes.len().to_string()) {

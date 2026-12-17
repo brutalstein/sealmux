@@ -52,7 +52,8 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
 {
   "id": "uuid", "handle": "openai_prod", "kind": "api_key",
   "allowed_domains": ["api.openai.com"], "tags": ["llm"],
-  "approval_tier": "autonomous", "version": 1,
+  "provider_id": "openai", "account_label": null,
+  "approval_tier": "autonomous", "allow_body_injection": false, "version": 1,
   "created_at": "...", "updated_at": "...",
   "session_status": "active", "expires_at": null
 }
@@ -65,6 +66,7 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
 {
   "handle": "openai_prod", "kind": "api_key",
   "allowed_domains": ["api.openai.com"], "tags": [],
+  "provider_id": "openai", "allow_body_injection": false,
   "approval_tier": "autonomous",
   "allowed_methods": [], "allowed_paths": [],
   "secret": { "value": "sk-..." }
@@ -81,6 +83,17 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
 
   → `201 CredentialSummary`. Duplicate handle → `409 {"error":"handle_exists"}`. Validation → `400 {"error":"invalid_request"}`.
 - `DELETE /api/v1/credentials/{handle}` → `{"deleted": true}` (`404 {"error":"not_found"}`)
+
+### Provider Discovery & Credential Requests (Human-Only UI Surface)
+Agent bearer tokens are rejected (`401 Unauthorized`) on all `/api/v1/*` routes; only the human bootstrap cookie + CSRF session can inspect or approve pending agent requests.
+
+- `GET /api/v1/providers` → `{ "providers": [ { "id": string, "display_name": string, "kind": string, "default_handle": string, "allowed_domains": string[], "docs_url": string|null, "has_verify": boolean, "scope_presets": [...] } ] }`
+- `POST /api/v1/providers/detect` body `{"secret": string}` → local detection only (never stores or logs `secret`) →
+  `{ "candidates": [ { "provider_id": string, "display_name": string, "confidence": "high"|"medium"|"low", "reason": string } ], "non_secret_warning": string|null, "proposed_handle": string|null, "allowed_domains": string[] }`
+- `POST /api/v1/suggest` body `{"need": string}` → `{ "suggestions": [ { "provider_id": string, "display_name": string, "kind": string, "recommended_handle": string, "allowed_domains": string[], "docs_url": string|null } ] }`
+- `GET /api/v1/requests` → `{ "requests": [ { "id": string, "agent_name": string, "provider": string, "purpose": string, "requested_handle": string|null, "requested_domains": string[], "requested_scopes": string[], "status": "pending"|"fulfilled"|"declined"|"expired", "fulfilled_handle": string|null, "created_at": string, "expires_at": string, "resolved_at": string|null } ] }`
+- `POST /api/v1/requests/{id}/approve` body `{"secret": string, "handle"?: string, "domains"?: string[], "kind"?: string, "allow_body_injection"?: boolean}` → stores the encrypted credential, marks the request `fulfilled` (single-use; non-pending → `409 {"error":"request_not_pending"}`), updates DLP immediately, and returns `{ "request": ..., "credential": ... }` (never echoes `secret`).
+- `POST /api/v1/requests/{id}/decline` → marks the request `declined`, logs a `DENY` audit event, and returns `{ "request": ... }`.
 
 ### Importer
 - `POST /api/v1/import` body `{"format": "bitwarden"|"dotenv"|"csv"|"json", "content": string, "dry_run": boolean, "domains"?: string[]}` →

@@ -14,8 +14,9 @@ pub use crypto::{EnvelopeAad, MasterKey};
 pub use error::{CoreError, Result};
 pub use models::{
     AgentTokenRecord, ApprovalTier, AuditDecision, AuditEntry, AuditQuery, AuditVerificationReport,
-    CredentialKind, CredentialMetadata, CredentialPayload, DecryptedCredential, InjectionPolicy,
-    NewAuditEvent, NewCredential, SessionRecord, SessionStatus, now_rfc3339, validate_handle_name,
+    CredentialKind, CredentialMetadata, CredentialPayload, CredentialRequestRecord,
+    CredentialRequestStatus, DecryptedCredential, InjectionPolicy, NewAuditEvent, NewCredential,
+    NewCredentialRequest, SessionRecord, SessionStatus, now_rfc3339, validate_handle_name,
 };
 pub use recovery::{
     RecoveryKitFile, export_recovery_kit, generate_recovery_key, restore_recovery_kit,

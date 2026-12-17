@@ -22,6 +22,8 @@ async fn mail_list_read_policy_send_and_html_otp_extraction() {
                 ..Default::default()
             },
             tags: vec![],
+            provider_id: None,
+            account_label: None,
             payload: CredentialPayload::MailAccount {
                 email: "alice@example.com".to_string(),
                 username: None,
@@ -44,6 +46,8 @@ async fn mail_list_read_policy_send_and_html_otp_extraction() {
                 ..Default::default()
             },
             tags: vec![],
+            provider_id: None,
+            account_label: None,
             payload: CredentialPayload::MailAccount {
                 email: "readonly@example.com".to_string(),
                 username: None,

@@ -96,6 +96,12 @@ pub struct InjectionPolicy {
     /// Action tier enforced for side-effecting operations such as mail sending.
     #[serde(default)]
     pub approval_tier: ApprovalTier,
+    /// Explicit opt-in allowing placeholder substitution inside HTTP request bodies (default false).
+    #[serde(default)]
+    pub allow_body_injection: bool,
+    /// Explicitly allowlisted URL query parameter names where this credential may be injected.
+    #[serde(default)]
+    pub allowed_query_params: Vec<String>,
 }
 
 /// Encrypted secret payload stored inside `credentials.encrypted_payload`.
@@ -495,6 +501,12 @@ pub struct CredentialMetadata {
     pub injection_policy: InjectionPolicy,
     /// Freeform tags.
     pub tags: Vec<String>,
+    /// Optional built-in or user provider ID (`github`, `openai`, `google`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    /// Optional non-secret account label (`octocat`, `me@company.com`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
     /// Monotonic version bound via AEAD AAD.
     pub version: i64,
     /// Creation timestamp (RFC 3339 UTC).
@@ -530,6 +542,10 @@ pub struct NewCredential {
     pub injection_policy: InjectionPolicy,
     /// Freeform tags.
     pub tags: Vec<String>,
+    /// Optional built-in or user provider ID (`github`, `openai`, ...).
+    pub provider_id: Option<String>,
+    /// Optional non-secret account label (`octocat`, `me@company.com`, ...).
+    pub account_label: Option<String>,
     /// Decrypted secret payload to encrypt on write.
     pub payload: CredentialPayload,
 }
@@ -762,6 +778,103 @@ pub struct AuditVerificationReport {
     pub issues: Vec<String>,
     /// Hash of the latest verified row, if any.
     pub head_hash: Option<String>,
+}
+
+/// Lifecycle state of an agent-initiated credential request awaiting local user approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialRequestStatus {
+    /// Created by an agent; waiting for the local human to approve or decline.
+    #[default]
+    Pending,
+    /// Approved by the human and bound to a stored vault credential handle.
+    Fulfilled,
+    /// Explicitly declined by the human.
+    Declined,
+    /// Passed its TTL before human approval.
+    Expired,
+}
+
+impl CredentialRequestStatus {
+    /// Canonical lowercase database representation.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Fulfilled => "fulfilled",
+            Self::Declined => "declined",
+            Self::Expired => "expired",
+        }
+    }
+}
+
+impl fmt::Display for CredentialRequestStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for CredentialRequestStatus {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "pending" => Ok(Self::Pending),
+            "fulfilled" => Ok(Self::Fulfilled),
+            "declined" => Ok(Self::Declined),
+            "expired" => Ok(Self::Expired),
+            other => Err(CoreError::Validation(format!(
+                "unknown credential request status '{other}'"
+            ))),
+        }
+    }
+}
+
+/// Persistent non-secret request asking the local user to provide or approve a credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CredentialRequestRecord {
+    /// Short human-friendly identifier (`req_<12 hex>`).
+    pub id: String,
+    /// Authenticated agent name that created the request.
+    pub agent_name: String,
+    /// Target provider ID or custom domain hint.
+    pub provider: String,
+    /// Human-readable reason the agent needs access.
+    pub purpose: String,
+    /// Optional suggested handle name (may be edited by the human before approval).
+    pub requested_handle: Option<String>,
+    /// Requested Domain-Lock patterns (human can narrow before approval).
+    pub requested_domains: Vec<String>,
+    /// Optional OAuth scopes requested.
+    pub requested_scopes: Vec<String>,
+    /// Current status.
+    pub status: CredentialRequestStatus,
+    /// Final stored credential handle once fulfilled (never contains secret material).
+    pub fulfilled_handle: Option<String>,
+    /// Creation timestamp (RFC 3339 UTC).
+    pub created_at: String,
+    /// Expiry timestamp (RFC 3339 UTC).
+    pub expires_at: String,
+    /// Resolution timestamp when fulfilled/declined/expired (RFC 3339 UTC).
+    pub resolved_at: Option<String>,
+}
+
+/// Input payload for creating a new pending credential request.
+#[derive(Debug, Clone)]
+pub struct NewCredentialRequest {
+    /// Authenticated agent name making the request.
+    pub agent_name: String,
+    /// Target provider ID.
+    pub provider: String,
+    /// Human-readable reason shown in CLI/UI.
+    pub purpose: String,
+    /// Optional handle suggestion.
+    pub requested_handle: Option<String>,
+    /// Requested Domain-Lock patterns.
+    pub requested_domains: Vec<String>,
+    /// Optional OAuth scopes.
+    pub requested_scopes: Vec<String>,
+    /// Request time-to-live in seconds (<= 0 uses default 900s / 15m).
+    pub ttl_secs: i64,
 }
 
 /// Validate a credential handle name (alphanumeric, `_`, `-`, `.`, no spaces/slashes/empty).

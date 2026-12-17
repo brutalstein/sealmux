@@ -1,0 +1,28 @@
+id: anthropic
+display_name: Anthropic (Claude)
+kind: api_key
+default_handle: anthropic_personal
+docs_url: https://console.anthropic.com/settings/keys
+allowed_domains:
+  - api.anthropic.com
+env_var_names:
+  - ANTHROPIC_
+  - CLAUDE_API_KEY
+keywords:
+  - anthropic
+  - claude
+key_patterns:
+  - regex: "^sk-ant-[A-Za-z0-9_-]{20,}$"
+    confidence: high
+    description: Anthropic API key (sk-ant-*)
+inject:
+  - "header:x-api-key: {secret}"
+verify:
+  method: GET
+  url: https://api.anthropic.com/v1/models
+  expected_status: [200]
+  headers:
+    anthropic-version: "2023-06-01"
+  identity_fields:
+    - data.0.id
+    - first_id

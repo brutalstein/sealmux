@@ -1,0 +1,61 @@
+id: github
+display_name: GitHub
+kind: api_key
+default_handle: github_personal
+docs_url: https://github.com/settings/tokens
+allowed_domains:
+  - api.github.com
+env_var_names:
+  - GITHUB_
+  - GH_TOKEN
+  - GH_PAT
+keywords:
+  - github
+  - git
+  - repo
+  - pull request
+  - pr
+  - issue
+  - gist
+key_patterns:
+  - regex: "^ghp_[A-Za-z0-9]{30,}$"
+    confidence: high
+    description: GitHub classic personal access token (ghp_*)
+  - regex: "^github_pat_[A-Za-z0-9_]{22,}$"
+    confidence: high
+    description: GitHub fine-grained personal access token (github_pat_*)
+  - regex: "^gho_[A-Za-z0-9]{30,}$"
+    confidence: high
+    description: GitHub OAuth user access token (gho_*)
+  - regex: "^gh[usr]_[A-Za-z0-9]{30,}$"
+    confidence: medium
+    description: GitHub app or refresh token
+inject:
+  - "header:Authorization: Bearer {secret}"
+verify:
+  method: GET
+  url: https://api.github.com/user
+  expected_status: [200]
+  headers:
+    Accept: application/vnd.github+json
+  identity_fields:
+    - login
+    - name
+    - html_url
+scope_presets:
+  - id: read-repos
+    label: Read repositories
+    description: Read public and private repository code, metadata, and pull requests
+    scopes: [repo:status, read:user]
+  - id: repos-write
+    label: Repositories (read & write)
+    description: Read/write repositories, branches, issues, and pull requests
+    scopes: [repo, read:user]
+  - id: gist
+    label: Gists only
+    description: Create and read GitHub gists
+    scopes: [gist, read:user]
+oauth_setup_guide:
+  - Open https://github.com/settings/developers and create a new OAuth App (or use SealMux CLI client ID if configured).
+  - Enable Device Flow on the OAuth App settings page if you want browserless login.
+  - Set callback URL to http://127.0.0.1/callback for loopback PKCE fallback.

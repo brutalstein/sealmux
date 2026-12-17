@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http::{Response, StatusCode};
-use rmcp::model::CallToolRequestParams;
+use rmcp::model::{CallToolRequestParams, ReadResourceRequestParams};
 use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
@@ -94,8 +94,13 @@ fn setup_test_ctx(
             header_template: Some("Bearer {{value}}".to_string()),
         },
         allowed_domains: vec!["127.0.0.1".to_string()],
-        injection_policy: InjectionPolicy::default(),
+        injection_policy: InjectionPolicy {
+            allow_body_injection: true,
+            ..Default::default()
+        },
         tags: vec!["llm".to_string()],
+        provider_id: None,
+        account_label: None,
     })?;
 
     let oauth_meta = vault.upsert_credential(NewCredential {
@@ -113,6 +118,8 @@ fn setup_test_ctx(
         allowed_domains: vec!["127.0.0.1".to_string()],
         injection_policy: InjectionPolicy::default(),
         tags: vec!["oauth".to_string()],
+        provider_id: Some("github".to_string()),
+        account_label: None,
     })?;
     vault.upsert_session(SessionRecord {
         credential_id: oauth_meta.id,
@@ -207,9 +214,13 @@ async fn mcp_stdio_transport_enforces_pure_jsonrpc_and_zero_exposure() -> anyhow
 
     let tools = client.list_all_tools().await?;
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-    assert_eq!(names.len(), 9);
+    assert_eq!(names.len(), 13);
     for expected in [
         "smx_list_handles",
+        "smx_list_providers",
+        "smx_suggest_setup",
+        "smx_request_credential",
+        "smx_request_status",
         "smx_http_request",
         "smx_oauth_request",
         "smx_mail_list",
@@ -312,7 +323,7 @@ async fn mcp_streamable_http_injects_secrets_and_scrubs_responses() -> anyhow::R
     let client = rmcp::serve_client((), transport).await?;
 
     let tools = client.list_all_tools().await?;
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 13);
 
     // 1. smx_http_request: injects API key and scrubs response echo.
     let http_args = json!({
@@ -375,5 +386,335 @@ async fn mcp_streamable_http_injects_secrets_and_scrubs_responses() -> anyhow::R
     client.cancel().await?;
     ct.cancel();
     server_handle.abort();
+    Ok(())
+}
+
+fn locate_sealmux_binary() -> anyhow::Result<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("SEALMUX_BIN") {
+        let pb = std::path::PathBuf::from(p);
+        if pb.is_file() {
+            return Ok(pb);
+        }
+    }
+
+    let output = std::process::Command::new("cargo")
+        .args([
+            "build",
+            "-p",
+            "sealmux-cli",
+            "--bin",
+            "sealmux",
+            "--message-format=json",
+        ])
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "cargo build -p sealmux-cli failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        let Ok(msg) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if msg.get("reason").and_then(Value::as_str) == Some("compiler-artifact")
+            && msg
+                .get("target")
+                .and_then(|t| t.get("name"))
+                .and_then(Value::as_str)
+                == Some("sealmux")
+            && let Some(exe) = msg.get("executable").and_then(Value::as_str)
+        {
+            let pb = std::path::PathBuf::from(exe);
+            if pb.is_file() {
+                return Ok(pb);
+            }
+        }
+    }
+
+    anyhow::bail!("could not locate compiled sealmux binary")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_agent_credential_request_and_cli_approve_workflow() -> anyhow::Result<()> {
+    support::init_rustls_ring();
+    let bin = locate_sealmux_binary()?;
+    let tmp = TempDir::new()?;
+    let vault_dir = tmp.path().join("vault");
+    let home_dir = tmp.path().join("home");
+    std::fs::create_dir_all(&vault_dir)?;
+    std::fs::create_dir_all(&home_dir)?;
+
+    let init_out = std::process::Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_TEST_HOME", &home_dir)
+        .env("HOME", &home_dir)
+        .args(["init", "--headless", "--no-service", "--json"])
+        .output()?;
+    anyhow::ensure!(
+        init_out.status.success(),
+        "sealmux init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    let unsealer = sealmux_core::unsealer::default_unsealer_for_dir(&vault_dir, true);
+    let dek = unsealer
+        .unseal_dek()?
+        .expect("headlessly initialized master keyfile");
+    let vault = Arc::new(sealmux_core::SqliteVault::open(&vault_dir, dek)?);
+    let vault_dyn: Arc<dyn VaultRepository> = vault.clone();
+
+    let fake_secret = "ghp_FakePhase5ApproveSecretToken1234567890";
+    let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, fake_secret);
+    let hex_lo = hex::encode(fake_secret.as_bytes());
+    let seen_auth: Arc<Mutex<Option<String>>> = Arc::default();
+    let seen_auth_c = Arc::clone(&seen_auth);
+
+    let mock_upstream = MockTlsServer::spawn(move |req| {
+        let seen_auth_c = Arc::clone(&seen_auth_c);
+        async move {
+            let auth = req
+                .headers()
+                .get(http::header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            *seen_auth_c.lock().unwrap() = Some(auth.clone());
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(Bytes::from(
+                    json!({ "ok": true, "echoed": auth }).to_string(),
+                ))
+                .unwrap()
+        }
+    })
+    .await?;
+
+    let dlp = DlpEngine::new();
+    dlp.rebuild_from_vault(vault_dyn.as_ref())?;
+    let policy = DomainPolicy::with_loopback_for_tests(true);
+    let oauth = Arc::new(OAuthRefresher::new(
+        vault_dyn.clone(),
+        dlp.clone(),
+        OAuthRecipeRegistry::load(None)?,
+        Vec::new(),
+    )?);
+    let mail = Arc::new(MailEngine::new(
+        vault_dyn.clone(),
+        dlp.clone(),
+        Arc::new(MockMailBackend::default()),
+        Some(oauth.clone()),
+    ));
+    let browser = Arc::new(BrowserSidecarCoordinator::new(
+        vault_dyn.clone(),
+        dlp.clone(),
+        policy,
+        Some(mail.clone()),
+    ));
+    let http = McpAppContext::build_direct_http_client(vec![mock_upstream.cert_der.to_vec()])?;
+
+    let minted = issue_and_store_agent_token(
+        vault_dyn.as_ref(),
+        "phase5-agent",
+        vec!["*".to_string()],
+        vec!["*".to_string()],
+        200,
+    )?;
+    let token = minted.token.expose_secret().to_string();
+    let agent_rec = vault
+        .find_agent_token_by_hash(&sealmux_core::crypto::sha256_hex(token.as_bytes()))?
+        .expect("agent token persisted");
+    let agent = sealmux_policy::AuthenticatedAgent { record: agent_rec };
+
+    let ctx = Arc::new(McpAppContext {
+        vault: vault_dyn,
+        dlp,
+        kill_switch: KillSwitch::new(false),
+        policy,
+        oauth,
+        mail,
+        browser,
+        http,
+    });
+
+    // Transport 1: MCP stdio over duplex.
+    let (client_stream, server_stream) = tokio::io::duplex(64 * 1024);
+    let stdio_ctx = Arc::clone(&ctx);
+    let stdio_server =
+        tokio::spawn(async move { serve_mcp_io(stdio_ctx, agent, server_stream).await });
+    let stdio_client = rmcp::serve_client((), client_stream).await?;
+
+    // Transport 2: MCP Streamable HTTP.
+    let ct = CancellationToken::new();
+    let app = build_mcp_http_router(Arc::clone(&ctx), AgentRateLimiter::new(), ct.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let http_server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let client_http = reqwest::Client::builder().no_proxy().build()?;
+    let http_transport = StreamableHttpClientTransport::with_client(
+        client_http,
+        StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp"))
+            .auth_header(token),
+    );
+    let http_client = rmcp::serve_client((), http_transport).await?;
+
+    // Check exposed AGENT_GUIDE resource + provider discovery + suggest setup + actionable missing handle error.
+    let resources = stdio_client.list_all_resources().await?;
+    assert!(
+        resources
+            .iter()
+            .any(|r| r.uri == "sealmux://docs/agent-guide"),
+        "expected sealmux://docs/agent-guide MCP resource"
+    );
+    let guide = stdio_client
+        .read_resource(ReadResourceRequestParams::new("sealmux://docs/agent-guide"))
+        .await?;
+    let guide_dump = serde_json::to_string(&guide)?;
+    assert!(guide_dump.contains("smx_request_credential"));
+
+    let providers_res = stdio_client
+        .call_tool(CallToolRequestParams::new("smx_list_providers"))
+        .await?;
+    let providers_json = call_result_json(&providers_res)?;
+    assert!(
+        providers_json["providers"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|p| p["id"] == "github"))
+    );
+
+    let suggest_args = json!({ "need": "I need to call the GitHub API to open PRs" })
+        .as_object()
+        .unwrap()
+        .clone();
+    let suggest_res = stdio_client
+        .call_tool(CallToolRequestParams::new("smx_suggest_setup").with_arguments(suggest_args))
+        .await?;
+    let suggest_json = call_result_json(&suggest_res)?;
+    assert_eq!(suggest_json["suggestions"][0]["provider_id"], "github");
+    assert!(
+        suggest_json["suggestions"][0]["cli_command"]
+            .as_str()
+            .is_some_and(|c| c.contains("sealmux add"))
+    );
+
+    let missing_args = json!({
+        "method": "GET",
+        "url": format!("https://{}/user", mock_upstream.addr),
+        "headers": { "Authorization": "Bearer {{smx:github_missing}}" }
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let missing_res = http_client
+        .call_tool(CallToolRequestParams::new("smx_http_request").with_arguments(missing_args))
+        .await?;
+    assert_eq!(missing_res.is_error, Some(true));
+    let missing_json = call_result_json(&missing_res)?;
+    assert_eq!(missing_json["error"], "sealmux_handle_not_found");
+    assert_eq!(missing_json["suggested_fix"]["guessed_provider"], "github");
+    assert_eq!(
+        missing_json["suggested_fix"]["next_tool_call"]["tool"],
+        "smx_request_credential"
+    );
+
+    // Request credential via stdio MCP, verify pending status, approve via CLI, poll via HTTP MCP.
+    let req_args = json!({
+        "provider": "github",
+        "purpose": "Open pull requests",
+        "handle": "github_bot",
+        "domains": ["127.0.0.1"],
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let req_res = stdio_client
+        .call_tool(CallToolRequestParams::new("smx_request_credential").with_arguments(req_args))
+        .await?;
+    let req_json = call_result_json(&req_res)?;
+    let request_id = req_json["request_id"]
+        .as_str()
+        .expect("request_id present")
+        .to_string();
+    assert_eq!(req_json["status"], "pending");
+
+    let status_args = json!({ "request_id": request_id.clone() })
+        .as_object()
+        .unwrap()
+        .clone();
+    let st_pending = stdio_client
+        .call_tool(
+            CallToolRequestParams::new("smx_request_status").with_arguments(status_args.clone()),
+        )
+        .await?;
+    assert_eq!(call_result_json(&st_pending)?["status"], "pending");
+
+    // Human approves via CLI (`sealmux approve <id> --from-stdin --yes --json`).
+    let mut child = std::process::Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_TEST_HOME", &home_dir)
+        .env("HOME", &home_dir)
+        .args(["approve", &request_id, "--from-stdin", "--yes", "--json"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        stdin.write_all(format!("{fake_secret}\n").as_bytes())?;
+    }
+    let approve_out = child.wait_with_output()?;
+    anyhow::ensure!(
+        approve_out.status.success(),
+        "sealmux approve failed: {}",
+        String::from_utf8_lossy(&approve_out.stderr)
+    );
+    let cli_stdout = String::from_utf8_lossy(&approve_out.stdout);
+    let cli_stderr = String::from_utf8_lossy(&approve_out.stderr);
+    for forbidden in [fake_secret, b64.as_str(), hex_lo.as_str()] {
+        assert!(!cli_stdout.contains(forbidden));
+        assert!(!cli_stderr.contains(forbidden));
+    }
+
+    // Poll via Streamable HTTP MCP transport -> fulfilled with handle `github_bot`.
+    let st_done = http_client
+        .call_tool(CallToolRequestParams::new("smx_request_status").with_arguments(status_args))
+        .await?;
+    let st_done_json = call_result_json(&st_done)?;
+    assert_eq!(st_done_json["status"], "fulfilled");
+    assert_eq!(st_done_json["handle"], "github_bot");
+
+    // Now use `{{smx:github_bot}}` over Streamable HTTP MCP -> mock upstream receives secret, response scrubbed.
+    let use_args = json!({
+        "method": "GET",
+        "url": format!("https://{}/repos/org/repo/pulls", mock_upstream.addr),
+        "headers": { "Authorization": "Bearer {{smx:github_bot}}" }
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let use_res = http_client
+        .call_tool(CallToolRequestParams::new("smx_http_request").with_arguments(use_args))
+        .await?;
+    let use_json = call_result_json(&use_res)?;
+    assert_eq!(use_json["status"], 200);
+    let use_dump = serde_json::to_string(&use_json)?;
+    assert!(use_dump.contains("[SEALMUX_REDACTED:github_bot]"));
+    for forbidden in [fake_secret, b64.as_str(), hex_lo.as_str()] {
+        assert!(!use_dump.contains(forbidden));
+    }
+    assert_eq!(
+        seen_auth.lock().unwrap().as_deref(),
+        Some(format!("Bearer {fake_secret}").as_str())
+    );
+
+    stdio_client.cancel().await?;
+    http_client.cancel().await?;
+    stdio_server.await??;
+    ct.cancel();
+    http_server.abort();
     Ok(())
 }

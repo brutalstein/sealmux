@@ -67,13 +67,15 @@ if ((Test-Path ".\Cargo.toml") -and (Test-Path ".\crates\sealmux-cli\Cargo.toml"
         }
 
         if ($downloaded) {
-            $line = Get-Content $sumsPath | Where-Object { $_ -match [regex]::Escape($archiveName) } | Select-Object -First 1
+            $pattern = "(^|\s)" + [regex]::Escape($archiveName) + "$"
+            $line = Get-Content $sumsPath | Where-Object { $_ -match $pattern } | Select-Object -First 1
             if (-not $line) { throw "SHA256SUMS missing entry for $archiveName" }
             $expectedHash = ($line -split '\s+')[0].ToLowerInvariant()
             $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($actualHash -ne $expectedHash) {
                 throw "SHA-256 mismatch for $archiveName (expected $expectedHash, got $actualHash)"
             }
+            Write-Log "Verified SHA-256 checksum for $archiveName."
 
             Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
             Copy-Item (Join-Path $tmpDir "sealmux.exe") $destExe -Force
@@ -122,5 +124,7 @@ $ver = & $destExe --version
 Write-Log "Installed $ver at $destExe"
 
 if (-not $SkipInit) {
-    Write-Log "Run 'sealmux init' and 'sealmux connect --all' to configure your vault and AI tools."
+    Write-Log "Next steps:"
+    Write-Log "  1. sealmux init   (create vault & connect your AI tools)"
+    Write-Log "  2. sealmux add    (paste an API key or run: sealmux login github)"
 }

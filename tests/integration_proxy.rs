@@ -29,8 +29,13 @@ async fn proxy_injects_for_allowed_host_blocks_evil_host_and_scrubs_echoed_secre
         .upsert_credential(NewCredential {
             handle: "openai_prod".to_string(),
             allowed_domains: vec!["127.0.0.1".to_string()],
-            injection_policy: InjectionPolicy::default(),
+            injection_policy: InjectionPolicy {
+                allow_body_injection: true,
+                ..Default::default()
+            },
             tags: vec!["test".to_string()],
+            provider_id: None,
+            account_label: None,
             payload: CredentialPayload::ApiKey {
                 value: secret_val.to_string(),
                 header_template: None,
@@ -201,6 +206,8 @@ async fn proxy_scrubs_multi_value_and_raw_byte_headers_losslessly() {
             allowed_domains: vec!["127.0.0.1".to_string()],
             injection_policy: InjectionPolicy::default(),
             tags: vec![],
+            provider_id: None,
+            account_label: None,
             payload: CredentialPayload::ApiKey {
                 value: secret_val.to_string(),
                 header_template: None,

@@ -8,7 +8,7 @@ SealMux abstracts every security, storage, protocol, and integration boundary be
 | :--- | :--- | :--- | :--- |
 | `KeyUnsealer` | `sealmux-core` | `OsKeyringUnsealer`, `MachineKeyfileUnsealer`, `AutoUnsealer` | YubiKey PIV, TPM 2.0, AWS KMS / 1Password CLI |
 | `VaultRepository` | `sealmux-core` | `SqliteVault` | Encrypted Postgres backend, cloud-synced CRDT vault |
-| `DlpScrubber` | `sealmux-policy` | `DlpEngine` (Aho-Corasick 5-encoding) | Custom PII regexes, Shannon-entropy scanner |
+| `DlpScrubber` | `sealmux-policy` | `DlpEngine` (Aho-Corasick 7-encoding + outbound DLP) | Custom PII regexes, Shannon-entropy scanner |
 | `CredentialImporter` | `sealmux-importers` | `BitwardenJsonImporter`, `DotEnvImporter`, `BrowserCsvImporter`, `GenericJsonImporter` | KeePass `.kdbx`, Vaultwarden API, LastPass CSV |
 | `AgentConnector` | `sealmux-connectors` | `BuiltinConnector` (all 8 targets) | Zed, Continue.dev, Goose, OpenHands |
 | `MailBackend` | `sealmux-lifecycle` | `NativeImapSmtpBackend`, `MockMailBackend` | JMAP, Gmail REST API, Graph Mail API |
@@ -23,6 +23,40 @@ In `crates/sealmux-connectors/src/connectors.rs`:
 4. Add round-trip coverage (including `.bak` restore) to `tests/integration_connectors.rs`.
 
 Or implement `AgentConnector` on an external struct and register it dynamically.
+
+## Adding Custom Provider Specs (`~/.sealmux/providers/*.yaml`)
+
+Drop a YAML file in `~/.sealmux/providers/<id>.yaml` to extend or override built-in definitions in `recipes/providers/*.yaml` without recompiling. Invalid YAML prints a warning with file and line number without crashing the daemon:
+
+```yaml
+id: acme_cloud
+display_name: Acme Cloud
+kind: api_key
+default_handle: acme_personal
+docs_url: https://acme.example.com/settings/tokens
+allowed_domains:
+  - api.acme.example.com
+env_var_names:
+  - ACME_API_KEY
+keywords:
+  - acme
+  - deployment
+key_patterns:
+  - regex: "^acme_[A-Za-z0-9]{24,}$"
+    confidence: high
+    description: Acme API token (acme_*)
+inject:
+  - "header:Authorization: Bearer {secret}"
+verify:
+  method: GET
+  url: https://api.acme.example.com/v1/whoami
+  expected_status: [200]
+  identity_fields:
+    - email
+    - account_id
+```
+
+Note on `inject`: SealMux defaults to header-only substitution. If an API genuinely requires a query parameter (such as `query:key`), declare it explicitly under `inject:`. Body substitution is blocked unless `allow_body_injection` is explicitly enabled on the credential.
 
 ## Adding Custom OAuth 2.0 / 2.1 Provider Recipes
 

@@ -78,7 +78,10 @@ export interface CredentialSummary {
   kind: CredentialKind;
   allowed_domains: string[];
   tags: string[];
+  provider_id?: string | null;
+  account_label?: string | null;
   approval_tier: ApprovalTier;
+  allow_body_injection?: boolean;
   version: number;
   created_at: string;
   updated_at: string;
@@ -153,7 +156,78 @@ export interface CreateCredentialRequest {
   approval_tier: ApprovalTier;
   allowed_methods: string[];
   allowed_paths: string[];
+  allow_body_injection?: boolean;
+  provider_id?: string;
   secret: CredentialSecretPayload;
+}
+
+export interface ProviderScopePreset {
+  id: string;
+  label: string;
+  description: string;
+  scopes: string[];
+}
+
+export interface ProviderSummary {
+  id: string;
+  display_name: string;
+  kind: CredentialKind;
+  default_handle: string;
+  allowed_domains: string[];
+  docs_url?: string | null;
+  has_verify: boolean;
+  scope_presets: ProviderScopePreset[];
+}
+
+export interface DetectionCandidate {
+  provider_id: string;
+  display_name: string;
+  confidence: "low" | "medium" | "high";
+  reason: string;
+}
+
+export interface DetectSecretResponse {
+  candidates: DetectionCandidate[];
+  non_secret_warning: string | null;
+  proposed_handle: string | null;
+  allowed_domains: string[];
+}
+
+export type CredentialRequestStatus = "pending" | "fulfilled" | "declined" | "expired";
+
+export interface CredentialRequestRecord {
+  id: string;
+  agent_name: string;
+  provider: string;
+  purpose: string;
+  requested_handle: string | null;
+  requested_domains: string[];
+  requested_scopes: string[];
+  status: CredentialRequestStatus;
+  fulfilled_handle: string | null;
+  created_at: string;
+  expires_at: string;
+  resolved_at: string | null;
+}
+
+export interface ApproveCredentialRequest {
+  handle?: string;
+  domains?: string[];
+  secret: string;
+  kind?: CredentialKind;
+  allow_body_injection?: boolean;
+}
+
+export interface ApproveCredentialResponse {
+  request: CredentialRequestRecord;
+  credential: {
+    id: string;
+    handle: string;
+    kind: CredentialKind;
+    allowed_domains: string[];
+    provider_id: string | null;
+    allow_body_injection: boolean;
+  };
 }
 
 export interface DeleteCredentialResponse {

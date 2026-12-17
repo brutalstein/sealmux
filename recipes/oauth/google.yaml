@@ -2,6 +2,11 @@ provider: google
 display_name: Google OAuth 2.0
 authorize_url: https://accounts.google.com/o/oauth2/v2/auth
 token_url: https://oauth2.googleapis.com/token
+device_authorization_url: https://oauth2.googleapis.com/device/code
+userinfo_url: https://openidconnect.googleapis.com/v1/userinfo
+identity_fields:
+  - email
+  - name
 pkce_required: true
 default_scopes:
   - openid
@@ -10,6 +15,28 @@ default_scopes:
 allowed_domains:
   - "*.googleapis.com"
   - oauth2.googleapis.com
+  - openidconnect.googleapis.com
 extra_auth_params:
   access_type: offline
   prompt: consent
+scope_presets:
+  - id: gmail-read
+    label: Gmail (read-only)
+    description: Read email messages and threads without sending or deleting
+    scopes: [openid, email, https://www.googleapis.com/auth/gmail.readonly]
+  - id: calendar
+    label: Google Calendar
+    description: Read and manage calendar events
+    scopes: [openid, email, https://www.googleapis.com/auth/calendar.events]
+  - id: drive-read
+    label: Google Drive (read-only)
+    description: Read files in Google Drive
+    scopes: [openid, email, https://www.googleapis.com/auth/drive.readonly]
+  - id: full-profile
+    label: Basic Google profile
+    description: Read your verified email address and profile name
+    scopes: [openid, email, profile]
+oauth_setup_guide:
+  - Open https://console.cloud.google.com/apis/credentials and click "Create Credentials -> OAuth client ID".
+  - Choose "Desktop app" (or "TVs and Limited Input devices" if using device authorization flow).
+  - Paste the Client ID (and Client Secret if shown) when prompted; SealMux stores them encrypted in your vault so you only enter them once.

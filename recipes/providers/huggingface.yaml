@@ -1,0 +1,29 @@
+id: huggingface
+display_name: Hugging Face
+kind: api_key
+default_handle: huggingface_personal
+docs_url: https://huggingface.co/settings/tokens
+allowed_domains:
+  - huggingface.co
+  - "*.huggingface.co"
+env_var_names:
+  - HUGGINGFACE_
+  - HF_TOKEN
+keywords:
+  - huggingface
+  - hf
+  - transformers
+  - inference
+key_patterns:
+  - regex: "^hf_[A-Za-z0-9]{20,}$"
+    confidence: high
+    description: Hugging Face access token (hf_*)
+inject:
+  - "header:Authorization: Bearer {secret}"
+verify:
+  method: GET
+  url: https://huggingface.co/api/whoami-v2
+  expected_status: [200]
+  identity_fields:
+    - name
+    - fullname

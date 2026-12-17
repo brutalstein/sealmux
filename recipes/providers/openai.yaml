@@ -1,0 +1,35 @@
+id: openai
+display_name: OpenAI
+kind: api_key
+default_handle: openai_personal
+docs_url: https://platform.openai.com/api-keys
+allowed_domains:
+  - api.openai.com
+env_var_names:
+  - OPENAI_
+keywords:
+  - openai
+  - gpt
+  - chatgpt
+  - whisper
+  - dall-e
+  - embeddings
+key_patterns:
+  - regex: "^sk-proj-[A-Za-z0-9_-]{20,}$"
+    confidence: high
+    description: OpenAI project API key (sk-proj-*)
+  - regex: "^sk-(svcacct|admin)-[A-Za-z0-9_-]{20,}$"
+    confidence: high
+    description: OpenAI service account or admin API key
+  - regex: "^sk-[A-Za-z0-9]{20,}$"
+    confidence: medium
+    description: Legacy OpenAI-style secret key (sk-*)
+inject:
+  - "header:Authorization: Bearer {secret}"
+verify:
+  method: GET
+  url: https://api.openai.com/v1/models
+  expected_status: [200]
+  identity_fields:
+    - object
+    - id

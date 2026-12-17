@@ -126,6 +126,8 @@ impl CredentialImporter for BitwardenJsonImporter {
                     allowed_domains: domains,
                     injection_policy: InjectionPolicy::default(),
                     tags: vec!["bitwarden".to_string()],
+                    provider_id: None,
+                    account_label: None,
                     payload,
                 });
                 continue;
@@ -160,6 +162,8 @@ impl CredentialImporter for BitwardenJsonImporter {
                 allowed_domains: overrides.clone(),
                 injection_policy: InjectionPolicy::default(),
                 tags: vec!["bitwarden".to_string()],
+                provider_id: None,
+                account_label: None,
                 payload: CredentialPayload::KvBundle { fields: fields_map },
             });
         }

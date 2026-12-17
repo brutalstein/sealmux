@@ -5,7 +5,8 @@
 | Adversary / Failure Mode | Defense Layer | Enforcement Behavior |
 | :--- | :--- | :--- |
 | Indirect Prompt Injection exfiltrating secrets to attacker server | `sealmux-policy::DomainPolicy` + `AgentToken` | Any placeholder (`{{smx:...}}`, `__smx_ref_...__`) aimed outside `allowed_domains` aborts before connection (`403` + `DENY` audit); attacker receives zero secret bytes |
-| Upstream API reflection / echo attacks (`b64`, URL, JSON-escaped) | `sealmux-policy::DlpEngine` | Lock-free `ArcSwap<CompiledScrubber>` indexes 5 representations (raw, Standard B64, URL B64, percent-encoded, JSON-escaped) and replaces with `[SEALMUX_REDACTED:<handle>]` |
+| Exfiltration into allowlisted content bodies or paths (e.g. GitHub issue body) | `validate_placeholder_location` + `DlpEngine::scan_outbound` | Placeholders default to provider-declared HTTP headers only; URL paths and request bodies are rejected (`403` + `DENY` audit) unless explicitly opted in per credential (`allow_body_injection`), and outbound URL/body DLP blocks raw/encoded vault secrets before sending |
+| Upstream API reflection / echo attacks (`b64`, URL, JSON-escaped, hex) | `sealmux-policy::DlpEngine` | Lock-free `ArcSwap<CompiledScrubber>` indexes 7 representations (raw, Standard B64, URL B64, percent-encoded, JSON-escaped, lowercase hex, uppercase hex) and replaces with `[SEALMUX_REDACTED:<handle>]` |
 | SSRF / cloud metadata probing by compromised agents | `DomainPolicy::evaluate_url` | Rejects raw IP literals, loopback, RFC1918, `169.254.169.254`, IPv4-mapped IPv6 (`::ffff:`), and `user:pass@host` embedded credentials by default |
 | DNS Rebinding & cross-site localhost requests (CVE-2026-42559 class) | `validate_loopback_host_and_origin` + CSRF | Strictly validates `Host` (`127.0.0.1`, `localhost`, `::1`) and `Origin`; UI mutations require `HttpOnly; SameSite=Strict` cookie + `X-SealMux-CSRF` |
 | Cross-agent lateral movement / leaked token reuse | Scoped `AgentTokenRecord` (`allowed_handles`, `allowed_tools`) | Constant-time SHA-256 verification (`subtle`), per-token RPM limiter, instant revocation (`disconnect` / `rotate` / `sealmux run` exit drop guard) |
@@ -28,3 +29,7 @@
 - `sealmux mcp stdio` isolates `stdout` exclusively to JSON-RPC frames (`tracing_subscriber` writes strictly to `stderr`).
 - `sidecar-browser` never receives secrets in `argv` or environment variables; usernames, passwords, TOTP codes, and mail OTPs flow strictly on demand via `need`/`provide` IPC frames over private `stdin`/`stdout` pipes.
 - Agent config file patching validates syntax before touching disk, saves one-time `.sealmux.bak` backups, and swaps files atomically via `NamedTempFile::persist`.
+
+## DLP Scope & Known Non-Goals
+
+SealMux's Aho-Corasick DLP scanner inspects raw UTF-8/bytes plus Base64 (standard and URL-safe), percent-encoding, JSON string escapes, and lowercase/uppercase hexadecimal across both outbound URLs/bodies and inbound responses. Because DLP operates synchronously over encoded representations of whole secrets (minimum 8 bytes), **transformations that split a secret into short fragments** (for example character-by-character exfiltration), **custom encodings or ciphers** (ROT13, XOR, reversed strings, binary compression), or **secrets first written outside SealMux by another process** are NOT automatically detected by DLP alone — which is why Domain-Lock, default header-only injection (`allow_body_injection = false`), and least-privilege API scopes remain the primary preventive controls.

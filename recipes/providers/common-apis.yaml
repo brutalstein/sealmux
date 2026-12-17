@@ -1,0 +1,360 @@
+providers:
+  - id: cloudflare
+    display_name: Cloudflare
+    kind: api_key
+    docs_url: https://dash.cloudflare.com/profile/api-tokens
+    allowed_domains:
+      - api.cloudflare.com
+    env_var_names:
+      - CLOUDFLARE_
+      - CF_API_
+    keywords: [cloudflare, workers, dns, r2, turnstile]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: https://api.cloudflare.com/client/v4/user/tokens/verify
+      expected_status: [200]
+      identity_fields: [result.status, result.id]
+
+  - id: supabase
+    display_name: Supabase
+    kind: api_key
+    docs_url: https://supabase.com/dashboard/account/tokens
+    allowed_domains:
+      - "*.supabase.co"
+    env_var_names:
+      - SUPABASE_
+    keywords: [supabase, postgres, database]
+    key_patterns:
+      - regex: "^sbp_[A-Za-z0-9]{24,}$"
+        confidence: high
+        description: Supabase personal access token (sbp_*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: twilio
+    display_name: Twilio
+    kind: api_key
+    docs_url: https://console.twilio.com/
+    allowed_domains:
+      - api.twilio.com
+    env_var_names:
+      - TWILIO_
+    keywords: [twilio, sms, voice]
+    inject:
+      - "header:Authorization: Basic {secret}"
+
+  - id: resend
+    display_name: Resend
+    kind: api_key
+    docs_url: https://resend.com/api-keys
+    allowed_domains:
+      - api.resend.com
+    env_var_names:
+      - RESEND_
+    keywords: [resend, email]
+    key_patterns:
+      - regex: "^re_[A-Za-z0-9_]{20,}$"
+        confidence: high
+        description: Resend API key (re_*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: sendgrid
+    display_name: SendGrid
+    kind: api_key
+    docs_url: https://app.sendgrid.com/settings/api_keys
+    allowed_domains:
+      - api.sendgrid.com
+    env_var_names:
+      - SENDGRID_
+    keywords: [sendgrid, email]
+    key_patterns:
+      - regex: "^SG\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}$"
+        confidence: high
+        description: SendGrid API key (SG.*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: mistral
+    display_name: Mistral AI
+    kind: api_key
+    docs_url: https://console.mistral.ai/api-keys/
+    allowed_domains:
+      - api.mistral.ai
+    env_var_names:
+      - MISTRAL_
+    keywords: [mistral]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: cohere
+    display_name: Cohere
+    kind: api_key
+    docs_url: https://dashboard.cohere.com/api-keys
+    allowed_domains:
+      - api.cohere.com
+    env_var_names:
+      - COHERE_
+    keywords: [cohere, rerank, embed]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: deepseek
+    display_name: DeepSeek
+    kind: api_key
+    docs_url: https://platform.deepseek.com/api_keys
+    allowed_domains:
+      - api.deepseek.com
+    env_var_names:
+      - DEEPSEEK_
+    keywords: [deepseek]
+    key_patterns:
+      - regex: "^sk-[a-f0-9]{24,}$"
+        confidence: low
+        description: DeepSeek hex-format API key (sk-*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: together
+    display_name: Together AI
+    kind: api_key
+    docs_url: https://api.together.xyz/settings/api-keys
+    allowed_domains:
+      - api.together.xyz
+    env_var_names:
+      - TOGETHER_
+    keywords: [together]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: openrouter
+    display_name: OpenRouter
+    kind: api_key
+    docs_url: https://openrouter.ai/keys
+    allowed_domains:
+      - openrouter.ai
+    env_var_names:
+      - OPENROUTER_
+    keywords: [openrouter]
+    key_patterns:
+      - regex: "^sk-or-v1-[a-f0-9]{32,}$"
+        confidence: high
+        description: OpenRouter API key (sk-or-v1-*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: elevenlabs
+    display_name: ElevenLabs
+    kind: api_key
+    docs_url: https://elevenlabs.io/app/settings/api-keys
+    allowed_domains:
+      - api.elevenlabs.io
+    env_var_names:
+      - ELEVENLABS_
+    keywords: [elevenlabs, tts, voice]
+    inject:
+      - "header:xi-api-key: {secret}"
+
+  - id: discord
+    display_name: Discord
+    kind: api_key
+    docs_url: https://discord.com/developers/applications
+    allowed_domains:
+      - discord.com
+    env_var_names:
+      - DISCORD_
+    keywords: [discord, bot]
+    inject:
+      - "header:Authorization: Bot {secret}"
+
+  - id: telegram
+    display_name: Telegram Bot API
+    kind: api_key
+    docs_url: https://core.telegram.org/bots
+    allowed_domains:
+      - api.telegram.org
+    env_var_names:
+      - TELEGRAM_
+    keywords: [telegram, bot]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: datadog
+    display_name: Datadog
+    kind: api_key
+    docs_url: https://app.datadoghq.com/organization-settings/api-keys
+    allowed_domains:
+      - api.datadoghq.com
+    env_var_names:
+      - DATADOG_
+      - DD_API_KEY
+    keywords: [datadog, monitoring, metrics]
+    inject:
+      - "header:DD-API-KEY: {secret}"
+
+  - id: sentry
+    display_name: Sentry
+    kind: api_key
+    docs_url: https://sentry.io/settings/account/api/auth-tokens/
+    allowed_domains:
+      - sentry.io
+    env_var_names:
+      - SENTRY_
+    keywords: [sentry, errors]
+    key_patterns:
+      - regex: "^sntrys_[A-Za-z0-9_=]{24,}$"
+        confidence: high
+        description: Sentry user auth token (sntrys_*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: vercel
+    display_name: Vercel
+    kind: api_key
+    docs_url: https://vercel.com/account/tokens
+    allowed_domains:
+      - api.vercel.com
+    env_var_names:
+      - VERCEL_
+    keywords: [vercel, deployment]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: netlify
+    display_name: Netlify
+    kind: api_key
+    docs_url: https://app.netlify.com/user/applications
+    allowed_domains:
+      - api.netlify.com
+    env_var_names:
+      - NETLIFY_
+    keywords: [netlify]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: fly
+    display_name: Fly.io
+    kind: api_key
+    docs_url: https://fly.io/user/personal_access_tokens
+    allowed_domains:
+      - api.machines.dev
+    env_var_names:
+      - FLY_API_TOKEN
+    keywords: [fly, fly.io, machines]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: brave_search
+    display_name: Brave Search
+    kind: api_key
+    docs_url: https://api-dashboard.search.brave.com/app/keys
+    allowed_domains:
+      - api.search.brave.com
+    env_var_names:
+      - BRAVE_API_KEY
+    keywords: [brave, search]
+    inject:
+      - "header:X-Subscription-Token: {secret}"
+
+  - id: tavily
+    display_name: Tavily
+    kind: api_key
+    docs_url: https://app.tavily.com/home
+    allowed_domains:
+      - api.tavily.com
+    env_var_names:
+      - TAVILY_
+    keywords: [tavily, search]
+    key_patterns:
+      - regex: "^tvly-(dev-|prod-)?[A-Za-z0-9]{20,}$"
+        confidence: high
+        description: Tavily API key (tvly-*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: exa
+    display_name: Exa
+    kind: api_key
+    docs_url: https://dashboard.exa.ai/api-keys
+    allowed_domains:
+      - api.exa.ai
+    env_var_names:
+      - EXA_
+    keywords: [exa, search]
+    inject:
+      - "header:x-api-key: {secret}"
+
+  - id: posthog
+    display_name: PostHog
+    kind: api_key
+    docs_url: https://us.posthog.com/settings/user-api-keys
+    allowed_domains:
+      - app.posthog.com
+    env_var_names:
+      - POSTHOG_
+    keywords: [posthog, analytics]
+    key_patterns:
+      - regex: "^ph[cx]_[A-Za-z0-9]{20,}$"
+        confidence: high
+        description: PostHog personal or project API key (phx_*/phc_*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: hubspot
+    display_name: HubSpot
+    kind: api_key
+    docs_url: https://developers.hubspot.com/docs/api/private-apps
+    allowed_domains:
+      - api.hubapi.com
+    env_var_names:
+      - HUBSPOT_
+    keywords: [hubspot, crm]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: shopify
+    display_name: Shopify
+    kind: api_key
+    docs_url: https://shopify.dev/docs/apps/build/authentication
+    allowed_domains:
+      - "*.myshopify.com"
+    env_var_names:
+      - SHOPIFY_
+    keywords: [shopify, store, ecommerce]
+    key_patterns:
+      - regex: "^shpat_[a-fA-F0-9]{24,}$"
+        confidence: high
+        description: Shopify Admin API access token (shpat_*)
+    inject:
+      - "header:X-Shopify-Access-Token: {secret}"
+
+  - id: figma
+    display_name: Figma
+    kind: api_key
+    docs_url: https://www.figma.com/developers/api#access-tokens
+    allowed_domains:
+      - api.figma.com
+    env_var_names:
+      - FIGMA_
+    keywords: [figma, design]
+    key_patterns:
+      - regex: "^figd_[A-Za-z0-9_-]{24,}$"
+        confidence: high
+        description: Figma personal access token (figd_*)
+    inject:
+      - "header:X-Figma-Token: {secret}"
+
+  - id: atlassian
+    display_name: Atlassian / Jira / Confluence
+    kind: api_key
+    docs_url: https://id.atlassian.com/manage-profile/security/api-tokens
+    allowed_domains:
+      - "*.atlassian.net"
+    env_var_names:
+      - JIRA_
+      - ATLASSIAN_
+    keywords: [jira, atlassian, confluence, ticket]
+    inject:
+      - "header:Authorization: Bearer {secret}"

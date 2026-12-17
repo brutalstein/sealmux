@@ -1,0 +1,18 @@
+id: perplexity
+display_name: Perplexity
+kind: api_key
+default_handle: perplexity_personal
+docs_url: https://www.perplexity.ai/settings/api
+allowed_domains:
+  - api.perplexity.ai
+env_var_names:
+  - PERPLEXITY_
+keywords:
+  - perplexity
+  - sonar
+key_patterns:
+  - regex: "^pplx-[A-Za-z0-9]{20,}$"
+    confidence: high
+    description: Perplexity API key (pplx-*)
+inject:
+  - "header:Authorization: Bearer {secret}"

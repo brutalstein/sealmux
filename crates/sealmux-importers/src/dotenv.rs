@@ -44,11 +44,17 @@ impl CredentialImporter for DotEnvImporter {
                 inferred
             };
 
+            let inferred_provider = sealmux_policy::ProviderRegistry::builtin()
+                .infer_provider_for_env_key(&key)
+                .map(|p| p.id.clone());
+
             plan.credentials.push(NewCredential {
                 handle,
                 allowed_domains,
                 injection_policy: InjectionPolicy::default(),
                 tags: vec!["dotenv".to_string()],
+                provider_id: inferred_provider,
+                account_label: None,
                 payload: CredentialPayload::ApiKey {
                     value,
                     header_template: None,

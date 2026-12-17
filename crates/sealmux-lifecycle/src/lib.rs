@@ -16,7 +16,7 @@ pub use mail::{
     OtpExtractionResult, extract_otp_and_link, strip_html,
 };
 pub use oauth::{
-    LoopbackCallbackServer, OAuthRecipe, OAuthRecipeRegistry, OAuthRefresher, PkceSession,
-    build_authorize_url, session_needs_proactive_refresh,
+    DeviceCodeResponse, LoopbackCallbackServer, OAuthRecipe, OAuthRecipeRegistry, OAuthRefresher,
+    OAuthTokenResponse, PkceSession, build_authorize_url, session_needs_proactive_refresh,
 };
 pub use totp::{generate_totp_at, generate_totp_now, parse_totp};

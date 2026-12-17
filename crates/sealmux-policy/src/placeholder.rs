@@ -1,10 +1,12 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use sealmux_core::models::InjectionPolicy;
 use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
-use crate::error::Result;
+use crate::error::{PolicyError, Result};
+use crate::providers::{InjectRule, ProviderSpec};
 
 static BRACE_PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{\{smx:([A-Za-z0-9_.-]+?)(?:\.([A-Za-z0-9_.-]+))?\}\}")
@@ -119,6 +121,148 @@ where
     Ok(final_out)
 }
 
+/// Request component where a credential placeholder (`{{smx:...}}` / `__smx_ref_...__`) appears.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaceholderLocation {
+    /// HTTP header (`Authorization`, `x-api-key`, ...).
+    Header { name: String },
+    /// HTTP URL query parameter (`?key=...`).
+    Query { param: String },
+    /// URL host, port, path, query key name, or fragment (never permitted).
+    UrlPath,
+    /// HTTP request body (blocked by default unless credential opts into `allow_body_injection`).
+    Body,
+}
+
+/// Extract every placeholder in `raw_url` tagged with whether it lies inside a query value
+/// (`Query { param }`) or in the path/host/key/fragment (`UrlPath`).
+pub fn extract_url_placeholder_locations(
+    raw_url: &str,
+) -> Vec<(PlaceholderLocation, PlaceholderRef)> {
+    let mut out = Vec::new();
+    let without_frag = match raw_url.split_once('#') {
+        Some((before, frag)) => {
+            for r in extract_placeholders(frag) {
+                out.push((PlaceholderLocation::UrlPath, r));
+            }
+            before
+        }
+        None => raw_url,
+    };
+
+    let (base, query_opt) = match without_frag.split_once('?') {
+        Some((b, q)) => (b, Some(q)),
+        None => (without_frag, None),
+    };
+
+    for r in extract_placeholders(base) {
+        out.push((PlaceholderLocation::UrlPath, r));
+    }
+
+    if let Some(query) = query_opt {
+        for pair in query.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            match pair.split_once('=') {
+                Some((k, v)) => {
+                    for r in extract_placeholders(k) {
+                        out.push((PlaceholderLocation::UrlPath, r));
+                    }
+                    let param_name = k.trim().to_string();
+                    for r in extract_placeholders(v) {
+                        out.push((
+                            PlaceholderLocation::Query {
+                                param: param_name.clone(),
+                            },
+                            r,
+                        ));
+                    }
+                }
+                None => {
+                    for r in extract_placeholders(pair) {
+                        out.push((PlaceholderLocation::UrlPath, r));
+                    }
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// Enforce that `handle` is permitted to be injected at `location` according to its provider's
+/// `inject` specification and credential `InjectionPolicy`.
+pub fn validate_placeholder_location(
+    handle: &str,
+    location: &PlaceholderLocation,
+    provider_spec: Option<&ProviderSpec>,
+    policy: &InjectionPolicy,
+) -> Result<()> {
+    match location {
+        PlaceholderLocation::Header { name } => {
+            let Some(spec) = provider_spec else {
+                return Ok(());
+            };
+            if spec.inject.is_empty() {
+                return Ok(());
+            }
+            let rules = spec.parsed_inject_rules();
+            let header_rules: Vec<&str> = rules
+                .iter()
+                .filter_map(|r| match r {
+                    InjectRule::Header { name: hdr, .. } => Some(hdr.as_str()),
+                    _ => None,
+                })
+                .collect();
+            if header_rules
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(name))
+            {
+                Ok(())
+            } else if header_rules.is_empty() {
+                Err(PolicyError::PolicyDenied(format!(
+                    "handle '{handle}' (provider '{}') does not permit HTTP header injection into '{name}'",
+                    spec.id
+                )))
+            } else {
+                Err(PolicyError::PolicyDenied(format!(
+                    "handle '{handle}' (provider '{}') may only be injected into header(s) {:?}, not '{name}'",
+                    spec.id, header_rules
+                )))
+            }
+        }
+        PlaceholderLocation::Query { param } => {
+            let provider_allows = provider_spec.is_some_and(|spec| {
+                spec.parsed_inject_rules().iter().any(|r| match r {
+                    InjectRule::Query { param: p } => p == param,
+                    _ => false,
+                })
+            });
+            let policy_allows = policy.allowed_query_params.iter().any(|p| p == param);
+            if provider_allows || policy_allows {
+                Ok(())
+            } else {
+                Err(PolicyError::PolicyDenied(format!(
+                    "handle '{handle}' cannot be injected into query parameter '?{param}=' unless declared by the provider or policy"
+                )))
+            }
+        }
+        PlaceholderLocation::UrlPath => Err(PolicyError::PolicyDenied(format!(
+            "handle '{handle}' cannot be injected into URL paths or hostnames (header injection only)"
+        ))),
+        PlaceholderLocation::Body => {
+            if policy.allow_body_injection {
+                Ok(())
+            } else {
+                Err(PolicyError::PolicyDenied(format!(
+                    "handle '{handle}' cannot be injected into request body by default; enable `allow_body_injection` on the credential only if required"
+                )))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +294,127 @@ mod tests {
         assert_eq!(
             out.as_str(),
             "Authorization: Bearer SK1 X-Alt: GH2 X-Field: ST3 Bearer ST3"
+        );
+    }
+
+    #[test]
+    fn enforces_placeholder_locations_by_provider_and_opt_in() {
+        use crate::providers::ProviderRegistry;
+
+        let reg = ProviderRegistry::builtin();
+        let github = reg.get("github").expect("github provider");
+        let google = reg.get("google").expect("google provider");
+        let strict_policy = InjectionPolicy::default();
+
+        // GitHub allows Authorization header, rejects X-Other, URL path, query, and body
+        assert!(
+            validate_placeholder_location(
+                "github_prod",
+                &PlaceholderLocation::Header {
+                    name: "authorization".to_string()
+                },
+                Some(github),
+                &strict_policy,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_placeholder_location(
+                "github_prod",
+                &PlaceholderLocation::Header {
+                    name: "X-Custom-Leak".to_string()
+                },
+                Some(github),
+                &strict_policy,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_placeholder_location(
+                "github_prod",
+                &PlaceholderLocation::Query {
+                    param: "token".to_string()
+                },
+                Some(github),
+                &strict_policy,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_placeholder_location(
+                "github_prod",
+                &PlaceholderLocation::UrlPath,
+                Some(github),
+                &strict_policy,
+            )
+            .is_err()
+        );
+        assert!(
+            validate_placeholder_location(
+                "github_prod",
+                &PlaceholderLocation::Body,
+                Some(github),
+                &strict_policy,
+            )
+            .is_err()
+        );
+
+        // Google declares `query:key`, so `?key=` is allowed while `?leak=` is rejected
+        assert!(
+            validate_placeholder_location(
+                "google_key",
+                &PlaceholderLocation::Query {
+                    param: "key".to_string()
+                },
+                Some(google),
+                &strict_policy,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_placeholder_location(
+                "google_key",
+                &PlaceholderLocation::Query {
+                    param: "leak".to_string()
+                },
+                Some(google),
+                &strict_policy,
+            )
+            .is_err()
+        );
+
+        // Opt-in allow_body_injection allows Body placement
+        let body_opt_in = InjectionPolicy {
+            allow_body_injection: true,
+            ..Default::default()
+        };
+        assert!(
+            validate_placeholder_location(
+                "custom_form",
+                &PlaceholderLocation::Body,
+                Some(github),
+                &body_opt_in,
+            )
+            .is_ok()
+        );
+
+        // URL parser extracts both UrlPath and Query locations accurately
+        let parsed = extract_url_placeholder_locations(
+            "https://example.com/{{smx:bad}}/items?key={{smx:google_key}}&other=__smx_ref_gh__",
+        );
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].0, PlaceholderLocation::UrlPath);
+        assert_eq!(
+            parsed[1].0,
+            PlaceholderLocation::Query {
+                param: "key".to_string()
+            }
+        );
+        assert_eq!(
+            parsed[2].0,
+            PlaceholderLocation::Query {
+                param: "other".to_string()
+            }
         );
     }
 }

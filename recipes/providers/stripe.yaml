@@ -1,0 +1,31 @@
+id: stripe
+display_name: Stripe
+kind: api_key
+default_handle: stripe_personal
+docs_url: https://dashboard.stripe.com/apikeys
+allowed_domains:
+  - api.stripe.com
+env_var_names:
+  - STRIPE_
+keywords:
+  - stripe
+  - payment
+  - billing
+  - invoice
+key_patterns:
+  - regex: "^sk_(live|test)_[A-Za-z0-9]{16,}$"
+    confidence: high
+    description: Stripe secret key (sk_live_* / sk_test_*)
+  - regex: "^rk_(live|test)_[A-Za-z0-9]{16,}$"
+    confidence: high
+    description: Stripe restricted API key (rk_live_* / rk_test_*)
+inject:
+  - "header:Authorization: Bearer {secret}"
+verify:
+  method: GET
+  url: https://api.stripe.com/v1/account
+  expected_status: [200]
+  identity_fields:
+    - id
+    - email
+    - settings.dashboard.display_name

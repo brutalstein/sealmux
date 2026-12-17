@@ -1,0 +1,33 @@
+id: microsoft
+display_name: Microsoft Graph / Entra ID
+kind: oauth2
+default_handle: microsoft_personal
+docs_url: https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade
+allowed_domains:
+  - graph.microsoft.com
+keywords:
+  - microsoft
+  - outlook
+  - onedrive
+  - office365
+  - teams
+  - entra
+inject:
+  - "header:Authorization: Bearer {secret}"
+scope_presets:
+  - id: mail-read
+    label: Outlook Mail (read-only)
+    description: Read Outlook emails without sending or deleting
+    scopes: [openid, profile, email, offline_access, Mail.Read]
+  - id: calendar
+    label: Outlook Calendar
+    description: Read and write calendar events
+    scopes: [openid, profile, email, offline_access, Calendars.ReadWrite]
+  - id: user-profile
+    label: Basic Microsoft profile
+    description: Read signed-in user profile and email
+    scopes: [openid, profile, email, offline_access, User.Read]
+oauth_setup_guide:
+  - Open Azure Portal App Registrations and register a new Mobile & Desktop application.
+  - Under Authentication, enable "Allow public client flows" for Device Flow support.
+  - Copy the Application (client) ID when prompted by `sealmux login microsoft`.

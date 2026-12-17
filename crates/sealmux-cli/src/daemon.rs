@@ -19,8 +19,9 @@ use bytes::Bytes;
 use rust_embed::RustEmbed;
 use sealmux_connectors::{ConnectOptions, ConnectorRegistry, DiscoveryContext};
 use sealmux_core::{
-    ApprovalTier, AuditDecision, AuditQuery, CredentialKind, CredentialPayload, InjectionPolicy,
-    NewAuditEvent, NewCredential, SessionRecord, SessionStatus, VaultRepository, now_rfc3339,
+    ApprovalTier, AuditDecision, AuditQuery, CredentialKind, CredentialPayload,
+    CredentialRequestStatus, InjectionPolicy, NewAuditEvent, NewCredential, SessionRecord,
+    SessionStatus, VaultRepository, now_rfc3339,
 };
 use sealmux_importers::{apply_import, importer_for_format};
 use sealmux_lifecycle::{
@@ -29,8 +30,11 @@ use sealmux_lifecycle::{
 };
 use sealmux_mcp::{McpAppContext, build_mcp_http_router, validate_loopback_host_and_origin};
 use sealmux_policy::{
-    AgentRateLimiter, DlpEngine, DomainPolicy, KillSwitch, normalize_host, validate_domain_pattern,
+    AgentRateLimiter, DlpEngine, DomainPolicy, KillSwitch, normalize_host, propose_handle,
+    validate_domain_pattern,
 };
+use secrecy::SecretString;
+use secrecy::zeroize::Zeroizing;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -243,6 +247,12 @@ pub fn build_daemon_router(
         .route("/sessions/{handle}/heartbeat", post(api_session_heartbeat))
         .route("/audit", get(api_audit_list))
         .route("/audit/verify", post(api_audit_verify))
+        .route("/providers", get(api_list_providers))
+        .route("/providers/detect", post(api_detect_secret))
+        .route("/suggest", post(api_suggest_setup))
+        .route("/requests", get(api_list_requests))
+        .route("/requests/{id}/approve", post(api_approve_request))
+        .route("/requests/{id}/decline", post(api_decline_request))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
             ui_auth_middleware,
@@ -783,7 +793,12 @@ struct CredentialSummaryDto {
     kind: CredentialKind,
     allowed_domains: Vec<String>,
     tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account_label: Option<String>,
     approval_tier: ApprovalTier,
+    allow_body_injection: bool,
     version: i64,
     created_at: String,
     updated_at: String,
@@ -818,7 +833,10 @@ async fn api_list_credentials(
                 kind: c.kind,
                 allowed_domains: c.allowed_domains,
                 tags: c.tags,
+                provider_id: c.provider_id,
+                account_label: c.account_label,
                 approval_tier: c.injection_policy.approval_tier,
+                allow_body_injection: c.injection_policy.allow_body_injection,
                 version: c.version,
                 created_at: c.created_at,
                 updated_at: c.updated_at,
@@ -844,6 +862,10 @@ struct CreateCredentialRequest {
     allowed_methods: Vec<String>,
     #[serde(default)]
     allowed_paths: Vec<String>,
+    #[serde(default)]
+    allow_body_injection: bool,
+    #[serde(default)]
+    provider_id: Option<String>,
     secret: Value,
 }
 
@@ -891,8 +913,12 @@ async fn api_create_credential(
                 allowed_paths: req.allowed_paths,
                 header_template: None,
                 approval_tier: req.approval_tier,
+                allow_body_injection: req.allow_body_injection,
+                allowed_query_params: Vec::new(),
             },
             tags: req.tags,
+            provider_id: req.provider_id,
+            account_label: None,
             payload,
         })
         .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -939,7 +965,10 @@ async fn api_create_credential(
             kind: meta.kind,
             allowed_domains: meta.allowed_domains,
             tags: meta.tags,
+            provider_id: meta.provider_id,
+            account_label: meta.account_label,
             approval_tier: meta.injection_policy.approval_tier,
+            allow_body_injection: meta.injection_policy.allow_body_injection,
             version: meta.version,
             created_at: meta.created_at,
             updated_at: meta.updated_at,
@@ -981,6 +1010,341 @@ async fn api_delete_credential(
         reason: "deleted credential".to_string(),
     });
     Ok(axum::Json(json!({ "deleted": true })))
+}
+
+async fn api_list_providers(
+    State(state): State<Arc<DaemonAppState>>,
+) -> Result<axum::Json<Value>, ApiError> {
+    let reg = crate::wizard::load_provider_registry(&state.vault_dir);
+    let providers: Vec<Value> = reg
+        .list()
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "display_name": p.display_name,
+                "kind": p.kind.as_str(),
+                "default_handle": p.base_handle(),
+                "allowed_domains": p.allowed_domains,
+                "docs_url": p.docs_url,
+                "has_verify": p.verify.is_some(),
+                "scope_presets": p.scope_presets,
+            })
+        })
+        .collect();
+    Ok(axum::Json(json!({ "providers": providers })))
+}
+
+#[derive(Deserialize)]
+struct DetectSecretRequest {
+    secret: String,
+}
+
+async fn api_detect_secret(
+    State(state): State<Arc<DaemonAppState>>,
+    body: Bytes,
+) -> Result<axum::Json<Value>, ApiError> {
+    let req: DetectSecretRequest = parse_json_required(&body)?;
+    let secret = SecretString::from(req.secret);
+    let reg = crate::wizard::load_provider_registry(&state.vault_dir);
+    let det = reg.detect(&secret);
+    let existing_handles: Vec<String> = state
+        .mcp
+        .vault
+        .list_credentials()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.handle)
+        .collect();
+    let existing_refs: Vec<&str> = existing_handles.iter().map(String::as_str).collect();
+
+    let top_spec = det.candidates.first().and_then(|c| reg.get(&c.provider_id));
+    let proposed_handle = top_spec.map(|p| propose_handle(&p.base_handle(), &existing_refs));
+    let allowed_domains = top_spec
+        .map(|p| p.allowed_domains.clone())
+        .unwrap_or_default();
+
+    Ok(axum::Json(json!({
+        "candidates": det.candidates,
+        "non_secret_warning": det.non_secret_warning,
+        "proposed_handle": proposed_handle,
+        "allowed_domains": allowed_domains,
+    })))
+}
+
+#[derive(Deserialize)]
+struct SuggestSetupApiRequest {
+    need: String,
+}
+
+async fn api_suggest_setup(
+    State(state): State<Arc<DaemonAppState>>,
+    body: Bytes,
+) -> Result<axum::Json<Value>, ApiError> {
+    let req: SuggestSetupApiRequest = parse_json_required(&body)?;
+    let reg = crate::wizard::load_provider_registry(&state.vault_dir);
+    let existing_handles: Vec<String> = state
+        .mcp
+        .vault
+        .list_credentials()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.handle)
+        .collect();
+    let existing_refs: Vec<&str> = existing_handles.iter().map(String::as_str).collect();
+
+    let suggestions: Vec<Value> = reg
+        .suggest_by_text(&req.need)
+        .into_iter()
+        .take(5)
+        .map(|p| {
+            let rec_handle = propose_handle(&p.base_handle(), &existing_refs);
+            json!({
+                "provider_id": p.id,
+                "display_name": p.display_name,
+                "kind": p.kind.as_str(),
+                "recommended_handle": rec_handle,
+                "allowed_domains": p.allowed_domains,
+                "docs_url": p.docs_url,
+            })
+        })
+        .collect();
+    Ok(axum::Json(json!({ "suggestions": suggestions })))
+}
+
+async fn api_list_requests(
+    State(state): State<Arc<DaemonAppState>>,
+) -> Result<axum::Json<Value>, ApiError> {
+    let requests = state
+        .mcp
+        .vault
+        .list_credential_requests(None)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok(axum::Json(json!({ "requests": requests })))
+}
+
+#[derive(Deserialize)]
+struct ApproveCredentialRequestBody {
+    #[serde(default)]
+    handle: Option<String>,
+    #[serde(default)]
+    domains: Option<Vec<String>>,
+    #[serde(default)]
+    kind: Option<CredentialKind>,
+    #[serde(default)]
+    allow_body_injection: bool,
+    secret: String,
+}
+
+async fn api_approve_request(
+    State(state): State<Arc<DaemonAppState>>,
+    AxumPath(id): AxumPath<String>,
+    body: Bytes,
+) -> Result<axum::Json<Value>, ApiError> {
+    let req_body: ApproveCredentialRequestBody = parse_json_required(&body)?;
+    let trimmed_secret = Zeroizing::new(req_body.secret.trim().to_string());
+    if trimmed_secret.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Secret value cannot be empty",
+        ));
+    }
+
+    let pending = state
+        .mcp
+        .vault
+        .get_credential_request(&id)
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                format!("Credential request '{id}' not found"),
+            )
+        })?;
+
+    if pending.status != CredentialRequestStatus::Pending {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "request_not_pending",
+            format!("Credential request '{id}' is already '{}'", pending.status),
+        ));
+    }
+
+    let reg = crate::wizard::load_provider_registry(&state.vault_dir);
+    let existing_handles: Vec<String> = state
+        .mcp
+        .vault
+        .list_credentials()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.handle)
+        .collect();
+    let existing_refs: Vec<&str> = existing_handles.iter().map(String::as_str).collect();
+
+    let final_handle = match req_body
+        .handle
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(h) => h.to_string(),
+        None => pending.requested_handle.clone().unwrap_or_else(|| {
+            let base = format!("{}_personal", pending.provider);
+            propose_handle(&base, &existing_refs)
+        }),
+    };
+    sealmux_core::validate_handle_name(&final_handle)
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()))?;
+
+    let raw_domains = req_body
+        .domains
+        .unwrap_or_else(|| pending.requested_domains.clone());
+    let mut normalized_domains = Vec::new();
+    for d in raw_domains {
+        if !d.trim().is_empty() {
+            let norm = validate_domain_pattern(&d).map_err(|e| {
+                ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.to_string())
+            })?;
+            normalized_domains.push(norm);
+        }
+    }
+
+    let kind = req_body.kind.unwrap_or(CredentialKind::ApiKey);
+    let payload = if trimmed_secret.starts_with('{') {
+        let obj: Value = serde_json::from_str(&trimmed_secret).map_err(|e| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                format!("Invalid JSON payload: {e}"),
+            )
+        })?;
+        CredentialPayload::from_kind_and_json(kind, obj)
+            .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()))?
+    } else {
+        CredentialPayload::ApiKey {
+            value: trimmed_secret.as_str().to_string(),
+            header_template: None,
+        }
+    };
+
+    let provider_id = reg
+        .get(&pending.provider)
+        .map(|p| p.id.clone())
+        .or_else(|| {
+            if pending.provider == "custom" {
+                None
+            } else {
+                Some(pending.provider.clone())
+            }
+        });
+
+    let meta = state
+        .mcp
+        .vault
+        .upsert_credential(NewCredential {
+            handle: final_handle.clone(),
+            allowed_domains: normalized_domains,
+            injection_policy: InjectionPolicy {
+                allow_body_injection: req_body.allow_body_injection,
+                ..Default::default()
+            },
+            tags: vec![format!("agent_request:{}", pending.agent_name)],
+            provider_id,
+            account_label: None,
+            payload,
+        })
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    let resolved = state
+        .mcp
+        .vault
+        .resolve_credential_request(&id, CredentialRequestStatus::Fulfilled, Some(&final_handle))
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                "request_resolve_failed",
+                e.to_string(),
+            )
+        })?;
+
+    state
+        .mcp
+        .dlp
+        .rebuild_from_vault(state.mcp.vault.as_ref())
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let _ = state.sync_external_vault_changes();
+
+    let _ = state.mcp.vault.append_audit(NewAuditEvent {
+        agent_name: "web-ui".to_string(),
+        action: "credential_request_approve".to_string(),
+        handle: Some(meta.handle.clone()),
+        target_host: meta.allowed_domains.first().cloned(),
+        decision: AuditDecision::Allow,
+        reason: format!("approved request {id} for agent '{}'", pending.agent_name),
+    });
+
+    Ok(axum::Json(json!({
+        "request": resolved,
+        "credential": {
+            "id": meta.id,
+            "handle": meta.handle,
+            "kind": meta.kind,
+            "allowed_domains": meta.allowed_domains,
+            "provider_id": meta.provider_id,
+            "allow_body_injection": meta.injection_policy.allow_body_injection,
+        }
+    })))
+}
+
+async fn api_decline_request(
+    State(state): State<Arc<DaemonAppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<axum::Json<Value>, ApiError> {
+    let pending = state
+        .mcp
+        .vault
+        .get_credential_request(&id)
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                format!("Credential request '{id}' not found"),
+            )
+        })?;
+
+    if pending.status != CredentialRequestStatus::Pending {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "request_not_pending",
+            format!("Credential request '{id}' is already '{}'", pending.status),
+        ));
+    }
+
+    let resolved = state
+        .mcp
+        .vault
+        .resolve_credential_request(&id, CredentialRequestStatus::Declined, None)
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                "request_resolve_failed",
+                e.to_string(),
+            )
+        })?;
+    let _ = state.sync_external_vault_changes();
+
+    let _ = state.mcp.vault.append_audit(NewAuditEvent {
+        agent_name: "web-ui".to_string(),
+        action: "credential_request_decline".to_string(),
+        handle: pending.requested_handle,
+        target_host: pending.requested_domains.first().cloned(),
+        decision: AuditDecision::Deny,
+        reason: format!("declined request {id} from agent '{}'", pending.agent_name),
+    });
+
+    Ok(axum::Json(json!({ "request": resolved })))
 }
 
 #[derive(Deserialize)]
@@ -1359,6 +1723,8 @@ async fn api_session_capture(
                 allowed_domains: domains,
                 injection_policy: InjectionPolicy::default(),
                 tags: vec!["web".to_string()],
+                provider_id: None,
+                account_label: None,
                 payload: CredentialPayload::WebSession {
                     login_url: req.url.clone(),
                     username: None,

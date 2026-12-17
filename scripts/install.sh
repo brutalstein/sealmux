@@ -85,9 +85,10 @@ main() {
     if curl -fsSL "${base_url}/${archive_name}" -o "${tmpdir}/${archive_name}" && \
        curl -fsSL "${base_url}/SHA256SUMS" -o "${tmpdir}/SHA256SUMS"; then
       local expected
-      expected="$(grep " ${archive_name}$" "${tmpdir}/SHA256SUMS" | awk '{print $1}' | head -n1 || true)"
+      expected="$(grep -E "[[:space:]]${archive_name}$" "${tmpdir}/SHA256SUMS" | awk '{print $1}' | head -n1 || true)"
       [ -n "$expected" ] || err "Checksum entry missing for ${archive_name}"
       verify_sha256 "${tmpdir}/${archive_name}" "$expected"
+      log "Verified SHA-256 checksum for ${archive_name}."
       tar -xzf "${tmpdir}/${archive_name}" -C "$tmpdir"
       install -m 0755 "${tmpdir}/sealmux" "$INSTALL_DIR/sealmux"
     elif command -v git >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1; then
@@ -123,7 +124,9 @@ main() {
       log "WSL2 detected; initializing SealMux with --headless fallback..."
       "${INSTALL_DIR}/sealmux" init --headless --no-service || true
     else
-      log "Run '${INSTALL_DIR}/sealmux init' followed by '${INSTALL_DIR}/sealmux connect --all' to get started."
+      log "Next steps:"
+      log "  1. ${INSTALL_DIR}/sealmux init"
+      log "  2. ${INSTALL_DIR}/sealmux add"
     fi
   fi
 }

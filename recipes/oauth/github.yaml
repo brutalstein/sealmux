@@ -2,6 +2,12 @@ provider: github
 display_name: GitHub OAuth
 authorize_url: https://github.com/login/oauth/authorize
 token_url: https://github.com/login/oauth/access_token
+device_authorization_url: https://github.com/login/device/code
+userinfo_url: https://api.github.com/user
+identity_fields:
+  - login
+  - email
+  - name
 pkce_required: true
 default_scopes:
   - read:user
@@ -10,3 +16,20 @@ allowed_domains:
   - api.github.com
   - github.com
 extra_auth_params: {}
+scope_presets:
+  - id: read-repos
+    label: Read repositories & user
+    description: Read repositories, issues, and GitHub profile
+    scopes: [repo:status, read:user]
+  - id: repos-write
+    label: Repositories (read & write)
+    description: Read/write repositories, branches, issues, and pull requests
+    scopes: [repo, read:user]
+  - id: gist
+    label: Gists only
+    description: Read and create GitHub gists
+    scopes: [gist, read:user]
+oauth_setup_guide:
+  - Open https://github.com/settings/developers and create a new OAuth App.
+  - Enable "Device Flow" in the OAuth App settings (recommended for headless/WSL2/CLI login).
+  - Set Homepage URL to http://127.0.0.1 and Authorization callback URL to http://127.0.0.1/callback.

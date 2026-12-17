@@ -1,0 +1,1161 @@
+//! Built-in and user-extensible provider registry with automatic secret detection,
+//! injection rules, verification endpoints, and OAuth setup metadata.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use regex::Regex;
+use sealmux_core::models::CredentialKind;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+/// Confidence level for automatic secret-format detection.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    /// Heuristic or loose prefix match; multiple providers may match.
+    #[default]
+    Low,
+    /// Recognizable prefix or structure that may still overlap with peers.
+    Medium,
+    /// Distinct vendor prefix and length/character set match.
+    High,
+}
+
+impl std::fmt::Display for Confidence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Low => f.write_str("low"),
+            Self::Medium => f.write_str("medium"),
+            Self::High => f.write_str("high"),
+        }
+    }
+}
+
+/// Regex-based key recognition rule for a provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyPatternSpec {
+    /// Rust regex matched against the trimmed secret string.
+    pub regex: String,
+    /// Match confidence level.
+    #[serde(default)]
+    pub confidence: Confidence,
+    /// Human-readable description of the pattern (must never include secret values).
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Parsed credential injection rule derived from `inject:` strings in provider YAML.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InjectRule {
+    /// Inject into an HTTP header (`name`) using `value_template` containing `{secret}`.
+    Header {
+        /// Header name (e.g. `Authorization`, `x-api-key`).
+        name: String,
+        /// Value template containing `{secret}` (defaults to `{secret}`).
+        value_template: String,
+    },
+    /// Inject into a URL query parameter (`?param=...`).
+    Query {
+        /// Query parameter name.
+        param: String,
+    },
+    /// Allow placeholder substitution in the request body (explicit opt-in only).
+    Body,
+}
+
+impl InjectRule {
+    /// Parse a YAML `inject` specification string such as:
+    /// - `"header:Authorization: Bearer {secret}"`
+    /// - `"header:x-api-key"`
+    /// - `"query:key"`
+    /// - `"body"`
+    pub fn parse(raw: &str) -> std::result::Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("body") {
+            return Ok(Self::Body);
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("header:")
+            .or_else(|| trimmed.strip_prefix("HEADER:"))
+        {
+            if let Some((name, template)) = rest.split_once(':') {
+                let header_name = name.trim();
+                let value_template = template.trim();
+                if header_name.is_empty() {
+                    return Err(format!("empty header name in inject rule `{raw}`"));
+                }
+                let final_tpl = if value_template.is_empty() {
+                    "{secret}".to_string()
+                } else {
+                    value_template.to_string()
+                };
+                return Ok(Self::Header {
+                    name: header_name.to_string(),
+                    value_template: final_tpl,
+                });
+            }
+            let header_name = rest.trim();
+            if header_name.is_empty() {
+                return Err(format!("empty header name in inject rule `{raw}`"));
+            }
+            return Ok(Self::Header {
+                name: header_name.to_string(),
+                value_template: "{secret}".to_string(),
+            });
+        }
+        if let Some(param) = trimmed
+            .strip_prefix("query:")
+            .or_else(|| trimmed.strip_prefix("QUERY:"))
+        {
+            let param = param.trim();
+            if param.is_empty() {
+                return Err(format!("empty query parameter name in inject rule `{raw}`"));
+            }
+            return Ok(Self::Query {
+                param: param.to_string(),
+            });
+        }
+        Err(format!(
+            "unsupported inject rule `{raw}` (expected `header:...`, `query:...`, or `body`)"
+        ))
+    }
+
+    /// Format a `VerifySpec` / placeholder value using `{secret}` or `{secret}` template.
+    pub fn render_header_value(&self, handle: &str) -> Option<(String, String)> {
+        match self {
+            Self::Header {
+                name,
+                value_template,
+            } => {
+                let placeholder = format!("{{{{smx:{handle}}}}}");
+                let value = value_template.replace("{secret}", &placeholder);
+                Some((name.clone(), value))
+            }
+            Self::Query { .. } | Self::Body => None,
+        }
+    }
+}
+
+/// Optional read-only HTTP verification call for testing a stored credential.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifySpec {
+    /// HTTP method (`GET` or `POST`).
+    #[serde(default = "default_verify_method")]
+    pub method: String,
+    /// Verification endpoint URL (must belong to provider's allowlisted domain).
+    pub url: String,
+    /// HTTP status codes considered successful (defaults to `[200]`).
+    #[serde(default = "default_expected_status")]
+    pub expected_status: Vec<u16>,
+    /// Static non-secret headers (e.g. `anthropic-version`, `Accept`).
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// Optional non-secret JSON body (e.g. GraphQL `{ viewer { login } }`).
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Dot-separated JSON paths of non-secret identity fields to display.
+    #[serde(default)]
+    pub identity_fields: Vec<String>,
+}
+
+fn default_verify_method() -> String {
+    "GET".to_string()
+}
+
+fn default_expected_status() -> Vec<u16> {
+    vec![200]
+}
+
+/// Preset OAuth scope bundle with a plain-English explanation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScopePreset {
+    /// Preset identifier (`gmail-read`, `calendar`, etc.).
+    pub id: String,
+    /// Human-friendly label.
+    pub label: String,
+    /// Plain-language explanation of what this scope bundle allows.
+    pub description: String,
+    /// OAuth scopes included in this preset.
+    #[serde(default)]
+    pub scopes: Vec<String>,
+}
+
+/// Complete YAML definition for an external service/API provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderSpec {
+    /// Canonical lowercase provider identifier (`openai`, `github`, `google`, ...).
+    pub id: String,
+    /// Display name shown in CLI and UI (`OpenAI`, `GitHub`, `Google / Gemini`).
+    pub display_name: String,
+    /// Default credential kind (`api_key`, `oauth2`, `basic`, ...).
+    #[serde(default = "default_credential_kind")]
+    pub kind: CredentialKind,
+    /// Suggested handle prefix when creating a new credential (`github_personal`).
+    #[serde(default)]
+    pub default_handle: Option<String>,
+    /// Documentation URL where the user can obtain a key or OAuth app.
+    #[serde(default)]
+    pub docs_url: Option<String>,
+    /// Default Domain-Lock patterns.
+    #[serde(default)]
+    pub allowed_domains: Vec<String>,
+    /// Environment variable exact names or `_`-terminated prefixes for `sealmux import`.
+    #[serde(default)]
+    pub env_var_names: Vec<String>,
+    /// Search keywords for agent setup recommendations.
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    /// Regex patterns used to auto-detect pasted secrets locally.
+    #[serde(default)]
+    pub key_patterns: Vec<KeyPatternSpec>,
+    /// Allowed secret injection locations (`header:...`, `query:...`, `body`).
+    #[serde(default)]
+    pub inject: Vec<String>,
+    /// Optional read-only identity/health check specification.
+    #[serde(default)]
+    pub verify: Option<VerifySpec>,
+    /// Optional OAuth scope presets.
+    #[serde(default)]
+    pub scope_presets: Vec<ScopePreset>,
+    /// Step-by-step instructions when OAuth client ID is not yet configured.
+    #[serde(default)]
+    pub oauth_setup_guide: Vec<String>,
+}
+
+fn default_credential_kind() -> CredentialKind {
+    CredentialKind::ApiKey
+}
+
+impl ProviderSpec {
+    /// Parse `inject:` rules into strongly-typed `InjectRule` values.
+    /// If `inject` is empty, defaults to `Authorization: Bearer {secret}`.
+    pub fn parsed_inject_rules(&self) -> Vec<InjectRule> {
+        if self.inject.is_empty() {
+            return vec![InjectRule::Header {
+                name: "Authorization".to_string(),
+                value_template: "Bearer {secret}".to_string(),
+            }];
+        }
+        self.inject
+            .iter()
+            .filter_map(|raw| InjectRule::parse(raw).ok())
+            .collect()
+    }
+
+    /// Suggested base handle for this provider (`default_handle` or `<id>_personal`).
+    pub fn base_handle(&self) -> String {
+        self.default_handle
+            .clone()
+            .unwrap_or_else(|| format!("{}_personal", self.id))
+    }
+}
+
+/// Wrapper struct supporting multi-provider YAML files (`providers: [...]`).
+#[derive(Debug, Clone, Deserialize)]
+struct ProviderBundleYaml {
+    providers: Vec<ProviderSpec>,
+}
+
+#[derive(Debug, Clone)]
+struct CompiledPattern {
+    regex: Regex,
+    confidence: Confidence,
+    description: String,
+}
+
+#[derive(Debug, Clone)]
+struct CompiledProvider {
+    spec: ProviderSpec,
+    patterns: Vec<CompiledPattern>,
+}
+
+/// Non-fatal diagnostic emitted when loading user YAML files in `~/.sealmux/providers/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderLoadWarning {
+    /// Path of the offending YAML file.
+    pub file: PathBuf,
+    /// 1-based line number when available from the YAML parser.
+    pub line: Option<usize>,
+    /// Human-readable diagnostic message (never contains secret values).
+    pub message: String,
+}
+
+/// Ranked provider match returned by [`ProviderRegistry::detect`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetectionCandidate {
+    /// Matched provider identifier (`github`, `openai`, etc.).
+    pub provider_id: String,
+    /// Provider display name (`GitHub`, `OpenAI`, etc.).
+    pub display_name: String,
+    /// Match confidence (`high`, `medium`, `low`).
+    pub confidence: Confidence,
+    /// Explanation of why this pattern matched (never contains secret characters).
+    pub reason: String,
+}
+
+/// Outcome of local secret format and entropy detection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectionResult {
+    /// Matching providers ordered from highest to lowest confidence.
+    pub candidates: Vec<DetectionCandidate>,
+    /// Warning if the pasted text looks like a URL, sentence, or low-entropy non-secret.
+    pub non_secret_warning: Option<String>,
+    /// Shannon entropy (bits per character) of the trimmed input.
+    pub shannon_entropy: f64,
+    /// Character length of the trimmed input.
+    pub trimmed_len: usize,
+}
+
+const BUILTIN_PROVIDER_YAMLS: &[(&str, &str)] = &[
+    (
+        "recipes/providers/openai.yaml",
+        include_str!("../../../recipes/providers/openai.yaml"),
+    ),
+    (
+        "recipes/providers/anthropic.yaml",
+        include_str!("../../../recipes/providers/anthropic.yaml"),
+    ),
+    (
+        "recipes/providers/github.yaml",
+        include_str!("../../../recipes/providers/github.yaml"),
+    ),
+    (
+        "recipes/providers/gitlab.yaml",
+        include_str!("../../../recipes/providers/gitlab.yaml"),
+    ),
+    (
+        "recipes/providers/google.yaml",
+        include_str!("../../../recipes/providers/google.yaml"),
+    ),
+    (
+        "recipes/providers/slack.yaml",
+        include_str!("../../../recipes/providers/slack.yaml"),
+    ),
+    (
+        "recipes/providers/stripe.yaml",
+        include_str!("../../../recipes/providers/stripe.yaml"),
+    ),
+    (
+        "recipes/providers/huggingface.yaml",
+        include_str!("../../../recipes/providers/huggingface.yaml"),
+    ),
+    (
+        "recipes/providers/replicate.yaml",
+        include_str!("../../../recipes/providers/replicate.yaml"),
+    ),
+    (
+        "recipes/providers/groq.yaml",
+        include_str!("../../../recipes/providers/groq.yaml"),
+    ),
+    (
+        "recipes/providers/perplexity.yaml",
+        include_str!("../../../recipes/providers/perplexity.yaml"),
+    ),
+    (
+        "recipes/providers/xai.yaml",
+        include_str!("../../../recipes/providers/xai.yaml"),
+    ),
+    (
+        "recipes/providers/aws.yaml",
+        include_str!("../../../recipes/providers/aws.yaml"),
+    ),
+    (
+        "recipes/providers/notion.yaml",
+        include_str!("../../../recipes/providers/notion.yaml"),
+    ),
+    (
+        "recipes/providers/linear.yaml",
+        include_str!("../../../recipes/providers/linear.yaml"),
+    ),
+    (
+        "recipes/providers/microsoft.yaml",
+        include_str!("../../../recipes/providers/microsoft.yaml"),
+    ),
+    (
+        "recipes/providers/common-apis.yaml",
+        include_str!("../../../recipes/providers/common-apis.yaml"),
+    ),
+];
+
+/// Merged registry of built-in and user-supplied provider definitions.
+#[derive(Debug, Clone)]
+pub struct ProviderRegistry {
+    providers: Vec<CompiledProvider>,
+    index_by_id: BTreeMap<String, usize>,
+}
+
+impl ProviderRegistry {
+    /// Return a cached instance containing only the built-in YAML recipes.
+    pub fn builtin() -> &'static Self {
+        static BUILTIN: OnceLock<ProviderRegistry> = OnceLock::new();
+        BUILTIN.get_or_init(|| {
+            let (registry, warnings) = Self::load_with_diagnostics(None);
+            debug_assert!(
+                warnings.is_empty(),
+                "built-in provider recipes produced warnings: {warnings:?}"
+            );
+            registry
+        })
+    }
+
+    /// Load built-in providers merged with optional `~/.sealmux/providers/*.yaml` files.
+    pub fn load(user_dir: Option<&Path>) -> Self {
+        Self::load_with_diagnostics(user_dir).0
+    }
+
+    /// Load built-in providers merged with optional user YAML files, returning non-fatal
+    /// warnings with file path and line numbers for invalid user files or regexes.
+    pub fn load_with_diagnostics(user_dir: Option<&Path>) -> (Self, Vec<ProviderLoadWarning>) {
+        let mut specs_by_id: BTreeMap<String, ProviderSpec> = BTreeMap::new();
+        let mut ordered_ids: Vec<String> = Vec::new();
+        let mut warnings = Vec::new();
+
+        for (virtual_path, content) in BUILTIN_PROVIDER_YAMLS {
+            parse_yaml_into(
+                Path::new(virtual_path),
+                content,
+                &mut specs_by_id,
+                &mut ordered_ids,
+                &mut warnings,
+            );
+        }
+
+        if let Some(dir) = user_dir
+            && dir.is_dir()
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
+            let mut yaml_paths: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.is_file()
+                        && matches!(
+                            path.extension().and_then(|s| s.to_str()),
+                            Some("yaml") | Some("yml")
+                        )
+                })
+                .collect();
+            yaml_paths.sort();
+
+            for path in yaml_paths {
+                match std::fs::read_to_string(&path) {
+                    Ok(content) => parse_yaml_into(
+                        &path,
+                        &content,
+                        &mut specs_by_id,
+                        &mut ordered_ids,
+                        &mut warnings,
+                    ),
+                    Err(err) => warnings.push(ProviderLoadWarning {
+                        file: path,
+                        line: None,
+                        message: format!("failed to read provider YAML: {err}"),
+                    }),
+                }
+            }
+        }
+
+        let mut providers = Vec::with_capacity(ordered_ids.len());
+        let mut index_by_id = BTreeMap::new();
+
+        for id in ordered_ids {
+            let Some(spec) = specs_by_id.remove(&id) else {
+                continue;
+            };
+            let patterns = compile_patterns(&spec, &mut warnings);
+            let idx = providers.len();
+            index_by_id.insert(spec.id.to_ascii_lowercase(), idx);
+            providers.push(CompiledProvider { spec, patterns });
+        }
+
+        (
+            Self {
+                providers,
+                index_by_id,
+            },
+            warnings,
+        )
+    }
+
+    /// Iterate over all loaded providers in deterministic registry order.
+    pub fn list(&self) -> impl Iterator<Item = &ProviderSpec> {
+        self.providers.iter().map(|entry| &entry.spec)
+    }
+
+    /// Look up a provider by case-insensitive ID (`"github"`, `"openai"`).
+    pub fn get(&self, id: &str) -> Option<&ProviderSpec> {
+        let key = id.trim().to_ascii_lowercase();
+        self.index_by_id
+            .get(&key)
+            .and_then(|&idx| self.providers.get(idx))
+            .map(|entry| &entry.spec)
+    }
+
+    /// Detect matching providers locally from a secret value without ever copying
+    /// secret bytes into the returned `reason`, warnings, or candidate fields.
+    pub fn detect(&self, secret: &SecretString) -> DetectionResult {
+        let trimmed = Zeroizing::new(secret.expose_secret().trim().to_string());
+        let trimmed_len = trimmed.chars().count();
+        let shannon_entropy = shannon_entropy_bits(trimmed.as_str());
+
+        let mut candidates = Vec::new();
+        if trimmed_len > 0 {
+            for entry in &self.providers {
+                let mut best: Option<(Confidence, String)> = None;
+                for pat in &entry.patterns {
+                    if pat.regex.is_match(trimmed.as_str()) {
+                        let should_replace = best
+                            .as_ref()
+                            .is_none_or(|(prev_conf, _)| pat.confidence > *prev_conf);
+                        if should_replace {
+                            let reason = if pat.description.trim().is_empty() {
+                                format!(
+                                    "Matched {} pattern ({} confidence)",
+                                    entry.spec.display_name, pat.confidence
+                                )
+                            } else {
+                                format!("{} ({} confidence)", pat.description, pat.confidence)
+                            };
+                            best = Some((pat.confidence, reason));
+                        }
+                    }
+                }
+                if let Some((confidence, reason)) = best {
+                    candidates.push(DetectionCandidate {
+                        provider_id: entry.spec.id.clone(),
+                        display_name: entry.spec.display_name.clone(),
+                        confidence,
+                        reason,
+                    });
+                }
+            }
+        }
+
+        // Highest confidence first, then deterministic provider_id ascending.
+        candidates.sort_by(|a, b| {
+            b.confidence
+                .cmp(&a.confidence)
+                .then_with(|| a.provider_id.cmp(&b.provider_id))
+        });
+
+        let non_secret_warning = classify_non_secret_warning(
+            trimmed.as_str(),
+            trimmed_len,
+            shannon_entropy,
+            &candidates,
+        );
+
+        DetectionResult {
+            candidates,
+            non_secret_warning,
+            shannon_entropy,
+            trimmed_len,
+        }
+    }
+
+    /// Infer default target domains for an environment variable key (used by `sealmux import`).
+    pub fn infer_domains_for_env_key(&self, key: &str) -> Vec<String> {
+        self.infer_provider_for_env_key(key)
+            .map(|spec| spec.allowed_domains.clone())
+            .unwrap_or_default()
+    }
+
+    /// Infer the matching provider spec from an environment variable key.
+    pub fn infer_provider_for_env_key(&self, key: &str) -> Option<&ProviderSpec> {
+        let upper = key.trim().to_ascii_uppercase();
+        if upper.is_empty() {
+            return None;
+        }
+        for entry in &self.providers {
+            for pat in &entry.spec.env_var_names {
+                let pat_upper = pat.trim().to_ascii_uppercase();
+                if (pat_upper.ends_with('_') && upper.starts_with(&pat_upper)) || upper == pat_upper
+                {
+                    return Some(&entry.spec);
+                }
+            }
+        }
+        None
+    }
+
+    /// Suggest providers matching a natural-language user or agent description
+    /// (for example `"I need to call the GitHub API to open PRs"`).
+    pub fn suggest_by_text(&self, need: &str) -> Vec<&ProviderSpec> {
+        let lower = need.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return Vec::new();
+        }
+        let tokens: Vec<&str> = lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| t.len() >= 2)
+            .collect();
+
+        let mut scored: Vec<(usize, &ProviderSpec)> = self
+            .providers
+            .iter()
+            .filter_map(|entry| {
+                let spec = &entry.spec;
+                let mut score = 0usize;
+                let id_l = spec.id.to_ascii_lowercase();
+                let name_l = spec.display_name.to_ascii_lowercase();
+
+                if lower.contains(&id_l) {
+                    score += 10;
+                }
+                if lower.contains(&name_l) {
+                    score += 10;
+                }
+                for dom in &spec.allowed_domains {
+                    let dom_clean = dom.trim_start_matches("*.").to_ascii_lowercase();
+                    if lower.contains(&dom_clean) {
+                        score += 8;
+                    }
+                }
+                for kw in &spec.keywords {
+                    let kw_l = kw.to_ascii_lowercase();
+                    if lower.contains(&kw_l) {
+                        score += 5;
+                    } else if tokens.iter().any(|t| *t == kw_l) {
+                        score += 4;
+                    }
+                }
+                if score > 0 { Some((score, spec)) } else { None }
+            })
+            .collect();
+
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        scored.into_iter().map(|(_, spec)| spec).collect()
+    }
+}
+
+/// Propose a sanitized, deduplicated handle name (`github_personal`, `github_personal_2`, ...).
+pub fn propose_handle(base: &str, existing_handles: &[&str]) -> String {
+    let mut sanitized = String::new();
+    let mut prev_underscore = false;
+    for ch in base.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            sanitized.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if (ch == '_'
+            || ch == '-'
+            || ch == '.'
+            || ch == '@'
+            || ch == '+'
+            || ch.is_whitespace())
+            && !prev_underscore
+            && !sanitized.is_empty()
+        {
+            sanitized.push('_');
+            prev_underscore = true;
+        }
+    }
+    while sanitized.ends_with('_') {
+        sanitized.pop();
+    }
+    if sanitized.is_empty() {
+        sanitized = "secret".to_string();
+    }
+    if sanitized.len() > 56 {
+        sanitized.truncate(56);
+    }
+
+    let existing: HashSet<String> = existing_handles
+        .iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .collect();
+
+    if !existing.contains(&sanitized) {
+        return sanitized;
+    }
+
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{sanitized}_{suffix}");
+        if !existing.contains(&candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn parse_yaml_into(
+    path: &Path,
+    content: &str,
+    specs_by_id: &mut BTreeMap<String, ProviderSpec>,
+    ordered_ids: &mut Vec<String>,
+    warnings: &mut Vec<ProviderLoadWarning>,
+) {
+    let specs: Vec<ProviderSpec> =
+        if let Ok(bundle) = serde_norway::from_str::<ProviderBundleYaml>(content) {
+            bundle.providers
+        } else {
+            match serde_norway::from_str::<ProviderSpec>(content) {
+                Ok(single) => vec![single],
+                Err(err) => {
+                    warnings.push(ProviderLoadWarning {
+                        file: path.to_path_buf(),
+                        line: err.location().map(|loc| loc.line()),
+                        message: format!("invalid provider YAML: {err}"),
+                    });
+                    return;
+                }
+            }
+        };
+
+    for mut spec in specs {
+        spec.id = spec.id.trim().to_ascii_lowercase();
+        if spec.id.is_empty() {
+            warnings.push(ProviderLoadWarning {
+                file: path.to_path_buf(),
+                line: None,
+                message: "provider entry has empty `id`; skipping".to_string(),
+            });
+            continue;
+        }
+        for rule in &spec.inject {
+            if let Err(reason) = InjectRule::parse(rule) {
+                warnings.push(ProviderLoadWarning {
+                    file: path.to_path_buf(),
+                    line: None,
+                    message: format!("provider `{}`: {reason}", spec.id),
+                });
+            }
+        }
+        if !specs_by_id.contains_key(&spec.id) {
+            ordered_ids.push(spec.id.clone());
+        }
+        specs_by_id.insert(spec.id.clone(), spec);
+    }
+}
+
+fn compile_patterns(
+    spec: &ProviderSpec,
+    warnings: &mut Vec<ProviderLoadWarning>,
+) -> Vec<CompiledPattern> {
+    let mut compiled = Vec::with_capacity(spec.key_patterns.len());
+    for pat in &spec.key_patterns {
+        match Regex::new(&pat.regex) {
+            Ok(regex) => compiled.push(CompiledPattern {
+                regex,
+                confidence: pat.confidence,
+                description: pat.description.clone(),
+            }),
+            Err(err) => warnings.push(ProviderLoadWarning {
+                file: PathBuf::from(format!("provider:{}", spec.id)),
+                line: None,
+                message: format!("invalid key_pattern regex `{}`: {err}", pat.regex),
+            }),
+        }
+    }
+    compiled
+}
+
+fn shannon_entropy_bits(input: &str) -> f64 {
+    let bytes = input.as_bytes();
+    if bytes.is_empty() {
+        return 0.0;
+    }
+    let mut counts = [0usize; 256];
+    for &b in bytes {
+        counts[usize::from(b)] += 1;
+    }
+    let len = bytes.len() as f64;
+    let mut entropy = 0.0;
+    for &count in &counts {
+        if count > 0 {
+            let p = (count as f64) / len;
+            entropy -= p * p.log2();
+        }
+    }
+    entropy
+}
+
+fn classify_non_secret_warning(
+    trimmed: &str,
+    trimmed_len: usize,
+    entropy: f64,
+    candidates: &[DetectionCandidate],
+) -> Option<String> {
+    if trimmed_len == 0 {
+        return Some("Input is empty; no secret characters provided.".to_string());
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Some(
+            "Input looks like a URL rather than an API secret. Double-check before saving."
+                .to_string(),
+        );
+    }
+
+    if trimmed.contains('\n') || trimmed.split_whitespace().count() > 2 {
+        return Some(
+            "Input contains multiple words or line breaks, which looks like prose rather than an API key."
+                .to_string(),
+        );
+    }
+
+    if trimmed_len < 8 {
+        return Some(
+            "Input is unusually short (< 8 characters) for an API key or token.".to_string(),
+        );
+    }
+
+    if candidates.is_empty() && entropy < 2.2 {
+        return Some(format!(
+            "Input has very low Shannon entropy ({entropy:.2} bits/char) and does not match any known secret format."
+        ));
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn fake_suffix(len: usize, seed: char) -> String {
+        let alphabet = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+        let start = (seed as usize) % alphabet.len();
+        alphabet
+            .chars()
+            .cycle()
+            .skip(start)
+            .take(len)
+            .collect::<String>()
+    }
+
+    #[test]
+    fn table_driven_provider_detection_covers_all_required_prefixes() {
+        let reg = ProviderRegistry::builtin();
+
+        let cases: &[(&str, &str, Confidence)] = &[
+            (
+                "openai",
+                &format!("sk-proj-{}", fake_suffix(32, 'a')),
+                Confidence::High,
+            ),
+            (
+                "anthropic",
+                &format!("sk-ant-api03-{}", fake_suffix(32, 'b')),
+                Confidence::High,
+            ),
+            (
+                "github",
+                &format!("ghp_{}", fake_suffix(36, 'c')),
+                Confidence::High,
+            ),
+            (
+                "github",
+                &format!("github_pat_{}", fake_suffix(36, 'd')),
+                Confidence::High,
+            ),
+            (
+                "github",
+                &format!("gho_{}", fake_suffix(36, 'e')),
+                Confidence::High,
+            ),
+            (
+                "gitlab",
+                &format!("glpat-{}", fake_suffix(24, 'f')),
+                Confidence::High,
+            ),
+            (
+                "slack",
+                &format!("xoxb-{}", fake_suffix(28, 'g')),
+                Confidence::High,
+            ),
+            (
+                "slack",
+                &format!("xoxp-{}", fake_suffix(28, 'h')),
+                Confidence::High,
+            ),
+            (
+                "google",
+                &format!("AIzaSy{}", fake_suffix(33, 'i')),
+                Confidence::High,
+            ),
+            (
+                "stripe",
+                &format!("sk_live_{}", fake_suffix(24, 'j')),
+                Confidence::High,
+            ),
+            (
+                "stripe",
+                &format!("sk_test_{}", fake_suffix(24, 'k')),
+                Confidence::High,
+            ),
+            (
+                "stripe",
+                &format!("rk_live_{}", fake_suffix(24, 'l')),
+                Confidence::High,
+            ),
+            (
+                "huggingface",
+                &format!("hf_{}", fake_suffix(30, 'm')),
+                Confidence::High,
+            ),
+            (
+                "replicate",
+                &format!("r8_{}", fake_suffix(30, 'n')),
+                Confidence::High,
+            ),
+            (
+                "groq",
+                &format!("gsk_{}", fake_suffix(32, 'o')),
+                Confidence::High,
+            ),
+            (
+                "perplexity",
+                &format!("pplx-{}", fake_suffix(32, 'p')),
+                Confidence::High,
+            ),
+            (
+                "xai",
+                &format!("xai-{}", fake_suffix(32, 'q')),
+                Confidence::High,
+            ),
+            ("aws", "AKIAIOSFODNN7EXAMPLE", Confidence::High),
+            (
+                "notion",
+                &format!("ntn_{}", fake_suffix(32, 'r')),
+                Confidence::High,
+            ),
+            (
+                "notion",
+                &format!("secret_{}", fake_suffix(32, 's')),
+                Confidence::Medium,
+            ),
+            (
+                "linear",
+                &format!("lin_api_{}", fake_suffix(32, 't')),
+                Confidence::High,
+            ),
+            (
+                "openrouter",
+                "sk-or-v1-0123456789abcdef0123456789abcdef",
+                Confidence::High,
+            ),
+            (
+                "resend",
+                &format!("re_{}", fake_suffix(24, 'u')),
+                Confidence::High,
+            ),
+            (
+                "sendgrid",
+                &format!("SG.{}.{}", fake_suffix(22, 'v'), fake_suffix(24, 'w')),
+                Confidence::High,
+            ),
+            (
+                "posthog",
+                &format!("phc_{}", fake_suffix(28, 'x')),
+                Confidence::High,
+            ),
+            (
+                "figma",
+                &format!("figd_{}", fake_suffix(30, 'y')),
+                Confidence::High,
+            ),
+            (
+                "supabase",
+                &format!("sbp_{}", fake_suffix(32, 'z')),
+                Confidence::High,
+            ),
+        ];
+
+        for (expected_provider, fake_secret, expected_conf) in cases {
+            let res = reg.detect(&SecretString::from((*fake_secret).to_string()));
+            assert!(
+                res.non_secret_warning.is_none(),
+                "unexpected warning for {expected_provider}: {:?}",
+                res.non_secret_warning
+            );
+            assert!(
+                !res.candidates.is_empty(),
+                "expected detection match for {expected_provider}"
+            );
+            let top = &res.candidates[0];
+            assert_eq!(top.provider_id, *expected_provider);
+            assert_eq!(top.confidence, *expected_conf);
+            assert!(
+                !top.reason.contains(fake_secret),
+                "candidate reason leaked secret for {expected_provider}"
+            );
+        }
+    }
+
+    #[test]
+    fn handles_whitespace_newlines_wrong_lengths_ambiguous_and_non_secrets() {
+        let reg = ProviderRegistry::builtin();
+
+        // Whitespace and newlines around pasted key still detect cleanly
+        let padded = format!("  \r\n\tghp_{}\n  ", fake_suffix(36, 'a'));
+        let res = reg.detect(&SecretString::from(padded));
+        assert_eq!(res.candidates[0].provider_id, "github");
+        assert_eq!(res.candidates[0].confidence, Confidence::High);
+
+        // Wrong lengths do not falsely match strict patterns
+        for too_short in ["ghp_abc", "AKIA123", "AIza12", "lin_api_short"] {
+            let short_res = reg.detect(&SecretString::from(too_short.to_string()));
+            assert!(
+                short_res.candidates.is_empty(),
+                "`{too_short}` should not match strict patterns: {:?}",
+                short_res.candidates
+            );
+        }
+
+        // Ambiguous sk-<hex> matches both OpenAI (medium) and DeepSeek (low), ordered by confidence
+        let ambiguous = "sk-0123456789abcdef0123456789abcdef";
+        let amb_res = reg.detect(&SecretString::from(ambiguous.to_string()));
+        assert!(amb_res.candidates.len() >= 2);
+        assert_eq!(amb_res.candidates[0].provider_id, "openai");
+        assert_eq!(amb_res.candidates[0].confidence, Confidence::Medium);
+        assert!(
+            amb_res
+                .candidates
+                .iter()
+                .any(|c| c.provider_id == "deepseek" && c.confidence == Confidence::Low)
+        );
+
+        // Non-secrets trigger helpful warnings and zero candidates
+        for junk in [
+            "",
+            "https://api.github.com/user",
+            "hello this is not a secret sentence",
+            "tiny",
+            "aaaaaaaaaaaaaaaaaaaa",
+        ] {
+            let junk_res = reg.detect(&SecretString::from(junk.to_string()));
+            assert!(junk_res.candidates.is_empty());
+            let warning = junk_res
+                .non_secret_warning
+                .expect("expected non-secret warning");
+            if !junk.is_empty() && junk.len() > 8 {
+                assert!(!warning.contains(junk));
+            }
+        }
+    }
+
+    #[test]
+    fn registry_merges_user_yaml_and_reports_invalid_yaml_with_line_number() {
+        let dir = TempDir::new().expect("tempdir");
+
+        // Custom provider extending built-ins
+        fs::write(
+            dir.path().join("acme.yaml"),
+            r#"id: acme
+display_name: Acme Cloud
+kind: api_key
+allowed_domains:
+  - api.acme.example
+key_patterns:
+  - regex: "^acme_[A-Za-z0-9]{16,}$"
+    confidence: high
+    description: Acme API token
+inject:
+  - "header:X-Acme-Key: {secret}"
+"#,
+        )
+        .expect("write acme.yaml");
+
+        // Override built-in github display_name
+        fs::write(
+            dir.path().join("github_override.yaml"),
+            r#"id: github
+display_name: GitHub Enterprise Override
+allowed_domains:
+  - github.corp.example
+key_patterns:
+  - regex: "^ghe_[A-Za-z0-9]{24,}$"
+    confidence: high
+    description: Corporate GitHub token
+inject:
+  - "header:Authorization: Bearer {secret}"
+"#,
+        )
+        .expect("write override");
+
+        // Malformed YAML + bad regex must produce warnings without crashing
+        let broken_path = dir.path().join("broken.yaml");
+        fs::write(&broken_path, "id: broken\nallowed_domains: [unclosed\n")
+            .expect("write broken.yaml");
+
+        fs::write(
+            dir.path().join("badregex.yaml"),
+            r#"id: badregex
+display_name: Bad Regex
+key_patterns:
+  - regex: "[unclosed"
+    confidence: high
+"#,
+        )
+        .expect("write badregex.yaml");
+
+        let (reg, warnings) = ProviderRegistry::load_with_diagnostics(Some(dir.path()));
+        assert!(reg.get("acme").is_some());
+        assert_eq!(
+            reg.get("github").expect("github").display_name,
+            "GitHub Enterprise Override"
+        );
+        let det = reg.detect(&SecretString::from("acme_0123456789abcdef01".to_string()));
+        assert_eq!(det.candidates[0].provider_id, "acme");
+
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.file == broken_path && w.line.is_some()),
+            "expected file+line warning for broken.yaml: {warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.message.contains("invalid key_pattern regex")),
+            "expected regex warning: {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn propose_handle_sanitizes_and_deduplicates() {
+        assert_eq!(propose_handle("GitHub Personal", &[]), "github_personal");
+        assert_eq!(
+            propose_handle("github_personal", &["github_personal", "github_personal_2"]),
+            "github_personal_3"
+        );
+        assert_eq!(propose_handle("!!!", &[]), "secret");
+    }
+
+    #[test]
+    fn env_key_domain_inference_matches_all_legacy_mappings() {
+        let reg = ProviderRegistry::builtin();
+        assert_eq!(
+            reg.infer_domains_for_env_key("OPENAI_API_KEY"),
+            vec!["api.openai.com"]
+        );
+        assert_eq!(
+            reg.infer_domains_for_env_key("CLAUDE_API_KEY"),
+            vec!["api.anthropic.com"]
+        );
+        assert_eq!(
+            reg.infer_domains_for_env_key("BRAVE_API_KEY"),
+            vec!["api.search.brave.com"]
+        );
+        assert_eq!(
+            reg.infer_domains_for_env_key("FLY_API_TOKEN"),
+            vec!["api.machines.dev"]
+        );
+        assert_eq!(
+            reg.infer_domains_for_env_key("JIRA_TOKEN"),
+            vec!["*.atlassian.net"]
+        );
+        assert!(
+            reg.infer_domains_for_env_key("CUSTOM_UNMAPPED_KEY")
+                .is_empty()
+        );
+    }
+}

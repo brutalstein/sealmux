@@ -80,6 +80,7 @@ impl CredentialImporter for GenericJsonImporter {
                 allowed_paths: item.allowed_paths,
                 header_template: None,
                 approval_tier: item.approval_tier.unwrap_or_default(),
+                ..Default::default()
             };
 
             plan.credentials.push(NewCredential {
@@ -87,6 +88,8 @@ impl CredentialImporter for GenericJsonImporter {
                 allowed_domains: domains,
                 injection_policy: policy,
                 tags: item.tags,
+                provider_id: None,
+                account_label: None,
                 payload,
             });
         }

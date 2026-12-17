@@ -93,6 +93,8 @@ impl CredentialImporter for BrowserCsvImporter {
                 allowed_domains: domains,
                 injection_policy: InjectionPolicy::default(),
                 tags: vec!["browser-csv".to_string()],
+                provider_id: None,
+                account_label: None,
                 payload: CredentialPayload::LoginPassword {
                     username,
                     password,

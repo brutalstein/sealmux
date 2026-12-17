@@ -105,4 +105,5 @@ jobs:
           [ -f "./target/release/sealmux.exe" ] && BIN="./target/release/sealmux.exe"
           SEALMUX_HOME="$TMP_VAULT" "$BIN" --version
           SEALMUX_HOME="$TMP_VAULT" "$BIN" init --headless --no-service --json
+          SEALMUX_HOME="$TMP_VAULT" "$BIN" status --json
           SEALMUX_HOME="$TMP_VAULT" "$BIN" doctor --json

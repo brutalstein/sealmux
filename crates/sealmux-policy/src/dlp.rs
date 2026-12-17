@@ -192,6 +192,24 @@ impl DlpEngine {
         self.rebuild(&pairs);
         Ok(())
     }
+
+    /// Scan an outbound payload (`input`) for any stored secret encoding belonging to a handle
+    /// NOT in `allowed_handles`. Used before dispatching HTTP proxy or MCP requests.
+    pub fn scan_outbound(&self, input: &[u8], allowed_handles: &HashSet<String>) -> ScrubReport {
+        let loaded = self.inner.load();
+        let Some(ac) = &loaded.automaton else {
+            return ScrubReport::default();
+        };
+        let mut report = ScrubReport::default();
+        for mat in ac.find_iter(input) {
+            let handle = &loaded.pattern_handles[mat.pattern().as_usize()];
+            if !allowed_handles.contains(handle) {
+                report.total_redactions += 1;
+                *report.handles.entry(handle.clone()).or_insert(0) += 1;
+            }
+        }
+        report
+    }
 }
 
 impl DlpScrubber for DlpEngine {
@@ -212,11 +230,11 @@ impl DlpScrubber for DlpEngine {
     }
 }
 
-/// Generate all 5 required encodings for a secret value:
+/// Generate all 7 required encodings for a secret value:
 /// raw UTF-8, Base64 (padded/unpadded), Base64URL (padded/unpadded),
-/// URL percent-encoded, and JSON-escaped inner string.
+/// URL percent-encoded, JSON-escaped inner string, and hex (lowercase + uppercase).
 fn generate_secret_variants(secret: &str) -> Vec<String> {
-    let mut variants = Vec::with_capacity(8);
+    let mut variants = Vec::with_capacity(10);
     variants.push(secret.to_string());
     variants.push(STANDARD.encode(secret.as_bytes()));
     variants.push(STANDARD_NO_PAD.encode(secret.as_bytes()));
@@ -224,6 +242,8 @@ fn generate_secret_variants(secret: &str) -> Vec<String> {
     variants.push(URL_SAFE_NO_PAD.encode(secret.as_bytes()));
     variants.push(utf8_percent_encode(secret, NON_ALPHANUMERIC).to_string());
     variants.push(utf8_percent_encode(secret, URI_COMPONENT_SET).to_string());
+    variants.push(hex::encode(secret.as_bytes()));
+    variants.push(hex::encode_upper(secret.as_bytes()));
 
     if let Ok(json_quoted) = serde_json::to_string(secret)
         && json_quoted.len() >= 2
@@ -247,11 +267,13 @@ mod tests {
         let b64 = STANDARD.encode(raw_secret.as_bytes());
         let b64_url = URL_SAFE_NO_PAD.encode(raw_secret.as_bytes());
         let pct = utf8_percent_encode(raw_secret, NON_ALPHANUMERIC).to_string();
+        let hex_lo = hex::encode(raw_secret.as_bytes());
+        let hex_hi = hex::encode_upper(raw_secret.as_bytes());
         let json_val = serde_json::to_string(raw_secret).unwrap();
         let json_inner = &json_val[1..json_val.len() - 1];
 
         let payload = format!(
-            "hello world! raw={raw_secret} b64={b64} url64={b64_url} pct={pct} json={json_inner} safe=ok"
+            "hello world! raw={raw_secret} b64={b64} url64={b64_url} pct={pct} json={json_inner} hexlo={hex_lo} hexhi={hex_hi} safe=ok"
         );
         let (scrubbed, report) = engine.scrub_text(&payload);
 
@@ -260,9 +282,27 @@ mod tests {
         assert!(!scrubbed.contains(&b64_url));
         assert!(!scrubbed.contains(&pct));
         assert!(!scrubbed.contains(json_inner));
+        assert!(!scrubbed.contains(&hex_lo));
+        assert!(!scrubbed.contains(&hex_hi));
         assert!(scrubbed.contains("hello world!"));
         assert!(scrubbed.contains("safe=ok"));
-        assert_eq!(report.total_redactions, 5);
-        assert_eq!(report.handles.get("openai_prod"), Some(&5));
+        assert_eq!(report.total_redactions, 7);
+        assert_eq!(report.handles.get("openai_prod"), Some(&7));
+
+        // scan_outbound catches forbidden secrets and respects allowed_handles exclusion
+        let mut allowed = HashSet::new();
+        assert_eq!(
+            engine
+                .scan_outbound(payload.as_bytes(), &allowed)
+                .total_redactions,
+            7
+        );
+        allowed.insert("openai_prod".to_string());
+        assert_eq!(
+            engine
+                .scan_outbound(payload.as_bytes(), &allowed)
+                .total_redactions,
+            0
+        );
     }
 }

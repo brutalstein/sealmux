@@ -1,0 +1,25 @@
+id: aws
+display_name: AWS Access Key
+kind: api_key
+default_handle: aws_personal
+docs_url: https://console.aws.amazon.com/iam/
+allowed_domains:
+  - "*.amazonaws.com"
+env_var_names:
+  - AWS_
+keywords:
+  - aws
+  - amazon
+  - s3
+  - iam
+  - ec2
+  - bedrock
+key_patterns:
+  - regex: "^AKIA[0-9A-Z]{16}$"
+    confidence: high
+    description: AWS Access Key ID (AKIA*) — pair with AWS Secret Access Key for SigV4 requests
+  - regex: "^ASIA[0-9A-Z]{16}$"
+    confidence: medium
+    description: AWS temporary STS Access Key ID (ASIA*)
+inject:
+  - "header:Authorization: Bearer {secret}"
