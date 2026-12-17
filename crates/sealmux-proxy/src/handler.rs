@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -9,7 +9,7 @@ use http::header::{
     TRANSFER_ENCODING,
 };
 use http::{Method, Request, Response, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hudsucker::{
     Body, HttpContext, HttpHandler, RequestOrResponse, decode_request, decode_response,
 };
@@ -24,6 +24,35 @@ use secrecy::SecretString;
 use serde_json::json;
 
 const AGENT_TOKEN_HEADER: &str = "x-sealmux-agent-token";
+
+/// Maximum HTTP request/response payload size buffered by the MITM egress proxy (16 MiB).
+pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Failure mode when reading a bounded HTTP body.
+#[derive(Debug)]
+pub enum BodyCollectError {
+    /// Body exceeded the configured maximum byte cap.
+    TooLarge(usize),
+    /// Underlying HTTP stream read error.
+    Read(String),
+}
+
+/// Collect a `hudsucker::Body` up to `max_bytes`, failing cleanly without unbounded allocation.
+pub async fn collect_body_limited(
+    body: Body,
+    max_bytes: usize,
+) -> std::result::Result<Bytes, BodyCollectError> {
+    match Limited::new(body, max_bytes).collect().await {
+        Ok(c) => Ok(c.to_bytes()),
+        Err(err) => {
+            if err.downcast_ref::<LengthLimitError>().is_some() {
+                Err(BodyCollectError::TooLarge(max_bytes))
+            } else {
+                Err(BodyCollectError::Read(err.to_string()))
+            }
+        }
+    }
+}
 
 /// Shared runtime state backing the MITM egress proxy.
 pub struct ProxyState {
@@ -425,9 +454,29 @@ impl HttpHandler for SealMuxProxyHandler {
         let req_token = extract_token_from_headers(&parts.headers);
         strip_proxy_auth_headers(&mut parts.headers);
 
-        let collected = match body.collect().await {
-            Ok(c) => c.to_bytes(),
-            Err(e) => {
+        let collected = match collect_body_limited(body, MAX_BODY_BYTES).await {
+            Ok(b) => b,
+            Err(BodyCollectError::TooLarge(limit)) => {
+                let reason = format!(
+                    "request body exceeded maximum allowed proxy buffer size ({limit} bytes)"
+                );
+                self.record_audit(
+                    "proxy",
+                    "proxy_request_too_large",
+                    None,
+                    self.connect_authority.clone(),
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Self::json_error_response(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "sealmux_request_too_large",
+                    None,
+                    &reason,
+                )
+                .into();
+            }
+            Err(BodyCollectError::Read(e)) => {
                 return Self::json_error_response(
                     StatusCode::BAD_REQUEST,
                     "sealmux_body_read_error",
@@ -493,15 +542,41 @@ impl HttpHandler for SealMuxProxyHandler {
                 .dlp
                 .scan_outbound(full_url.as_bytes(), &empty_allowed);
             let body_dlp = self.state.dlp.scan_outbound(&collected, &empty_allowed);
-            if url_dlp.was_scrubbed() || body_dlp.was_scrubbed() {
+            let mut hdr_leak_handle: Option<String> = None;
+            let mut hdr_leak_name: Option<String> = None;
+            for (hname, hval) in &parts.headers {
+                let name_dlp = self
+                    .state
+                    .dlp
+                    .scan_outbound(hname.as_str().as_bytes(), &empty_allowed);
+                let val_dlp = self
+                    .state
+                    .dlp
+                    .scan_outbound(hval.as_bytes(), &empty_allowed);
+                if name_dlp.was_scrubbed() || val_dlp.was_scrubbed() {
+                    hdr_leak_handle = name_dlp
+                        .handles
+                        .keys()
+                        .chain(val_dlp.handles.keys())
+                        .next()
+                        .cloned();
+                    hdr_leak_name = Some(hname.as_str().to_string());
+                    break;
+                }
+            }
+            if url_dlp.was_scrubbed() || body_dlp.was_scrubbed() || hdr_leak_name.is_some() {
                 let leak_handle = url_dlp
                     .handles
                     .keys()
                     .chain(body_dlp.handles.keys())
                     .next()
-                    .cloned();
-                let reason =
-                    "outbound DLP blocked raw/encoded secret material in URL or body".to_string();
+                    .cloned()
+                    .or(hdr_leak_handle);
+                let reason = if let Some(hdr) = hdr_leak_name {
+                    format!("outbound DLP blocked raw/encoded secret material in header '{hdr}'")
+                } else {
+                    "outbound DLP blocked raw/encoded secret material in URL or body".to_string()
+                };
                 self.record_audit(
                     "proxy",
                     "proxy_passthrough",
@@ -641,6 +716,7 @@ impl HttpHandler for SealMuxProxyHandler {
 
         let mut allowed_url_handles = HashSet::new();
         let mut allowed_body_handles = HashSet::new();
+        let mut allowed_header_handles: HashMap<String, HashSet<String>> = HashMap::new();
         for (loc, pref) in &located_refs {
             if let Some(cred) = resolved_creds.get(&pref.handle) {
                 let provider_spec = cred
@@ -678,7 +754,13 @@ impl HttpHandler for SealMuxProxyHandler {
                     PlaceholderLocation::Body => {
                         allowed_body_handles.insert(pref.handle.clone());
                     }
-                    PlaceholderLocation::Header { .. } | PlaceholderLocation::UrlPath => {}
+                    PlaceholderLocation::Header { name } => {
+                        allowed_header_handles
+                            .entry(name.to_ascii_lowercase())
+                            .or_default()
+                            .insert(pref.handle.clone());
+                    }
+                    PlaceholderLocation::UrlPath => {}
                 }
             }
         }
@@ -724,13 +806,24 @@ impl HttpHandler for SealMuxProxyHandler {
             }
         }
 
-        // Substitute header values
-        for (name, val) in &header_entries {
-            if !extract_placeholders(val).is_empty() {
-                match substitute_placeholders(val, resolve_fn) {
+        // Rebuild request headers losslessly with `append` so multi-value headers are preserved
+        let old_req_headers = std::mem::take(&mut parts.headers);
+        let mut new_req_headers = http::HeaderMap::with_capacity(old_req_headers.len());
+        let mut current_req_hdr: Option<HeaderName> = None;
+        for (opt_name, raw_val) in old_req_headers {
+            if let Some(name) = opt_name {
+                current_req_hdr = Some(name);
+            }
+            let Some(ref name) = current_req_hdr else {
+                continue;
+            };
+            if let Ok(val_str) = raw_val.to_str()
+                && !extract_placeholders(val_str).is_empty()
+            {
+                match substitute_placeholders(val_str, resolve_fn) {
                     Ok(replaced) => {
                         if let Ok(hv) = HeaderValue::from_str(replaced.as_str()) {
-                            parts.headers.insert(name, hv);
+                            new_req_headers.append(name.clone(), hv);
                         } else {
                             return Self::json_error_response(
                                 StatusCode::BAD_REQUEST,
@@ -751,8 +844,11 @@ impl HttpHandler for SealMuxProxyHandler {
                         .into();
                     }
                 }
+            } else {
+                new_req_headers.append(name.clone(), raw_val);
             }
         }
+        parts.headers = new_req_headers;
 
         // Substitute UTF-8 body
         let out_bytes: Bytes = if let Some(body_str) = utf8_body {
@@ -777,6 +873,7 @@ impl HttpHandler for SealMuxProxyHandler {
         };
 
         let final_url_after_sub = build_effective_url(&parts, self.connect_authority.as_deref());
+        let empty_allowed = HashSet::new();
         let url_out_dlp = self
             .state
             .dlp
@@ -785,14 +882,44 @@ impl HttpHandler for SealMuxProxyHandler {
             .state
             .dlp
             .scan_outbound(&out_bytes, &allowed_body_handles);
-        if url_out_dlp.was_scrubbed() || body_out_dlp.was_scrubbed() {
+        let mut hdr_leak_handle: Option<String> = None;
+        let mut hdr_leak_name: Option<String> = None;
+        for (hname, hval) in &parts.headers {
+            let name_dlp = self
+                .state
+                .dlp
+                .scan_outbound(hname.as_str().as_bytes(), &empty_allowed);
+            let allowed_for_hdr = allowed_header_handles
+                .get(hname.as_str())
+                .unwrap_or(&empty_allowed);
+            let val_dlp = self
+                .state
+                .dlp
+                .scan_outbound(hval.as_bytes(), allowed_for_hdr);
+            if name_dlp.was_scrubbed() || val_dlp.was_scrubbed() {
+                hdr_leak_handle = name_dlp
+                    .handles
+                    .keys()
+                    .chain(val_dlp.handles.keys())
+                    .next()
+                    .cloned();
+                hdr_leak_name = Some(hname.as_str().to_string());
+                break;
+            }
+        }
+        if url_out_dlp.was_scrubbed() || body_out_dlp.was_scrubbed() || hdr_leak_name.is_some() {
             let leak_handle = url_out_dlp
                 .handles
                 .keys()
                 .chain(body_out_dlp.handles.keys())
                 .next()
-                .cloned();
-            let reason = "outbound DLP blocked secret material in URL or request body".to_string();
+                .cloned()
+                .or(hdr_leak_handle);
+            let reason = if let Some(hdr) = hdr_leak_name {
+                format!("outbound DLP blocked secret material in request header '{hdr}'")
+            } else {
+                "outbound DLP blocked secret material in URL or request body".to_string()
+            };
             self.record_audit(
                 &agent.record.agent_name,
                 "proxy_inject",
@@ -836,9 +963,28 @@ impl HttpHandler for SealMuxProxyHandler {
         };
 
         let (mut parts, body) = res.into_parts();
-        let collected = match body.collect().await {
-            Ok(c) => c.to_bytes(),
-            Err(_) => Bytes::new(),
+        let collected = match collect_body_limited(body, MAX_BODY_BYTES).await {
+            Ok(b) => b,
+            Err(BodyCollectError::TooLarge(limit)) => {
+                let reason = format!(
+                    "upstream response body exceeded maximum allowed proxy buffer size ({limit} bytes)"
+                );
+                self.record_audit(
+                    "proxy",
+                    "proxy_response_too_large",
+                    None,
+                    self.connect_authority.clone(),
+                    AuditDecision::Error,
+                    &reason,
+                );
+                return Self::json_error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "sealmux_response_too_large",
+                    None,
+                    &reason,
+                );
+            }
+            Err(BodyCollectError::Read(_)) => Bytes::new(),
         };
 
         let mut total_report = sealmux_policy::ScrubReport::default();

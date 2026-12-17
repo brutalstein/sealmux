@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use globset::{Glob, GlobSetBuilder};
 use sealmux_core::crypto::sha256_hex;
@@ -126,6 +126,9 @@ pub struct AgentRateLimiter {
     buckets: Arc<Mutex<HashMap<String, Bucket>>>,
 }
 
+const RATE_LIMITER_PRUNE_THRESHOLD: usize = 1024;
+const RATE_LIMITER_STALE_TTL: Duration = Duration::from_secs(600);
+
 impl AgentRateLimiter {
     /// Create a fresh rate limiter.
     pub fn new() -> Self {
@@ -134,21 +137,40 @@ impl AgentRateLimiter {
 
     /// Consume 1 request slot for `token_id` at `rpm` requests/minute.
     pub fn check_and_consume(&self, token_id: &str, agent_name: &str, rpm: u32) -> Result<()> {
+        self.check_and_consume_at(token_id, agent_name, rpm, Instant::now())
+    }
+
+    fn check_and_consume_at(
+        &self,
+        token_id: &str,
+        agent_name: &str,
+        rpm: u32,
+        now: Instant,
+    ) -> Result<()> {
         let cap = f64::from(rpm.max(1));
         let refill_per_sec = cap / 60.0;
-        let now = Instant::now();
 
         let mut guard = self
             .buckets
             .lock()
             .map_err(|_| PolicyError::Unauthorized("rate limiter mutex poisoned".to_string()))?;
 
+        if guard.len() > RATE_LIMITER_PRUNE_THRESHOLD {
+            guard.retain(|_, b| {
+                now.checked_duration_since(b.last_refill)
+                    .is_none_or(|age| age <= RATE_LIMITER_STALE_TTL)
+            });
+        }
+
         let entry = guard.entry(token_id.to_string()).or_insert_with(|| Bucket {
             tokens: cap,
             last_refill: now,
         });
 
-        let elapsed = now.duration_since(entry.last_refill).as_secs_f64();
+        let elapsed = now
+            .checked_duration_since(entry.last_refill)
+            .unwrap_or_default()
+            .as_secs_f64();
         entry.tokens = (entry.tokens + elapsed * refill_per_sec).min(cap);
         entry.last_refill = now;
 
@@ -248,5 +270,26 @@ mod tests {
             authenticate_agent_token(&vault, &limiter, &token_str),
             Err(PolicyError::Forbidden(_))
         ));
+    }
+
+    #[test]
+    fn rate_limiter_prunes_stale_buckets_above_threshold() {
+        let limiter = AgentRateLimiter::new();
+        let base = Instant::now();
+        for i in 0..1050 {
+            limiter
+                .check_and_consume_at(&format!("ephemeral-{i}"), "runner", 60, base)
+                .unwrap();
+        }
+        assert_eq!(limiter.buckets.lock().unwrap().len(), 1050);
+
+        // Advance > 10 minutes: stale buckets must be evicted on the next call.
+        let later = base + Duration::from_secs(601);
+        limiter
+            .check_and_consume_at("fresh-token", "runner", 60, later)
+            .unwrap();
+        let remaining = limiter.buckets.lock().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining.contains_key("fresh-token"));
     }
 }

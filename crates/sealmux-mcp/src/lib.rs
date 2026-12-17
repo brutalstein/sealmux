@@ -8,4 +8,7 @@ pub mod server;
 pub use error::{McpServerError, Result};
 pub use http::{McpHttpAuthState, build_mcp_http_router};
 pub use security::validate_loopback_host_and_origin;
-pub use server::{McpAppContext, SealMuxMcpServer, run_stdio_server, serve_mcp_io};
+pub use server::{
+    MAX_BODY_BYTES, McpAppContext, SealMuxMcpServer, read_bounded_reqwest_text, run_stdio_server,
+    serve_mcp_io,
+};

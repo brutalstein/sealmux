@@ -18,5 +18,5 @@ SealMux guarantees **zero plaintext secret exposure**: you will never see, recei
    - Poll `smx_request_status` with `request_id` until `status == "fulfilled"`, which returns only `{ status: "fulfilled", handle: "<final_handle>" }`.
 
 4. **Execute requests cleanly:**
-   - Pass `{{smx:<handle>}}` in provider-declared HTTP headers via `smx_http_request` (or use `smx_oauth_request`, `smx_mail_*`, `smx_totp_code`, `smx_browser_action`).
+   - Pass `{{smx:<handle>}}` in provider-declared HTTP headers via `smx_http_request` (or use `smx_oauth_request`, `smx_mail_*`, `smx_browser_action`).
    - Placeholders default to HTTP headers only; placing secrets in URL paths or request bodies is blocked unless explicitly enabled on that credential.

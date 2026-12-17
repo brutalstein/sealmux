@@ -29,6 +29,7 @@
 - `sealmux mcp stdio` isolates `stdout` exclusively to JSON-RPC frames (`tracing_subscriber` writes strictly to `stderr`).
 - `sidecar-browser` never receives secrets in `argv` or environment variables; usernames, passwords, TOTP codes, and mail OTPs flow strictly on demand via `need`/`provide` IPC frames over private `stdin`/`stdout` pipes.
 - Agent config file patching validates syntax before touching disk, saves one-time `.sealmux.bak` backups, and swaps files atomically via `NamedTempFile::persist`.
+- **Windows 11 Clipboard History (`Win+V`) note:** When using `--from-clipboard`, SealMux clears the active OS clipboard immediately after reading, but Windows 11 Clipboard History (if enabled by the user) may still retain prior clipboard entries. Prefer interactive hidden prompt (`sealmux add`) or `--from-stdin` when Windows Clipboard History or cloud clipboard sync is enabled.
 
 ## DLP Scope & Known Non-Goals
 

@@ -41,6 +41,37 @@ const GENERATED_CLI_SCHEMA_JSON: &str = include_str!("generated_cli_schema.json"
 const MAX_CREDENTIAL_REQUESTS_PER_WINDOW: usize = 10;
 const CREDENTIAL_REQUEST_WINDOW_SECS: i64 = 900;
 
+/// Maximum HTTP response payload size buffered by MCP outbound HTTP tools (16 MiB).
+pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Read a `reqwest::Response` body in chunks up to `max_bytes` to prevent unbounded OOM buffering.
+pub async fn read_bounded_reqwest_text(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> std::result::Result<String, String> {
+    if let Some(len) = resp.content_length()
+        && len > max_bytes as u64
+    {
+        return Err(format!(
+            "upstream response body ({len} bytes) exceeds maximum allowed size ({max_bytes} bytes)"
+        ));
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("failed reading upstream response body: {}", e.without_url()))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!(
+                "upstream response body exceeded maximum allowed size ({max_bytes} bytes)"
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
 use crate::error::McpServerError;
 
 /// Shared services backing [`SealMuxMcpServer`].
@@ -438,6 +469,27 @@ impl SealMuxMcpServer {
         });
     }
 
+    fn scrub_error_text(&self, raw: &str) -> String {
+        self.ctx.dlp.scrub_text(raw).0
+    }
+
+    fn scrubbed_tool_error_text(&self, raw: &str) -> CallToolResult {
+        CallToolResult::error(vec![ContentBlock::text(self.scrub_error_text(raw))])
+    }
+
+    fn scrubbed_tool_error(&self, val: Value) -> CallToolResult {
+        let serialized = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
+        CallToolResult::error(vec![ContentBlock::text(self.scrub_error_text(&serialized))])
+    }
+
+    fn scrubbed_internal_error(&self, raw: &str) -> ErrorData {
+        ErrorData::internal_error(self.scrub_error_text(raw), None)
+    }
+
+    fn scrubbed_invalid_params(&self, raw: &str) -> ErrorData {
+        ErrorData::invalid_params(self.scrub_error_text(raw), None)
+    }
+
     fn scrubbed_json_result(&self, val: serde_json::Value) -> CallToolResult {
         let serialized = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
         let (scrubbed, _) = self.ctx.dlp.scrub_text(&serialized);
@@ -628,6 +680,7 @@ impl SealMuxMcpServer {
 
         let mut allowed_url_handles = HashSet::new();
         let mut allowed_body_handles = HashSet::new();
+        let mut allowed_header_handles: HashMap<String, HashSet<String>> = HashMap::new();
         for (loc, pref) in &located_refs {
             if let Some(cred) = resolved.get(&pref.handle) {
                 let provider_spec = cred
@@ -650,10 +703,11 @@ impl SealMuxMcpServer {
                         AuditDecision::Deny,
                         &reason,
                     );
-                    return Ok(CallToolResult::error(vec![ContentBlock::text(
-                        json!({ "error": "sealmux_policy_denied", "handle": pref.handle, "reason": reason })
-                            .to_string(),
-                    )]));
+                    return Ok(self.scrubbed_tool_error(json!({
+                        "error": "sealmux_policy_denied",
+                        "handle": pref.handle,
+                        "reason": reason,
+                    })));
                 }
                 match loc {
                     PlaceholderLocation::Query { .. } => {
@@ -662,7 +716,13 @@ impl SealMuxMcpServer {
                     PlaceholderLocation::Body => {
                         allowed_body_handles.insert(pref.handle.clone());
                     }
-                    PlaceholderLocation::Header { .. } | PlaceholderLocation::UrlPath => {}
+                    PlaceholderLocation::Header { name } => {
+                        allowed_header_handles
+                            .entry(name.to_ascii_lowercase())
+                            .or_default()
+                            .insert(pref.handle.clone());
+                    }
+                    PlaceholderLocation::UrlPath => {}
                 }
             }
         }
@@ -681,11 +741,10 @@ impl SealMuxMcpServer {
             };
 
         let final_url = substitute_placeholders(&params.url, resolve_fn)
-            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+            .map_err(|e| self.scrubbed_invalid_params(&e.to_string()))?;
 
-        let final_parsed = url::Url::parse(final_url.as_str()).map_err(|e| {
-            ErrorData::invalid_params(format!("invalid substituted URL: {e}"), None)
-        })?;
+        let final_parsed = url::Url::parse(final_url.as_str())
+            .map_err(|e| self.scrubbed_invalid_params(&format!("invalid substituted URL: {e}")))?;
         let final_host = final_parsed
             .host_str()
             .and_then(|h| sealmux_policy::normalize_host(h).ok());
@@ -751,15 +810,61 @@ impl SealMuxMcpServer {
             req_builder = req_builder.timeout(Duration::from_millis(ms.clamp(100, 120_000)));
         }
 
+        let empty_allowed = HashSet::new();
         for (k, v) in &params.headers {
+            let name_dlp = self.ctx.dlp.scan_outbound(k.as_bytes(), &empty_allowed);
+            if name_dlp.was_scrubbed() {
+                let reason = format!(
+                    "outbound DLP blocked secret material in header name for handle(s) {:?}",
+                    name_dlp.handles.keys().collect::<Vec<_>>()
+                );
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_http_request",
+                    name_dlp.handles.keys().next().cloned(),
+                    target_host,
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Ok(self.scrubbed_tool_error(json!({
+                    "error": "sealmux_outbound_dlp_blocked",
+                    "reason": reason,
+                })));
+            }
             let substituted = substitute_placeholders(v, resolve_fn)
-                .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+                .map_err(|e| self.scrubbed_invalid_params(&e.to_string()))?;
+            let allowed_for_hdr = allowed_header_handles
+                .get(&k.to_ascii_lowercase())
+                .unwrap_or(&empty_allowed);
+            let hdr_dlp = self
+                .ctx
+                .dlp
+                .scan_outbound(substituted.as_bytes(), allowed_for_hdr);
+            if hdr_dlp.was_scrubbed() {
+                let reason = format!(
+                    "outbound DLP blocked secret material in header '{}' for handle(s) {:?}",
+                    k,
+                    hdr_dlp.handles.keys().collect::<Vec<_>>()
+                );
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_http_request",
+                    hdr_dlp.handles.keys().next().cloned(),
+                    target_host,
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Ok(self.scrubbed_tool_error(json!({
+                    "error": "sealmux_outbound_dlp_blocked",
+                    "reason": reason,
+                })));
+            }
             req_builder = req_builder.header(k.as_str(), substituted.as_str());
         }
 
         if let Some(ref b) = params.body {
             let substituted = substitute_placeholders(b, resolve_fn)
-                .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+                .map_err(|e| self.scrubbed_invalid_params(&e.to_string()))?;
             let body_out_dlp = self
                 .ctx
                 .dlp
@@ -777,16 +882,16 @@ impl SealMuxMcpServer {
                     AuditDecision::Deny,
                     &reason,
                 );
-                return Ok(CallToolResult::error(vec![ContentBlock::text(
-                    json!({ "error": "sealmux_outbound_dlp_blocked", "reason": reason })
-                        .to_string(),
-                )]));
+                return Ok(self.scrubbed_tool_error(json!({
+                    "error": "sealmux_outbound_dlp_blocked",
+                    "reason": reason,
+                })));
             }
             req_builder = req_builder.body(substituted.to_string());
         }
 
         let resp = req_builder.send().await.map_err(|e| {
-            ErrorData::internal_error(format!("upstream request failed: {e}"), None)
+            self.scrubbed_internal_error(&format!("upstream request failed: {}", e.without_url()))
         })?;
 
         let status = resp.status().as_u16();
@@ -800,7 +905,23 @@ impl SealMuxMcpServer {
             resp_headers.insert(k.to_string(), val_str);
         }
 
-        let body_text = resp.text().await.unwrap_or_default();
+        let body_text = match read_bounded_reqwest_text(resp, MAX_BODY_BYTES).await {
+            Ok(text) => text,
+            Err(reason) => {
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_http_request",
+                    unique_handles.iter().next().cloned(),
+                    target_host,
+                    AuditDecision::Error,
+                    &reason,
+                );
+                return Ok(self.scrubbed_tool_error(json!({
+                    "error": "sealmux_response_too_large",
+                    "reason": reason,
+                })));
+            }
+        };
         let (scrubbed_body, body_rep) = self.ctx.dlp.scrub_text(&body_text);
         total_scrub_report.merge(body_rep);
 
@@ -907,6 +1028,114 @@ impl SealMuxMcpServer {
             }
         }
 
+        let empty_allowed = HashSet::new();
+        let mut has_placeholder = !extract_placeholders(&params.url).is_empty();
+        if !has_placeholder {
+            for (k, v) in &params.headers {
+                if !extract_placeholders(k).is_empty() || !extract_placeholders(v).is_empty() {
+                    has_placeholder = true;
+                    break;
+                }
+            }
+        }
+        if !has_placeholder
+            && let Some(ref b) = params.body
+            && !extract_placeholders(b).is_empty()
+        {
+            has_placeholder = true;
+        }
+        if has_placeholder {
+            let reason = "placeholder tokens are not permitted inside smx_oauth_request URL, headers, or body".to_string();
+            self.audit(
+                &agent.record.agent_name,
+                "smx_oauth_request",
+                Some(params.handle.clone()),
+                Some(target.normalized_host),
+                AuditDecision::Deny,
+                &reason,
+            );
+            return Ok(self.scrubbed_tool_error(json!({
+                "error": "sealmux_outbound_dlp_blocked",
+                "handle": params.handle,
+                "reason": reason,
+            })));
+        }
+
+        let url_dlp = self
+            .ctx
+            .dlp
+            .scan_outbound(params.url.as_bytes(), &empty_allowed);
+        if url_dlp.was_scrubbed() {
+            let reason = format!(
+                "outbound DLP blocked secret material in OAuth request URL for handle(s) {:?}",
+                url_dlp.handles.keys().collect::<Vec<_>>()
+            );
+            self.audit(
+                &agent.record.agent_name,
+                "smx_oauth_request",
+                url_dlp.handles.keys().next().cloned(),
+                Some(target.normalized_host),
+                AuditDecision::Deny,
+                &reason,
+            );
+            return Ok(self.scrubbed_tool_error(json!({
+                "error": "sealmux_outbound_dlp_blocked",
+                "handle": params.handle,
+                "reason": reason,
+            })));
+        }
+
+        for (k, v) in &params.headers {
+            let k_dlp = self.ctx.dlp.scan_outbound(k.as_bytes(), &empty_allowed);
+            let v_dlp = self.ctx.dlp.scan_outbound(v.as_bytes(), &empty_allowed);
+            if k_dlp.was_scrubbed() || v_dlp.was_scrubbed() {
+                let leak_handle = k_dlp
+                    .handles
+                    .keys()
+                    .chain(v_dlp.handles.keys())
+                    .next()
+                    .cloned();
+                let reason =
+                    format!("outbound DLP blocked secret material in OAuth request header '{k}'");
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_oauth_request",
+                    leak_handle,
+                    Some(target.normalized_host),
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Ok(self.scrubbed_tool_error(json!({
+                    "error": "sealmux_outbound_dlp_blocked",
+                    "handle": params.handle,
+                    "reason": reason,
+                })));
+            }
+        }
+
+        if let Some(ref b) = params.body {
+            let body_dlp = self.ctx.dlp.scan_outbound(b.as_bytes(), &empty_allowed);
+            if body_dlp.was_scrubbed() {
+                let reason = format!(
+                    "outbound DLP blocked secret material in OAuth request body for handle(s) {:?}",
+                    body_dlp.handles.keys().collect::<Vec<_>>()
+                );
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_oauth_request",
+                    body_dlp.handles.keys().next().cloned(),
+                    Some(target.normalized_host),
+                    AuditDecision::Deny,
+                    &reason,
+                );
+                return Ok(self.scrubbed_tool_error(json!({
+                    "error": "sealmux_outbound_dlp_blocked",
+                    "handle": params.handle,
+                    "reason": reason,
+                })));
+            }
+        }
+
         let access_token = match self
             .ctx
             .oauth
@@ -915,10 +1144,11 @@ impl SealMuxMcpServer {
         {
             Ok(t) => t,
             Err(e) => {
-                return Ok(CallToolResult::error(vec![ContentBlock::text(
-                    json!({ "error": "oauth_refresh_failed", "handle": params.handle, "reason": e.to_string() })
-                        .to_string(),
-                )]));
+                return Ok(self.scrubbed_tool_error(json!({
+                    "error": "oauth_refresh_failed",
+                    "handle": params.handle,
+                    "reason": e.to_string(),
+                })));
             }
         };
 
@@ -941,7 +1171,7 @@ impl SealMuxMcpServer {
         }
 
         let resp = builder.send().await.map_err(|e| {
-            ErrorData::internal_error(format!("upstream request failed: {e}"), None)
+            self.scrubbed_internal_error(&format!("upstream request failed: {}", e.without_url()))
         })?;
 
         let status = resp.status().as_u16();
@@ -953,7 +1183,24 @@ impl SealMuxMcpServer {
             let val_str = String::from_utf8_lossy(&scrubbed_bytes).into_owned();
             resp_headers.insert(k.to_string(), val_str);
         }
-        let raw_body = resp.text().await.unwrap_or_default();
+        let raw_body = match read_bounded_reqwest_text(resp, MAX_BODY_BYTES).await {
+            Ok(text) => text,
+            Err(reason) => {
+                self.audit(
+                    &agent.record.agent_name,
+                    "smx_oauth_request",
+                    Some(params.handle.clone()),
+                    Some(target.normalized_host),
+                    AuditDecision::Error,
+                    &reason,
+                );
+                return Ok(self.scrubbed_tool_error(json!({
+                    "error": "sealmux_response_too_large",
+                    "handle": params.handle,
+                    "reason": reason,
+                })));
+            }
+        };
         let (scrubbed_body, body_rep) = self.ctx.dlp.scrub_text(&raw_body);
         total_scrub.merge(body_rep);
 
@@ -1001,9 +1248,7 @@ impl SealMuxMcpServer {
             .await
         {
             Ok(messages) => Ok(self.scrubbed_json_result(json!({ "messages": messages }))),
-            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                e.to_string(),
-            )])),
+            Err(e) => Ok(self.scrubbed_tool_error_text(&e.to_string())),
         }
     }
 
@@ -1029,9 +1274,7 @@ impl SealMuxMcpServer {
             .await
         {
             Ok(msg) => Ok(self.scrubbed_json_result(serde_json::to_value(msg).unwrap_or_default())),
-            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                e.to_string(),
-            )])),
+            Err(e) => Ok(self.scrubbed_tool_error_text(&e.to_string())),
         }
     }
 
@@ -1058,9 +1301,7 @@ impl SealMuxMcpServer {
             .await
         {
             Ok(()) => Ok(CallToolResult::structured(json!({ "sent": true }))),
-            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                e.to_string(),
-            )])),
+            Err(e) => Ok(self.scrubbed_tool_error_text(&e.to_string())),
         }
     }
 
@@ -1087,9 +1328,7 @@ impl SealMuxMcpServer {
             .await
         {
             Ok(res) => Ok(self.scrubbed_json_result(serde_json::to_value(res).unwrap_or_default())),
-            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                e.to_string(),
-            )])),
+            Err(e) => Ok(self.scrubbed_tool_error_text(&e.to_string())),
         }
     }
 
@@ -1123,9 +1362,7 @@ impl SealMuxMcpServer {
             Ok(outcome) => {
                 Ok(self.scrubbed_json_result(serde_json::to_value(outcome).unwrap_or_default()))
             }
-            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                e.to_string(),
-            )])),
+            Err(e) => Ok(self.scrubbed_tool_error_text(&e.to_string())),
         }
     }
 
@@ -1427,17 +1664,21 @@ impl SealMuxMcpServer {
         Parameters(_params): Parameters<DiagnoseParams>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
         let agent = self.authorize_tool(&req_ctx, "smx_diagnose", None)?;
-        let creds = self
+        let creds: Vec<_> = self
             .ctx
             .vault
             .list_credentials()
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+            .map_err(|e| self.scrubbed_internal_error(&e.to_string()))?
+            .into_iter()
+            .filter(|c| agent.allows_handle(&c.handle).is_ok())
+            .collect();
         let sessions: HashMap<String, sealmux_core::SessionRecord> = self
             .ctx
             .vault
             .list_sessions()
             .unwrap_or_default()
             .into_iter()
+            .filter(|(handle, _, _)| agent.allows_handle(handle).is_ok())
             .map(|(_, _, s)| (s.credential_id.clone(), s))
             .collect();
 
@@ -1471,18 +1712,6 @@ impl SealMuxMcpServer {
             ConnectorRegistry::new().discover_all(&discovery_ctx, Some(self.ctx.vault.as_ref()));
         let agents_detected = agent_statuses.iter().filter(|a| a.detected).count();
         let agents_connected = agent_statuses.iter().filter(|a| a.connected).count();
-        let agents_redacted: Vec<Value> = agent_statuses
-            .iter()
-            .map(|a| {
-                json!({
-                    "name": a.name,
-                    "display_name": a.display_name,
-                    "detected": a.detected,
-                    "connected": a.connected,
-                    "transport": a.transport,
-                })
-            })
-            .collect();
 
         let vault_integrity_ok = self.ctx.vault.check_integrity().unwrap_or(false);
         let audit_chain_valid = self
@@ -1505,7 +1734,6 @@ impl SealMuxMcpServer {
                 "total": agent_statuses.len(),
                 "detected": agents_detected,
                 "connected": agents_connected,
-                "items": agents_redacted,
             },
             "sidecar_available": sidecar_available,
             "audit_chain_valid": audit_chain_valid,

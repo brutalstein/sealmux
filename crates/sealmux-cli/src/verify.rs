@@ -16,6 +16,9 @@ use secrecy::zeroize::Zeroizing;
 use serde::Serialize;
 use serde_json::Value;
 
+/// Maximum HTTP response payload size buffered during credential verification (2 MiB).
+pub const MAX_VERIFY_BODY_BYTES: usize = 2 * 1024 * 1024;
+
 /// Non-secret outcome returned by verifying a credential handle or inline candidate secret.
 #[derive(Debug, Clone, Serialize)]
 pub struct VerifyOutcome {
@@ -289,7 +292,7 @@ pub async fn verify_secret_against_provider(
     let resp = match req.send().await {
         Ok(r) => r,
         Err(err) => {
-            let reason = format!("verify_network_error: {err}");
+            let reason = format!("verify_network_error: {}", err.without_url());
             let _ = vault.append_audit(NewAuditEvent {
                 agent_name: actor.to_string(),
                 action: "credential_verify".to_string(),
@@ -341,7 +344,19 @@ pub async fn verify_secret_against_provider(
         });
     }
 
-    let raw_bytes = resp.bytes().await.unwrap_or_default();
+    let mut resp = resp;
+    let mut raw_bytes = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let remaining = MAX_VERIFY_BODY_BYTES.saturating_sub(raw_bytes.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        raw_bytes.extend_from_slice(&chunk[..take]);
+        if raw_bytes.len() >= MAX_VERIFY_BODY_BYTES {
+            break;
+        }
+    }
     let raw_text = String::from_utf8_lossy(&raw_bytes);
     let candidate_dlp = DlpEngine::new();
     candidate_dlp.rebuild(&[(

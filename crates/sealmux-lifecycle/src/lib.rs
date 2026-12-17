@@ -13,7 +13,8 @@ pub use browser::{
 pub use error::{LifecycleError, Result};
 pub use mail::{
     MailBackend, MailEngine, MailMessage, MailSummary, MockMailBackend, NativeImapSmtpBackend,
-    OtpExtractionResult, extract_otp_and_link, strip_html,
+    OtpExtractionResult, extract_otp_and_link, sanitize_imap_search_query, strip_html,
+    validate_imap_folder, validate_imap_uid,
 };
 pub use oauth::{
     DeviceCodeResponse, LoopbackCallbackServer, OAuthRecipe, OAuthRecipeRegistry, OAuthRefresher,

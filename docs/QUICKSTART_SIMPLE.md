@@ -66,6 +66,8 @@ Or copy a key to your clipboard and run:
 sealmux add --from-clipboard
 ```
 
+*(Windows 11 tip: if you have Clipboard History (`Win+V`) or cloud clipboard sync enabled, Windows may keep a copy even after SealMux clears the active clipboard — prefer interactive hidden paste via `sealmux add` in that case.)*
+
 SealMux hides your typing, recognizes the provider automatically (OpenAI, Anthropic, GitHub, Google, Stripe, Slack, Linear, Notion, and more), suggests a safe handle like `github_personal` and allowed domain (`api.github.com`), and offers to verify that the key works before saving.
 
 Want a direct shortcut when you already know the service?

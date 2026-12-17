@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use async_trait::async_trait;
@@ -12,7 +12,7 @@ use sealmux_core::{
     ApprovalTier, AuditDecision, CredentialPayload, DecryptedCredential, NewAuditEvent,
     VaultRepository, now_rfc3339,
 };
-use sealmux_policy::{DlpEngine, DlpScrubber};
+use sealmux_policy::{DlpEngine, DlpScrubber, extract_placeholders};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tokio::net::TcpStream;
@@ -34,6 +34,74 @@ static VERIFY_LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"https?://[^\s<>"'\)]*(?:verify|confirm|auth|magic|token|login|otp)[^\s<>"'\)]*"#)
         .expect("valid verify link regex")
 });
+
+/// Validate an IMAP mailbox folder name to prevent command injection or wildcard traversal.
+pub fn validate_imap_folder(folder: &str) -> Result<String> {
+    let trimmed = folder.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return Err(LifecycleError::PolicyDenied(
+            "invalid IMAP folder: must be 1..=256 characters".to_string(),
+        ));
+    }
+    if trimmed
+        .chars()
+        .any(|c| (c as u32) < 0x20 || c as u32 == 0x7F || c == '*' || c == '%')
+    {
+        return Err(LifecycleError::PolicyDenied(
+            "invalid IMAP folder: control characters and wildcards (*, %) are forbidden"
+                .to_string(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validate and escape an IMAP quoted search string, rejecting control characters and CR/LF.
+pub fn sanitize_imap_search_query(query: &str) -> Result<String> {
+    let trimmed = query.trim();
+    if trimmed.len() > 256 {
+        return Err(LifecycleError::PolicyDenied(
+            "invalid IMAP search query: exceeds 256 characters".to_string(),
+        ));
+    }
+    if trimmed
+        .chars()
+        .any(|c| (c as u32) < 0x20 || c as u32 == 0x7F)
+    {
+        return Err(LifecycleError::PolicyDenied(
+            "invalid IMAP search query: control characters (CR/LF/NUL) are forbidden".to_string(),
+        ));
+    }
+    let mut escaped = String::with_capacity(trimmed.len());
+    for ch in trimmed.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            other => escaped.push(other),
+        }
+    }
+    Ok(escaped)
+}
+
+/// Strictly validate an IMAP message UID as a positive 32-bit unsigned integer (rejects `1:*`, CR/LF).
+pub fn validate_imap_uid(uid: &str) -> Result<u32> {
+    let trimmed = uid.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(LifecycleError::PolicyDenied(
+            "invalid IMAP UID: must be a strictly numeric positive integer".to_string(),
+        ));
+    }
+    let parsed = trimmed.parse::<u32>().map_err(|_| {
+        LifecycleError::PolicyDenied(
+            "invalid IMAP UID: must be a strictly numeric positive u32".to_string(),
+        )
+    })?;
+    if parsed == 0 {
+        return Err(LifecycleError::PolicyDenied(
+            "invalid IMAP UID: must be greater than 0".to_string(),
+        ));
+    }
+    Ok(parsed)
+}
 
 /// Lightweight email summary returned by `smx_mail_list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,16 +301,16 @@ impl MailBackend for NativeImapSmtpBackend {
         query: Option<&str>,
         limit: usize,
     ) -> Result<Vec<MailSummary>> {
-        let mut session = self.connect_imap(cred, oauth_token).await?;
-        session
-            .select(folder)
-            .await
-            .map_err(|e| LifecycleError::Mail(format!("IMAP select '{folder}' failed: {e}")))?;
-
+        let valid_folder = validate_imap_folder(folder)?;
         let search_expr = match query.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(q) => format!("TEXT \"{}\"", q.replace('"', "")),
+            Some(q) => format!("TEXT \"{}\"", sanitize_imap_search_query(q)?),
             None => "ALL".to_string(),
         };
+        let mut session = self.connect_imap(cred, oauth_token).await?;
+        session.select(&valid_folder).await.map_err(|e| {
+            LifecycleError::Mail(format!("IMAP select '{valid_folder}' failed: {e}"))
+        })?;
+
         let uids_set = session
             .uid_search(&search_expr)
             .await
@@ -307,14 +375,15 @@ impl MailBackend for NativeImapSmtpBackend {
         folder: &str,
         uid: &str,
     ) -> Result<MailMessage> {
+        let valid_folder = validate_imap_folder(folder)?;
+        let valid_uid = validate_imap_uid(uid)?.to_string();
         let mut session = self.connect_imap(cred, oauth_token).await?;
-        session
-            .select(folder)
-            .await
-            .map_err(|e| LifecycleError::Mail(format!("IMAP select '{folder}' failed: {e}")))?;
+        session.select(&valid_folder).await.map_err(|e| {
+            LifecycleError::Mail(format!("IMAP select '{valid_folder}' failed: {e}"))
+        })?;
 
         let fetches_stream = session
-            .uid_fetch(uid, "RFC822")
+            .uid_fetch(&valid_uid, "RFC822")
             .await
             .map_err(|e| LifecycleError::Mail(format!("IMAP uid_fetch failed: {e}")))?;
         let fetches: Vec<_> = fetches_stream
@@ -647,7 +716,10 @@ impl MailEngine {
         limit: Option<usize>,
     ) -> Result<Vec<MailSummary>> {
         let (cred, oauth_token) = self.load_mail_cred_and_token(handle).await?;
-        let folder = folder.unwrap_or("INBOX");
+        let folder = validate_imap_folder(folder.unwrap_or("INBOX"))?;
+        if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
+            let _ = sanitize_imap_search_query(q)?;
+        }
         let limit = limit.unwrap_or(20);
         let raw_list = self
             .backend
@@ -655,7 +727,7 @@ impl MailEngine {
                 handle,
                 &cred,
                 oauth_token.as_deref().map(|s| s.as_str()),
-                folder,
+                &folder,
                 query,
                 limit,
             )
@@ -699,15 +771,16 @@ impl MailEngine {
         folder: Option<&str>,
     ) -> Result<MailMessage> {
         let (cred, oauth_token) = self.load_mail_cred_and_token(handle).await?;
-        let folder = folder.unwrap_or("INBOX");
+        let folder = validate_imap_folder(folder.unwrap_or("INBOX"))?;
+        let valid_uid = validate_imap_uid(uid)?.to_string();
         let mut msg = self
             .backend
             .read_message(
                 handle,
                 &cred,
                 oauth_token.as_deref().map(|s| s.as_str()),
-                folder,
-                uid,
+                &folder,
+                &valid_uid,
             )
             .await?;
 
@@ -762,6 +835,53 @@ impl MailEngine {
             return Err(LifecycleError::PolicyDenied(format!(
                 "mail_send is blocked by policy on handle '{handle}'"
             )));
+        }
+
+        // Outbound DLP + placeholder exfiltration guard across subject, body, and recipients
+        let empty_allowed = HashSet::new();
+        let mut dlp_violation: Option<(Option<String>, String)> = None;
+        if !extract_placeholders(subject).is_empty()
+            || !extract_placeholders(body).is_empty()
+            || to.iter().any(|r| !extract_placeholders(r).is_empty())
+        {
+            dlp_violation = Some((
+                Some(handle.to_string()),
+                "mail_send_outbound_dlp_blocked: placeholder tokens are forbidden in outbound email"
+                    .to_string(),
+            ));
+        } else {
+            let subj_dlp = self.dlp.scan_outbound(subject.as_bytes(), &empty_allowed);
+            let body_dlp = self.dlp.scan_outbound(body.as_bytes(), &empty_allowed);
+            let mut to_dlp = sealmux_policy::ScrubReport::default();
+            for rcpt in to {
+                to_dlp.merge(self.dlp.scan_outbound(rcpt.as_bytes(), &empty_allowed));
+            }
+            if subj_dlp.was_scrubbed() || body_dlp.was_scrubbed() || to_dlp.was_scrubbed() {
+                let leak_handle = subj_dlp
+                    .handles
+                    .keys()
+                    .chain(body_dlp.handles.keys())
+                    .chain(to_dlp.handles.keys())
+                    .next()
+                    .cloned();
+                dlp_violation = Some((
+                    leak_handle,
+                    "mail_send_outbound_dlp_blocked: raw or encoded vault secret detected in outbound email"
+                        .to_string(),
+                ));
+            }
+        }
+
+        if let Some((leak_handle, reason)) = dlp_violation {
+            let _ = self.vault.append_audit(NewAuditEvent {
+                agent_name: agent_name.to_string(),
+                action: "mail_send_outbound_dlp_blocked".to_string(),
+                handle: leak_handle,
+                target_host: smtp_host,
+                decision: AuditDecision::Deny,
+                reason: reason.clone(),
+            });
+            return Err(LifecycleError::PolicyDenied(reason));
         }
 
         self.backend
@@ -984,5 +1104,39 @@ fn extract_smtp_host(cred: &DecryptedCredential) -> Option<String> {
     match cred.payload() {
         CredentialPayload::MailAccount { smtp_host, .. } => Some(smtp_host.clone()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imap_validators_block_command_injection_wildcards_and_bad_uids() {
+        assert_eq!(validate_imap_folder("INBOX").unwrap(), "INBOX");
+        assert_eq!(validate_imap_folder("Sent/2026").unwrap(), "Sent/2026");
+        assert!(validate_imap_folder("").is_err());
+        assert!(validate_imap_folder("INBOX\r\nLOGOUT").is_err());
+        assert!(validate_imap_folder("INBOX\nNOOP").is_err());
+        assert!(validate_imap_folder("INBOX\0").is_err());
+        assert!(validate_imap_folder("INBOX*").is_err());
+        assert!(validate_imap_folder("INBOX%").is_err());
+        assert!(validate_imap_folder(&"a".repeat(257)).is_err());
+
+        assert_eq!(
+            sanitize_imap_search_query(r#"hello "world" \test"#).unwrap(),
+            r#"hello \"world\" \\test"#
+        );
+        assert!(sanitize_imap_search_query("ok\r\nA2 LOGOUT").is_err());
+        assert!(sanitize_imap_search_query("ok\nfoo").is_err());
+        assert!(sanitize_imap_search_query("ok\0foo").is_err());
+        assert!(sanitize_imap_search_query(&"q".repeat(257)).is_err());
+
+        assert_eq!(validate_imap_uid("42").unwrap(), 42);
+        assert!(validate_imap_uid("0").is_err());
+        assert!(validate_imap_uid("1:*").is_err());
+        assert!(validate_imap_uid("1,2").is_err());
+        assert!(validate_imap_uid("1\r\nLOGOUT").is_err());
+        assert!(validate_imap_uid("").is_err());
     }
 }

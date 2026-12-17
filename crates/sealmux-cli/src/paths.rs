@@ -145,18 +145,40 @@ pub fn mint_disk_bootstrap_token(vault_dir: &Path) -> Result<String> {
         entries.drain(0..excess);
     }
 
+    let json = serde_json::to_string_pretty(&entries)?;
+    write_bootstrap_store_atomic(vault_dir, &path, json.as_bytes())?;
+    Ok(token)
+}
+
+fn write_bootstrap_store_atomic(vault_dir: &Path, path: &Path, content: &[u8]) -> Result<()> {
     fs::create_dir_all(vault_dir)?;
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix)?;
+    let tmp_path = vault_dir.join(format!("bootstrap_tokens.{}.tmp", hex::encode(suffix)));
+
     let mut opts = OpenOptions::new();
-    opts.create(true).write(true).truncate(true);
+    opts.create_new(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let mut file = opts.open(&path)?;
-    file.write_all(serde_json::to_string_pretty(&entries)?.as_bytes())?;
-    file.sync_all()?;
-    Ok(token)
+    let write_res = (|| -> Result<()> {
+        let mut file = opts.open(&tmp_path)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+    Ok(())
 }
 
 /// Atomically consume a one-time disk bootstrap token, returning `true` iff valid and unconsumed.
@@ -191,7 +213,7 @@ pub fn consume_disk_bootstrap_token(vault_dir: &Path, candidate: &str) -> bool {
         if remaining.is_empty() {
             let _ = fs::remove_file(&path);
         } else if let Ok(json) = serde_json::to_string_pretty(&remaining) {
-            let _ = fs::write(&path, json);
+            let _ = write_bootstrap_store_atomic(vault_dir, &path, json.as_bytes());
         }
     }
     matched

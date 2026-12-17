@@ -246,13 +246,20 @@ impl BrowserSidecarCoordinator {
             .get_credential_by_handle(handle)?
             .ok_or_else(|| LifecycleError::NotFound(format!("handle '{handle}' not found")))?;
 
-        self.policy.evaluate_url(
+        let validated = self.policy.evaluate_url(
             handle,
             url,
             "GET",
             &cred.meta.allowed_domains,
             &cred.meta.injection_policy,
         )?;
+        if !self.policy.allow_loopback_for_tests {
+            let port = url::Url::parse(url)
+                .ok()
+                .and_then(|u| u.port_or_known_default())
+                .unwrap_or(443);
+            sealmux_policy::validate_resolved_ips(&validated.normalized_host, port, false).await?;
+        }
 
         let result = self
             .invoke_sidecar(
@@ -325,13 +332,21 @@ impl BrowserSidecarCoordinator {
             .ok_or_else(|| LifecycleError::NotFound(format!("handle '{handle}' not found")))?;
 
         if let Some(ref target_url) = action.url {
-            self.policy.evaluate_url(
+            let validated = self.policy.evaluate_url(
                 handle,
                 target_url,
                 "GET",
                 &cred.meta.allowed_domains,
                 &cred.meta.injection_policy,
             )?;
+            if !self.policy.allow_loopback_for_tests {
+                let port = url::Url::parse(target_url)
+                    .ok()
+                    .and_then(|u| u.port_or_known_default())
+                    .unwrap_or(443);
+                sealmux_policy::validate_resolved_ips(&validated.normalized_host, port, false)
+                    .await?;
+            }
         }
 
         let session = self.vault.get_session(&cred.meta.id)?;
@@ -710,6 +725,33 @@ impl SessionKeeper for BrowserSidecarCoordinator {
 
             if !self.is_sidecar_present() {
                 continue;
+            }
+
+            let validated = match self.policy.evaluate_url(
+                &handle,
+                &target_url,
+                "GET",
+                &cred.meta.allowed_domains,
+                &cred.meta.injection_policy,
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(handle = %handle, error = %e, "keep-alive URL blocked by policy");
+                    continue;
+                }
+            };
+            if !self.policy.allow_loopback_for_tests {
+                let port = url::Url::parse(&target_url)
+                    .ok()
+                    .and_then(|u| u.port_or_known_default())
+                    .unwrap_or(443);
+                if let Err(e) =
+                    sealmux_policy::validate_resolved_ips(&validated.normalized_host, port, false)
+                        .await
+                {
+                    tracing::warn!(handle = %handle, error = %e, "keep-alive DNS SSRF blocked");
+                    continue;
+                }
             }
 
             match self

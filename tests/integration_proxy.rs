@@ -324,3 +324,109 @@ async fn proxy_scrubs_multi_value_and_raw_byte_headers_losslessly() {
 
     proxy.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn proxy_and_mcp_enforce_bounded_body_limits() {
+    init_rustls_ring();
+    let dir = tempfile::tempdir().unwrap();
+    let dek = MasterKey::generate().unwrap();
+    let vault: Arc<dyn VaultRepository> =
+        Arc::new(SqliteVault::open(dir.path(), dek.clone()).unwrap());
+    let dlp = DlpEngine::new();
+    let minted = issue_and_store_agent_token(
+        vault.as_ref(),
+        "limit-agent",
+        vec!["*".to_string()],
+        vec!["*".to_string()],
+        120,
+    )
+    .unwrap();
+
+    let huge_size = sealmux_proxy::MAX_BODY_BYTES + 1024;
+    let upstream = MockTlsServer::spawn(move |req| async move {
+        if req.uri().path() == "/huge" {
+            Response::builder()
+                .status(StatusCode::OK)
+                .body(Bytes::from(vec![b'X'; huge_size]))
+                .unwrap()
+        } else {
+            Response::builder()
+                .status(StatusCode::OK)
+                .body(Bytes::from_static(b"ok"))
+                .unwrap()
+        }
+    })
+    .await
+    .unwrap();
+
+    let ca_mat = ensure_root_ca(dir.path(), &dek).unwrap();
+    let ca_pem = ca_mat.cert_pem.clone();
+    let proxy_state = Arc::new(ProxyState {
+        vault: vault.clone(),
+        dlp,
+        kill_switch: KillSwitch::new(false),
+        rate_limiter: AgentRateLimiter::new(),
+        policy: DomainPolicy::with_loopback_for_tests(true),
+        require_agent_auth: true,
+        default_agent_token: None,
+    });
+    let proxy = spawn_proxy_server(
+        "127.0.0.1:0".parse().unwrap(),
+        ca_mat.into_authority().unwrap(),
+        proxy_state,
+        vec![upstream.cert_der.clone()],
+    )
+    .await
+    .unwrap();
+
+    let proxy_url = format!(
+        "http://sealmux:{}@{}",
+        minted.token.expose_secret(),
+        proxy.addr
+    );
+    let ca_cert = reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap();
+    let client = reqwest::Client::builder()
+        .proxy(reqwest::Proxy::all(&proxy_url).unwrap())
+        .tls_certs_only([ca_cert])
+        .build()
+        .unwrap();
+
+    // 1. Oversized request body (> 16 MiB) MUST return 413 Payload Too Large
+    let req_413 = client
+        .post(format!("https://{}/upload", upstream.addr))
+        .body(vec![b'A'; huge_size])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(req_413.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    let body_413 = req_413.text().await.unwrap();
+    assert!(body_413.contains("sealmux_request_too_large"));
+
+    // 2. Oversized upstream response (> 16 MiB) MUST return 502 Bad Gateway
+    let resp_502 = client
+        .get(format!("https://{}/huge", upstream.addr))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp_502.status(), reqwest::StatusCode::BAD_GATEWAY);
+    let body_502 = resp_502.text().await.unwrap();
+    assert!(body_502.contains("sealmux_response_too_large"));
+
+    // 3. MCP bounded reader MUST reject oversized HTTP responses cleanly
+    let direct_client = reqwest::Client::builder()
+        .no_proxy()
+        .tls_certs_only([reqwest::Certificate::from_der(&upstream.cert_der).unwrap()])
+        .build()
+        .unwrap();
+    let direct_resp = direct_client
+        .get(format!("https://{}/huge", upstream.addr))
+        .send()
+        .await
+        .unwrap();
+    let mcp_err = sealmux_mcp::read_bounded_reqwest_text(direct_resp, 1024)
+        .await
+        .expect_err("bounded MCP reader MUST reject body exceeding max_bytes");
+    assert!(mcp_err.contains("exceeds") || mcp_err.contains("exceeded"));
+
+    proxy.shutdown().await.unwrap();
+}

@@ -31,7 +31,7 @@ use sealmux_lifecycle::{
 use sealmux_mcp::{McpAppContext, build_mcp_http_router, validate_loopback_host_and_origin};
 use sealmux_policy::{
     AgentRateLimiter, DlpEngine, DomainPolicy, KillSwitch, normalize_host, propose_handle,
-    validate_domain_pattern,
+    ssrf_block_reason, validate_domain_pattern,
 };
 use secrecy::SecretString;
 use secrecy::zeroize::Zeroizing;
@@ -66,6 +66,7 @@ struct UiSession {
 #[derive(Debug, Default)]
 pub struct UiAuthStore {
     in_memory_bootstrap: Mutex<HashSet<String>>,
+    disk_bootstrap_lock: Mutex<()>,
     sessions: Mutex<HashMap<String, UiSession>>,
 }
 
@@ -83,11 +84,16 @@ impl UiAuthStore {
         Ok(tok)
     }
 
-    fn consume_bootstrap(&self, vault_dir: &std::path::Path, candidate: &str) -> bool {
+    /// Consume a one-time bootstrap token (in-memory or disk-backed) with strict serialization
+    /// so concurrent requests using the same disk token can succeed at most once.
+    pub fn consume_bootstrap(&self, vault_dir: &std::path::Path, candidate: &str) -> bool {
         let cand = candidate.trim();
         if cand.is_empty() {
             return false;
         }
+        let Ok(_disk_guard) = self.disk_bootstrap_lock.lock() else {
+            return false;
+        };
         if let Ok(mut guard) = self.in_memory_bootstrap.lock()
             && guard.remove(cand)
         {
@@ -1718,15 +1724,6 @@ async fn api_session_capture(
     sealmux_core::validate_handle_name(&req.handle)
         .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()))?;
 
-    let (avail, detail) = state.mcp.browser.availability_status();
-    if !avail {
-        return Err(ApiError::new(
-            StatusCode::FAILED_DEPENDENCY,
-            "sidecar_unavailable",
-            format!("Playwright browser sidecar is not available: {detail}"),
-        ));
-    }
-
     let parsed_url = url::Url::parse(&req.url).map_err(|e| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -1734,6 +1731,16 @@ async fn api_session_capture(
             format!("Invalid capture URL: {e}"),
         )
     })?;
+    if !matches!(parsed_url.scheme(), "http" | "https") {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            format!(
+                "Capture URL scheme '{}' is forbidden; only http and https are allowed",
+                parsed_url.scheme()
+            ),
+        ));
+    }
     let host = parsed_url.host_str().ok_or_else(|| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -1743,6 +1750,22 @@ async fn api_session_capture(
     })?;
     let norm_host = normalize_host(host)
         .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()))?;
+    if let Some(reason) = ssrf_block_reason(&norm_host, state.mcp.policy.allow_loopback_for_tests) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "ssrf_blocked",
+            format!("Capture target blocked by SSRF guard: {reason}"),
+        ));
+    }
+
+    let (avail, detail) = state.mcp.browser.availability_status();
+    if !avail {
+        return Err(ApiError::new(
+            StatusCode::FAILED_DEPENDENCY,
+            "sidecar_unavailable",
+            format!("Playwright browser sidecar is not available: {detail}"),
+        ));
+    }
 
     let existing = state
         .mcp
@@ -1868,4 +1891,118 @@ async fn api_audit_verify(
     Ok(axum::Json(
         serde_json::to_value(report).map_err(|e| ApiError::internal(e.to_string()))?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::mint_disk_bootstrap_token;
+    use axum::body::Body as AxumBody;
+    use sealmux_core::{MasterKey, SqliteVault};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn concurrent_disk_bootstrap_consumption_succeeds_exactly_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let token = mint_disk_bootstrap_token(tmp.path()).unwrap();
+        let store = Arc::new(UiAuthStore::default());
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let s = Arc::clone(&store);
+            let dir = tmp.path().to_path_buf();
+            let tok = token.clone();
+            handles.push(tokio::spawn(async move { s.consume_bootstrap(&dir, &tok) }));
+        }
+
+        let mut successes = 0usize;
+        for h in handles {
+            if h.await.unwrap() {
+                successes += 1;
+            }
+        }
+        assert_eq!(
+            successes, 1,
+            "one-time disk bootstrap token MUST succeed exactly once under 8 concurrent attempts"
+        );
+    }
+
+    #[tokio::test]
+    async fn api_session_capture_rejects_bad_schemes_and_ssrf_targets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault: Arc<dyn VaultRepository> =
+            Arc::new(SqliteVault::open(tmp.path(), MasterKey::generate().unwrap()).unwrap());
+        let state = DaemonAppState::build(
+            vault,
+            tmp.path().to_path_buf(),
+            "test-unsealer".to_string(),
+            47821,
+            47822,
+            tmp.path().join("ca.pem"),
+            DomainPolicy::with_loopback_for_tests(false),
+        )
+        .unwrap();
+        let bootstrap = state.ui_auth.mint_memory_bootstrap().unwrap();
+        let router = build_daemon_router(
+            Arc::clone(&state),
+            AgentRateLimiter::new(),
+            CancellationToken::new(),
+        );
+
+        // Bootstrap UI session
+        let boot_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/session/bootstrap")
+            .header("host", "127.0.0.1:47821")
+            .header("content-type", "application/json")
+            .body(AxumBody::from(json!({ "token": bootstrap }).to_string()))
+            .unwrap();
+        let boot_res = router.clone().oneshot(boot_req).await.unwrap();
+        assert_eq!(boot_res.status(), StatusCode::OK);
+        let cookie = boot_res
+            .headers()
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        let boot_body = axum::body::to_bytes(boot_res.into_body(), 1024 * 64)
+            .await
+            .unwrap();
+        let csrf = serde_json::from_slice::<Value>(&boot_body).unwrap()["csrf_token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        for (bad_url, expected_status) in [
+            ("file:///etc/passwd", StatusCode::BAD_REQUEST),
+            ("javascript:alert(1)", StatusCode::BAD_REQUEST),
+            (
+                "http://169.254.169.254/latest/meta-data",
+                StatusCode::FORBIDDEN,
+            ),
+            ("http://127.0.0.1:8080/admin", StatusCode::FORBIDDEN),
+        ] {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/sessions/capture")
+                .header("host", "127.0.0.1:47821")
+                .header("content-type", "application/json")
+                .header(COOKIE, &cookie)
+                .header(CSRF_HEADER, &csrf)
+                .body(AxumBody::from(
+                    json!({ "url": bad_url, "handle": "test_cap" }).to_string(),
+                ))
+                .unwrap();
+            let res = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(
+                res.status(),
+                expected_status,
+                "api_session_capture must reject `{bad_url}` with {expected_status}"
+            );
+        }
+    }
 }
