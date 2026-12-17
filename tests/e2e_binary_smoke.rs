@@ -109,10 +109,10 @@ fn e2e_compiled_binary_lifecycle_smoke_test() -> anyhow::Result<()> {
     let ver_out = run_cli(&bin, &vault_dir, &home, &app_data, &["--version"], None)?;
     assert!(ver_out.to_lowercase().contains("sealmux"));
 
-    // 2. Init headless + export recovery kit
+    // 2. Init headless; recovery export is refused from captured (agent-like) output
     let recovery_path = tmp.path().join("recovery.kit");
     let recovery_str = recovery_path.to_string_lossy().into_owned();
-    let init_out = run_cli(
+    let refused = run_cli(
         &bin,
         &vault_dir,
         &home,
@@ -126,11 +126,34 @@ fn e2e_compiled_binary_lifecycle_smoke_test() -> anyhow::Result<()> {
             "--json",
         ],
         None,
+    )
+    .expect_err("init --export-recovery must refuse non-interactive output");
+    assert!(refused.to_string().contains("SMX-E0023"), "{refused}");
+    assert!(!vault_dir.join("vault.db").exists());
+
+    let init_out = run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &["init", "--headless", "--no-service", "--json"],
+        None,
     )?;
     let init_json: Value = serde_json::from_str(&init_out)?;
     assert_eq!(init_json["initialized"], true);
     assert_eq!(init_json["unsealer"], "machine-keyfile");
-    assert!(recovery_path.is_file());
+
+    let refused = run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &["recovery", "export", &recovery_str, "--json"],
+        Some(""),
+    )
+    .expect_err("recovery export must refuse non-interactive output");
+    assert!(refused.to_string().contains("SMX-E0023"), "{refused}");
+    assert!(!recovery_path.exists());
 
     // 3. Add API key via --from-stdin
     let secret_str = "sk-e2e-smoke-secret-778899";

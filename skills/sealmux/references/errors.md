@@ -26,6 +26,7 @@
 | `SMX-E0020` | `daemon_unreachable` | SealMux daemon is not running | `sealmux doctor --fix  # starts daemon and repairs service registration` |
 | `SMX-E0021` | `handle_already_exists` | Credential handle already exists | `sealmux rotate <handle>  # or pick a new handle like <provider>_work` |
 | `SMX-E0022` | `clipboard_error` | Clipboard empty or helper unavailable | `sealmux add --from-stdin  # or run interactive: sealmux add` |
+| `SMX-E0023` | `interactive_terminal_required` | Command requires a human at an interactive terminal | `Open a terminal window yourself and run: sealmux recovery export <file>` |
 | `SMX-E9999` | `unexpected_error` | Unexpected operational error | `sealmux doctor --fix` |
 
 ## Detailed Reference
@@ -246,6 +247,16 @@ SealMux could not read a non-empty secret from the OS clipboard.
 - Headless Linux session missing `wl-paste`, `xclip`, or `xsel`
 
 **Fix:** `sealmux add --from-stdin  # or run interactive: sealmux add`
+
+### `SMX-E0023` — Command requires a human at an interactive terminal
+
+Recovery kit export reveals material that unlocks every stored secret, so SealMux only prints it to an interactive terminal and refuses captured output such as AI agent shells, pipes and CI logs.
+
+**Likely causes:**
+- An AI assistant ran the command through its own shell tool
+- stdin or stdout was redirected or piped
+
+**Fix:** `Open a terminal window yourself and run: sealmux recovery export <file>`
 
 ### `SMX-E9999` — Unexpected operational error
 

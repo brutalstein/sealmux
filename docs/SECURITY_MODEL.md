@@ -8,7 +8,7 @@
 | Exfiltration into allowlisted content bodies or paths (e.g. GitHub issue body) | `validate_placeholder_location` + `DlpEngine::scan_outbound` | Placeholders default to provider-declared HTTP headers only; URL paths and request bodies are rejected (`403` + `DENY` audit) unless explicitly opted in per credential (`allow_body_injection`), and outbound URL/body DLP blocks raw/encoded vault secrets before sending |
 | Upstream API reflection / echo attacks (`b64`, URL, JSON-escaped, hex) | `sealmux-policy::DlpEngine` | Lock-free `ArcSwap<CompiledScrubber>` indexes 7 representations (raw, Standard B64, URL B64, percent-encoded, JSON-escaped, lowercase hex, uppercase hex) and replaces with `[SEALMUX_REDACTED:<handle>]` |
 | SSRF / cloud metadata probing by compromised agents | `DomainPolicy::evaluate_url` | Rejects raw IP literals, loopback, RFC1918, `169.254.169.254`, IPv4-mapped IPv6 (`::ffff:`), and `user:pass@host` embedded credentials by default |
-| DNS Rebinding & cross-site localhost requests (CVE-2026-42559 class) | `validate_loopback_host_and_origin` + CSRF | Strictly validates `Host` (`127.0.0.1`, `localhost`, `::1`) and `Origin`; UI mutations require `HttpOnly; SameSite=Strict` cookie + `X-SealMux-CSRF` |
+| DNS Rebinding & cross-site localhost requests | `validate_loopback_host_and_origin` + CSRF | Strictly validates `Host` (`127.0.0.1`, `localhost`, `::1`) and `Origin`; UI mutations require `HttpOnly; SameSite=Strict` cookie + `X-SealMux-CSRF` |
 | Cross-agent lateral movement / leaked token reuse | Scoped `AgentTokenRecord` (`allowed_handles`, `allowed_tools`) | Constant-time SHA-256 verification (`subtle`), per-token RPM limiter, instant revocation (`disconnect` / `rotate` / `sealmux run` exit drop guard) |
 | Encrypted database record-swapping / tampering | `XChaCha20-Poly1305` + `EnvelopeAad` | Every payload binds `(credential_id, handle, version)` in AEAD AAD alongside a fresh 24-byte CSPRNG nonce |
 | Audit trail tampering or silent deletion | SHA-256 Hash-Chained `audit_log` | Each entry hashes `seq|timestamp|agent_name|action|handle|target_host|decision|reason|prev_hash` (`GENESIS` at seq 1); `verify_audit_chain()` catches single-byte edits |
@@ -34,3 +34,21 @@
 ## DLP Scope & Known Non-Goals
 
 SealMux's Aho-Corasick DLP scanner inspects raw UTF-8/bytes plus Base64 (standard and URL-safe), percent-encoding, JSON string escapes, and lowercase/uppercase hexadecimal across both outbound URLs/bodies and inbound responses. Because DLP operates synchronously over encoded representations of whole secrets (minimum 8 bytes), **transformations that split a secret into short fragments** (for example character-by-character exfiltration), **custom encodings or ciphers** (ROT13, XOR, reversed strings, binary compression), or **secrets first written outside SealMux by another process** are NOT automatically detected by DLP alone — which is why Domain-Lock, default header-only injection (`allow_body_injection = false`), and least-privilege API scopes remain the primary preventive controls.
+
+## Trust Boundary: Processes Running as Your OS User
+
+SealMux keeps secrets out of an AI agent's **context** (prompts, tool results, logs, transcripts sent to a model provider). It is not a sandbox. Any process running as your own OS account can, with deliberate effort, read what that account can read: the OS keyring entry `sealmux.vault.v1`, the headless keyfile, `~/.sealmux/vault.db`, and the daemon's memory. That is true of every local credential manager that auto-unlocks for the logged-in user.
+
+What this means in practice:
+
+| Agent setup | What SealMux guarantees |
+| :--- | :--- |
+| Agent limited to SealMux MCP tools (no shell, no file access to `~/.sealmux`) | Secrets never reach the agent. Exfiltration needs a Domain-Lock, SSRF, scope or DLP bypass. |
+| Agent with a shell running as your user (Claude Code, Codex, Cursor terminal) | Secrets never enter the agent's context through normal use: `sealmux run` passes placeholders, CLI output and MCP results are secret-free, and commands that print recovery material refuse non-interactive output (`SMX-E0023`). A *malicious* agent that writes code to read your keyring and decrypt the vault is outside this boundary. |
+| Agent in a container, VM, devcontainer, WSL distro or separate OS user, talking to SealMux over MCP HTTP / proxy only | Full guarantee: the agent cannot reach the vault or keyring at all. **Recommended for untrusted or autonomous agents.** |
+
+Controls that apply to agents with shell access:
+
+- `sealmux recovery export` and `sealmux init --export-recovery` run only when both stdin and stdout are an interactive terminal, so the recovery key is never captured by an agent tool call, pipe or CI log. The recovery passphrase is read with hidden input, never from argv.
+- Placeholders (`__smx_ref_<handle>__`, `{{smx:<handle>}}`) are useless outside SealMux's proxy, and the proxy still enforces Domain-Lock for every request.
+- Keep your agent's permission prompts on for commands that touch `~/.sealmux`, the keyring, or `sealmux` admin commands (`rm`, `connect --rotate`, `panic`/`resume`).

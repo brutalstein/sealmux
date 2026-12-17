@@ -408,6 +408,7 @@ sealmux capture https://portal.example.com/login --handle billing_portal --recip
 ## Security Guarantees
 
 - **Envelope + DB Cryptography:** Every secret payload, CA private key, and compressed (`zstd`) browser `.smxblob` uses **XChaCha20-Poly1305** with a fresh 24-byte random nonce and canonical Associated Authenticated Data (`credential_id || handle || version`), preventing record-swapping attacks inside SQLite. Master keys reside in `Zeroizing` + page-refcounted memory locks (`mlock`/`VirtualLock`) and are auto-unsealed via native OS Keyring (`sealmux.vault.v1`) or a `0600` Argon2id-wrapped fallback keyfile (`sealmux init --headless`).
+- **Clear Trust Boundary:** SealMux keeps secrets out of agent context, prompts, and transcripts. It is not a sandbox: a deliberately malicious process running as *your* OS user can read what your account can read. For untrusted or autonomous agents, run the agent in a container, VM, WSL distro, or separate OS user and let it reach SealMux only over MCP/proxy. Commands that reveal recovery material refuse non-interactive (agent-captured) output. See [Trust Boundary](docs/SECURITY_MODEL.md#trust-boundary-processes-running-as-your-os-user).
 - **Tamper-Evident Audit Trail:** Every `ALLOW`, `DENY`, `SCRUBBED`, and `ERROR` decision links into a SHA-256 chain from `GENESIS`. Verify integrity anytime with `sealmux doctor` or `POST /api/v1/audit/verify`.
 - **Emergency Kill-Switch:**
   ```bash
