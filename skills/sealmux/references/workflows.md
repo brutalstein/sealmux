@@ -41,5 +41,6 @@
 
 ## 8. Backup & Move to a New PC (Recovery Kit)
 - Export Argon2id-encrypted kit: `sealmux recovery export ~/sealmux-recovery.kit`
+- The human must run this in their own terminal window: it refuses agent shells, pipes and CI (`SMX-E0023`) so the recovery key never enters an assistant's context. Never try to work around this.
 - Store the printed recovery key offline, separate from the kit file.
 - On the new machine: copy `~/.sealmux/vault.db`, then run `sealmux recovery restore ~/sealmux-recovery.kit`.

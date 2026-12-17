@@ -357,6 +357,18 @@ static CATALOG: &[ErrorCatalogEntry] = &[
         match_patterns: &["clipboard", "pbpaste", "wl-paste", "xclip", "xsel"],
     },
     ErrorCatalogEntry {
+        code: "SMX-E0023",
+        id: "interactive_terminal_required",
+        title: "Command requires a human at an interactive terminal",
+        explanation: "Recovery kit export reveals material that unlocks every stored secret, so SealMux only prints it to an interactive terminal and refuses captured output such as AI agent shells, pipes and CI logs.",
+        causes: &[
+            "An AI assistant ran the command through its own shell tool",
+            "stdin or stdout was redirected or piped",
+        ],
+        fix_command: "Open a terminal window yourself and run: sealmux recovery export <file>",
+        match_patterns: &["interactive terminal", "recovery material"],
+    },
+    ErrorCatalogEntry {
         code: "SMX-E9999",
         id: "unexpected_error",
         title: "Unexpected operational error",
@@ -457,6 +469,10 @@ mod tests {
     #[test]
     fn explain_resolves_codes_ids_and_error_substrings() {
         assert_eq!(explain_error("SMX-E0006").id, "domain_denied");
+        assert_eq!(
+            explain_error("SMX-E0023").id,
+            "interactive_terminal_required"
+        );
         assert_eq!(explain_error("e0010").code, "SMX-E0010");
         assert_eq!(explain_error("ssrf_blocked").code, "SMX-E0007");
         assert_eq!(

@@ -284,7 +284,7 @@ Initialize the SealMux encrypted vault, unsealer, Local Root CA, and optional OS
 
 | Argument / Flag | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--export-recovery` | no | `-` | Export an encrypted recovery kit immediately after initialization |
+| `--export-recovery` | no | `-` | Export an encrypted recovery kit immediately after initialization (interactive terminal only) |
 | `--guided` | no | `-` | Run guided onboarding prompts even when stdin is scripted or headless |
 | `--headless` | no | `-` | Force permission-hardened machine keyfile unsealing (WSL2 / headless Linux / CI) |
 | `--no-guided` | no | `-` | Skip guided onboarding prompts (initialize vault, CA & service only) |
@@ -445,12 +445,11 @@ sealmux recovery
 
 ### `sealmux recovery export`
 
-Export an Argon2id-encrypted recovery kit for vault disaster recovery
+Export an Argon2id-encrypted recovery kit for vault disaster recovery (interactive terminal only)
 
 | Argument / Flag | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `<file>` | yes | `-` |  |
-| `--passphrase` | no | `-` |  |
 
 **Examples:**
 ```bash

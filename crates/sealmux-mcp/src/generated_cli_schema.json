@@ -955,7 +955,7 @@
           "global": false,
           "value_type": "file",
           "default_value": null,
-          "help": "Export an encrypted recovery kit immediately after initialization"
+          "help": "Export an encrypted recovery kit immediately after initialization (interactive terminal only)"
         },
         {
           "id": "guided",
@@ -1389,7 +1389,7 @@
         {
           "name": "export",
           "full_command": "sealmux recovery export",
-          "about": "Export an Argon2id-encrypted recovery kit for vault disaster recovery",
+          "about": "Export an Argon2id-encrypted recovery kit for vault disaster recovery (interactive terminal only)",
           "args": [
             {
               "id": "file",
@@ -1399,17 +1399,6 @@
               "required": true,
               "global": false,
               "value_type": "file",
-              "default_value": null,
-              "help": ""
-            },
-            {
-              "id": "passphrase",
-              "long": "passphrase",
-              "short": null,
-              "positional": false,
-              "required": false,
-              "global": false,
-              "value_type": "passphrase",
               "default_value": null,
               "help": ""
             }

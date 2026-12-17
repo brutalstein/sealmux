@@ -77,7 +77,7 @@ enum Commands {
         /// Skip installing the OS background autostart service.
         #[arg(long)]
         no_service: bool,
-        /// Export an encrypted recovery kit immediately after initialization.
+        /// Export an encrypted recovery kit immediately after initialization (interactive terminal only).
         #[arg(long, value_name = "FILE")]
         export_recovery: Option<PathBuf>,
         #[arg(long, default_value_t = DEFAULT_DAEMON_PORT)]
@@ -540,12 +540,8 @@ enum McpCommands {
 
 #[derive(Subcommand)]
 enum RecoveryCommands {
-    /// Export an Argon2id-encrypted recovery kit for vault disaster recovery.
-    Export {
-        file: PathBuf,
-        #[arg(long)]
-        passphrase: Option<String>,
-    },
+    /// Export an Argon2id-encrypted recovery kit for vault disaster recovery (interactive terminal only).
+    Export { file: PathBuf },
     /// Restore the master vault DEK from an encrypted recovery kit on a new machine.
     Restore {
         file: PathBuf,
@@ -887,9 +883,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Commands::Panic => cmd_kill_switch(&vault_dir, true, json_mode),
         Commands::Resume => cmd_kill_switch(&vault_dir, false, json_mode),
         Commands::Recovery { action } => match action {
-            RecoveryCommands::Export { file, passphrase } => {
+            RecoveryCommands::Export { file } => {
+                require_human_terminal("sealmux recovery export")?;
                 let (vault, _, dek) = open_vault(&vault_dir, false, false)?;
-                let key = export_recovery_kit(&dek, &file, passphrase.as_deref())?;
+                let passphrase = Zeroizing::new(read_secret_line(
+                    "Recovery passphrase (leave empty to generate a recovery key): ",
+                )?);
+                let key = export_recovery_kit(&dek, &file, Some(passphrase.as_str()))?;
                 let now = time::OffsetDateTime::now_utc()
                     .format(&time::format_description::well_known::Rfc3339)
                     .unwrap_or_else(|_| "1".to_string());
@@ -1272,6 +1272,9 @@ async fn cmd_init(
     no_guided: bool,
     json_mode: bool,
 ) -> Result<ExitCode> {
+    if export_recovery.is_some() {
+        require_human_terminal("sealmux init --export-recovery")?;
+    }
     let (vault, unsealer, dek) = open_vault(vault_dir, true, headless)?;
     let ca = sealmux_proxy::ensure_root_ca(vault_dir, &dek)?;
     let _ = vault.append_audit(NewAuditEvent {
@@ -3002,6 +3005,18 @@ fn cmd_complete_dynamic(vault_dir: &Path, kind: &str) -> Result<ExitCode> {
         _ => {}
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Recovery material unlocks every stored secret, so it is only ever shown on a human's
+/// interactive terminal, never in captured output (AI agent shells, CI logs, pipes).
+fn require_human_terminal(action: &str) -> Result<()> {
+    if io::stdin().is_terminal() && io::stdout().is_terminal() {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "`{action}` reveals vault recovery material and only runs in an interactive terminal. \
+         Run it yourself in a terminal window; AI agent shells, pipes and CI are refused by design. [SMX-E0023]"
+    )
 }
 
 fn read_secret_line(prompt: &str) -> Result<String> {
