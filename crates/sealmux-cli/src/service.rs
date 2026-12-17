@@ -455,10 +455,9 @@ mod tests {
         assert_eq!(&encoded[..2], &[0xFF, 0xFE]);
         assert_eq!((encoded.len() - 2) % 2, 0);
 
-        let units: Vec<u16> = encoded[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
+        let (chunks, remainder) = encoded[2..].as_chunks::<2>();
+        assert!(remainder.is_empty());
+        let units: Vec<u16> = chunks.iter().map(|&c| u16::from_le_bytes(c)).collect();
         let decoded = String::from_utf16(&units).expect("valid UTF-16LE XML");
         assert_eq!(decoded, manifest.content);
     }
