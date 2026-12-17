@@ -1,7 +1,10 @@
 id: aws
 display_name: AWS Access Key
+aliases: [amazon-web-services, amazon-aws, s3, bedrock]
+category: cloud
 kind: api_key
 default_handle: aws_personal
+create_key_url: https://console.aws.amazon.com/iam/
 docs_url: https://console.aws.amazon.com/iam/
 allowed_domains:
   - "*.amazonaws.com"

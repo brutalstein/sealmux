@@ -7,10 +7,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
+use sealmux_cli::agent_docs::{resolve_repo_root, sync_agent_docs};
+use sealmux_cli::cli_schema::export_cli_schema;
 use sealmux_cli::clipboard::{clear_clipboard, read_clipboard};
+use sealmux_cli::completions::{install_completions, render_completion_script};
 use sealmux_cli::daemon::run_daemon;
 use sealmux_cli::doctor::run_doctor_with_options;
+use sealmux_cli::i18n::{Localizer, suggest_closest};
 use sealmux_cli::paths::{
     DEFAULT_DAEMON_PORT, DEFAULT_PROXY_PORT, mint_disk_bootstrap_token, open_vault,
     resolve_app_data_dir, resolve_home_dir, resolve_vault_dir, should_use_headless,
@@ -23,8 +27,8 @@ use sealmux_core::crypto::sha256_hex;
 use sealmux_core::unsealer::default_unsealer_for_dir;
 use sealmux_core::{
     AuditDecision, CredentialPayload, CredentialRequestStatus, InjectionPolicy, NewAuditEvent,
-    NewCredential, SqliteVault, VaultRepository, export_recovery_kit, restore_recovery_kit,
-    validate_handle_name,
+    NewCredential, SqliteVault, VaultRepository, classify_error_message, explain_error,
+    export_recovery_kit, restore_recovery_kit, validate_handle_name,
 };
 use sealmux_importers::{apply_import, importer_for_format};
 use sealmux_lifecycle::{
@@ -33,8 +37,8 @@ use sealmux_lifecycle::{
 };
 use sealmux_mcp::{McpAppContext, run_stdio_server};
 use sealmux_policy::{
-    AgentRateLimiter, AuthenticatedAgent, DlpEngine, DomainPolicy, KillSwitch,
-    issue_and_store_agent_token, propose_handle, validate_domain_pattern,
+    AgentRateLimiter, AuthenticatedAgent, DlpEngine, DomainPolicy, KillSwitch, ShellKind,
+    issue_and_store_agent_token, propose_handle, resolve_howto, validate_domain_pattern,
 };
 use sealmux_proxy::{
     ProxyState, RunEnvMapping, ensure_root_ca, run_wrapped_command, spawn_proxy_server,
@@ -60,7 +64,7 @@ struct Cli {
     json: bool,
 
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
@@ -195,6 +199,27 @@ enum Commands {
     /// Remove a credential handle from the vault.
     Rm { handle: String },
 
+    /// Rotate an existing credential secret safely (hidden input, keeps handle & narrow domains intact).
+    Rotate {
+        /// Existing credential handle to rotate.
+        handle: String,
+        /// Read replacement secret from stdin instead of hidden prompt.
+        #[arg(long)]
+        from_stdin: bool,
+        /// Read replacement secret once from clipboard and clear clipboard immediately.
+        #[arg(long)]
+        from_clipboard: bool,
+        /// Verify the replacement secret against the provider endpoint before completing.
+        #[arg(long)]
+        verify: bool,
+        /// Skip interactive confirmations.
+        #[arg(short = 'y', long)]
+        yes: bool,
+        /// Allow loopback URLs for local mock integration tests.
+        #[arg(long, hide = true)]
+        allow_loopback_for_tests: bool,
+    },
+
     /// Import credentials from Bitwarden JSON, .env, browser CSV, or generic JSON manifests.
     Import {
         path: PathBuf,
@@ -275,6 +300,9 @@ enum Commands {
         wsl_bridge: bool,
         #[arg(long)]
         rotate: bool,
+        /// Also install SealMux Agent Skill / assistant rule files (backed up with `.sealmux.bak`).
+        #[arg(long)]
+        with_skill: bool,
         #[arg(long)]
         project: Option<PathBuf>,
         #[arg(long, default_value_t = DEFAULT_DAEMON_PORT)]
@@ -368,6 +396,100 @@ enum Commands {
         #[arg(long)]
         no_daemon: bool,
     },
+
+    /// List, inspect, or fuzzy-search built-in and custom YAML API/OAuth providers.
+    Providers {
+        #[command(subcommand)]
+        action: ProvidersCommands,
+    },
+
+    /// Export the machine-readable CLI command & flag schema generated from clap.
+    Schema,
+
+    /// Explain a SealMux error code (`SMX-E0006`) or error message offline with causes and fix.
+    Explain {
+        /// Error code (`SMX-E0006`) or error text to look up.
+        code_or_message: String,
+    },
+
+    /// Turn a natural-language request (English or Turkish) into exact safe SealMux commands.
+    Howto {
+        /// Natural-language request (e.g. `"add my stripe key"` or `connect cursor`).
+        #[arg(required = true)]
+        query: Vec<String>,
+        /// Override target shell (`powershell`, `bash`, `zsh`, `fish`).
+        #[arg(long)]
+        shell: Option<String>,
+    },
+
+    /// Generate or drift-check single-source Agent Skills, CLI schema, and assistant rule files.
+    AgentDocs {
+        #[command(subcommand)]
+        action: AgentDocsCommands,
+    },
+
+    /// Generate or install dynamic shell completions (PowerShell, bash, zsh, fish).
+    Completions {
+        #[command(subcommand)]
+        action: CompletionsCommands,
+    },
+
+    /// Internal dynamic completion helper emitting non-secret handle or provider IDs.
+    #[command(name = "__complete-dynamic", hide = true)]
+    CompleteDynamic {
+        /// Target list: `handles` or `providers`.
+        kind: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum CompletionsCommands {
+    /// Print PowerShell completion script (with dynamic handle & provider completion).
+    Powershell,
+    /// Print bash completion script (with dynamic handle & provider completion).
+    Bash,
+    /// Print zsh completion script (with dynamic handle & provider completion).
+    Zsh,
+    /// Print fish completion script (with dynamic handle & provider completion).
+    Fish,
+    /// Install dynamic completions into the user's shell profile or completions directory.
+    Install {
+        /// Override target shell (`powershell`, `bash`, `zsh`, `fish`).
+        #[arg(long)]
+        shell: Option<String>,
+        /// Preview installation target without writing files.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentDocsCommands {
+    /// Regenerate all skill, schema, and assistant rule files (or verify freshness with `--check`).
+    Generate {
+        /// Fail with non-zero exit if any generated file is missing or stale.
+        #[arg(long)]
+        check: bool,
+        /// Optional repository root directory override.
+        #[arg(long, value_name = "DIR")]
+        root: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProvidersCommands {
+    /// List all known built-in and `~/.sealmux/providers/` entries.
+    List,
+    /// Show full details (URLs, narrow domains, domain templates, inject rules) for a provider.
+    Show {
+        /// Provider ID or alias (e.g. `stripe`, `gemini`, `jira`).
+        id: String,
+    },
+    /// Fuzzy search providers across IDs, aliases (including typos & Turkish), categories, and keywords.
+    Search {
+        /// Search text.
+        text: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -434,19 +556,46 @@ enum RecoveryCommands {
     },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    let builder = std::thread::Builder::new()
+        .name("sealmux-main".to_string())
+        .stack_size(8 * 1024 * 1024);
+
+    match builder.spawn(run_cli_main_worker) {
+        Ok(handle) => match handle.join() {
+            Ok(code) => code,
+            Err(_) => {
+                eprintln!("error: sealmux main worker panicked [SMX-E9999]");
+                ExitCode::FAILURE
+            }
+        },
+        Err(_) => run_cli_main_worker(),
+    }
+}
+
+fn run_cli_main_worker() -> ExitCode {
     let cli = Cli::parse();
     let is_mcp_stdio = matches!(
         cli.command,
-        Commands::Mcp {
+        Some(Commands::Mcp {
             action: McpCommands::Stdio { .. }
-        }
+        })
     );
 
     init_tracing(is_mcp_stdio);
 
-    match Box::pin(run(cli)).await {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("error: failed to start async runtime: {err} [SMX-E9999]");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match rt.block_on(Box::pin(run(cli))) {
         Ok(code) => code,
         Err(err) => {
             if is_mcp_stdio {
@@ -472,7 +621,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     let vault_dir = resolve_vault_dir(cli.vault.as_deref());
     let json_mode = cli.json;
 
-    match cli.command {
+    let Some(command) = cli.command else {
+        return Box::pin(cmd_default_overview(&vault_dir, json_mode)).await;
+    };
+
+    match command {
         Commands::Init {
             headless,
             no_service,
@@ -600,6 +753,26 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Commands::List => cmd_list(&vault_dir, json_mode),
         Commands::Rm { handle } => cmd_rm(&vault_dir, &handle, json_mode),
+        Commands::Rotate {
+            handle,
+            from_stdin,
+            from_clipboard,
+            verify,
+            yes,
+            allow_loopback_for_tests,
+        } => {
+            Box::pin(cmd_rotate(
+                &vault_dir,
+                &handle,
+                from_stdin,
+                from_clipboard,
+                verify,
+                yes,
+                allow_loopback_for_tests,
+                json_mode,
+            ))
+            .await
+        }
         Commands::Import {
             path,
             format,
@@ -678,12 +851,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             stdio,
             wsl_bridge,
             rotate,
+            with_skill,
             project,
             port,
             proxy_port,
         } => cmd_connect(
-            &vault_dir, all, agent, dry_run, stdio, wsl_bridge, rotate, project, port, proxy_port,
-            json_mode,
+            &vault_dir, all, agent, dry_run, stdio, wsl_bridge, rotate, with_skill, project, port,
+            proxy_port, json_mode,
         ),
         Commands::Disconnect {
             all,
@@ -714,12 +888,17 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Commands::Resume => cmd_kill_switch(&vault_dir, false, json_mode),
         Commands::Recovery { action } => match action {
             RecoveryCommands::Export { file, passphrase } => {
-                let (_, _, dek) = open_vault(&vault_dir, false, false)?;
+                let (vault, _, dek) = open_vault(&vault_dir, false, false)?;
                 let key = export_recovery_kit(&dek, &file, passphrase.as_deref())?;
+                let now = time::OffsetDateTime::now_utc()
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap_or_else(|_| "1".to_string());
+                let _ = vault.set_meta_flag("recovery_exported_at", &now);
                 if json_mode {
                     println!(
                         "{}",
                         json!({
+                            "schema_version": "1",
                             "exported_to": file.display().to_string(),
                             "recovery_key": key.as_str(),
                         })
@@ -830,7 +1009,254 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             yes,
             json_mode,
         ),
+        Commands::Providers { action } => cmd_providers(&vault_dir, action, json_mode),
+        Commands::Schema => cmd_schema(),
+        Commands::Explain { code_or_message } => cmd_explain(&code_or_message, json_mode),
+        Commands::Howto { query, shell } => {
+            cmd_howto(&vault_dir, &query.join(" "), shell.as_deref(), json_mode)
+        }
+        Commands::AgentDocs { action } => match action {
+            AgentDocsCommands::Generate { check, root } => {
+                cmd_agent_docs_generate(check, root.as_deref(), json_mode)
+            }
+        },
+        Commands::Completions { action } => cmd_completions(action, json_mode),
+        Commands::CompleteDynamic { kind } => cmd_complete_dynamic(&vault_dir, &kind),
     }
+}
+
+fn cmd_agent_docs_generate(check: bool, root: Option<&Path>, json_mode: bool) -> Result<ExitCode> {
+    let repo_root = resolve_repo_root(root)?;
+    let schema = export_cli_schema(&Cli::command());
+    let report = sync_agent_docs(&repo_root, &schema, check)?;
+
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if check {
+        if report.ok {
+            println!(
+                "All {} generated SealMux agent-docs & schema files are up to date.",
+                report.total_files
+            );
+        } else {
+            eprintln!("Stale or missing generated agent-docs files:");
+            for f in &report.stale_files {
+                eprintln!("  - {f}");
+            }
+            eprintln!("Run `sealmux agent-docs generate` to regenerate them cleanly.");
+        }
+    } else if report.updated_files.is_empty() {
+        println!(
+            "All {} generated files are already up to date.",
+            report.total_files
+        );
+    } else {
+        println!(
+            "Generated {} file(s) ({} total managed):",
+            report.updated_files.len(),
+            report.total_files
+        );
+        for f in &report.updated_files {
+            println!("  + {f}");
+        }
+    }
+
+    Ok(if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn cmd_providers(vault_dir: &Path, action: ProvidersCommands, json_mode: bool) -> Result<ExitCode> {
+    let reg = load_provider_registry(vault_dir);
+    match action {
+        ProvidersCommands::List => {
+            let items: Vec<_> = reg.list().collect();
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({ "providers": items }))?
+                );
+            } else {
+                println!(
+                    "{:<18} {:<10} {:<24} ALLOWED DOMAINS / TEMPLATES",
+                    "ID", "KIND", "NAME"
+                );
+                println!("{}", "-".repeat(86));
+                for p in items {
+                    let doms = if !p.domain_templates.is_empty() {
+                        p.domain_templates
+                            .iter()
+                            .map(|t| t.template.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    } else {
+                        p.allowed_domains.join(", ")
+                    };
+                    println!(
+                        "{:<18} {:<10} {:<24} {}",
+                        p.id,
+                        p.kind.as_str(),
+                        p.display_name,
+                        doms
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ProvidersCommands::Show { id } => {
+            let spec = reg.resolve_id_or_alias(&id).ok_or_else(|| {
+                let all_ids: Vec<&str> = reg.list().map(|p| p.id.as_str()).collect();
+                if let Some(suggestion) = suggest_closest(&id, &all_ids) {
+                    let loc = Localizer::load(Some(vault_dir));
+                    anyhow::anyhow!(
+                        "Unknown provider `{id}`. {}: `{suggestion}` (`sealmux providers show {suggestion}`). [SMX-E0019]",
+                        loc.t("error.did_you_mean")
+                    )
+                } else {
+                    anyhow::anyhow!("Unknown provider `{id}`. [SMX-E0019]")
+                }
+            })?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(spec)?);
+            } else {
+                println!("Provider    : {} ({})", spec.display_name, spec.id);
+                println!("Category    : {}", spec.category);
+                println!("Kind        : {}", spec.kind.as_str());
+                if let Some(url) = spec.effective_create_key_url() {
+                    println!("Create key  : {url}");
+                }
+                if !spec.allowed_domains.is_empty() {
+                    println!("Domains     : {}", spec.allowed_domains.join(", "));
+                }
+                for tmpl in &spec.domain_templates {
+                    println!(
+                        "Template    : {}  (e.g. {}) -> {}",
+                        tmpl.template, tmpl.example, tmpl.prompt
+                    );
+                }
+                if !spec.aliases.is_empty() {
+                    println!("Aliases     : {}", spec.aliases.join(", "));
+                }
+                if let Some(note) = &spec.notes {
+                    println!("Notes       : {note}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ProvidersCommands::Search { text } => {
+            let matches = reg.search(&text);
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({ "matches": matches }))?
+                );
+            } else if matches.is_empty() {
+                println!(
+                    "No providers matched '{text}'. Use `sealmux providers list` to inspect all entries."
+                );
+            } else {
+                for p in matches {
+                    println!(
+                        "{:<18} {:<10} {:<26} {}",
+                        p.id,
+                        p.category,
+                        p.display_name,
+                        p.allowed_domains.join(", ")
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn cmd_schema() -> Result<ExitCode> {
+    let schema = export_cli_schema(&Cli::command());
+    println!("{}", serde_json::to_string_pretty(&schema)?);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_explain(code_or_message: &str, json_mode: bool) -> Result<ExitCode> {
+    let entry = explain_error(code_or_message);
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(entry)?);
+    } else {
+        let loc = Localizer::load(None);
+        println!("{} — {}", entry.code, entry.title);
+        println!("  {} : {}", loc.t("error.why_label"), entry.explanation);
+        println!("  {}:", loc.t("error.causes_label"));
+        for c in entry.causes {
+            println!("    - {c}");
+        }
+        println!("  {} : {}", loc.t("error.fix_label"), entry.fix_command);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_howto(
+    vault_dir: &Path,
+    query: &str,
+    shell_opt: Option<&str>,
+    json_mode: bool,
+) -> Result<ExitCode> {
+    let shell = match shell_opt {
+        Some(raw) => ShellKind::parse(raw).map_err(|e| anyhow::anyhow!("{e}"))?,
+        None => ShellKind::detect_default(),
+    };
+    let reg = load_provider_registry(vault_dir);
+    let existing_handles: Vec<String> = open_vault(vault_dir, false, false)
+        .ok()
+        .and_then(|(v, _, _)| v.list_credentials().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.handle)
+        .collect();
+    let existing_refs: Vec<&str> = existing_handles.iter().map(String::as_str).collect();
+    let out = resolve_howto(&reg, query, shell, &existing_refs);
+
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!(
+            "{} ({}; confidence={}; shell={})",
+            out.display_name.as_deref().unwrap_or(out.kind),
+            out.kind,
+            out.confidence,
+            out.shell.as_str()
+        );
+        if let Some(url) = &out.create_key_url {
+            println!("  Key URL : {url}");
+        }
+        if !out.allowed_domains.is_empty() {
+            println!("  Domains : {}", out.allowed_domains.join(", "));
+        }
+        if let Some(h) = &out.recommended_handle {
+            println!("  Handle  : {h}");
+        }
+        println!("\nSteps:");
+        for (idx, step) in out.steps.iter().enumerate() {
+            println!("  {}. {step}", idx + 1);
+        }
+        if !out.commands.is_empty() {
+            println!("\nCommands:");
+            for cmd in &out.commands {
+                println!("  # {}", cmd.label);
+                println!("  {}", cmd.command);
+            }
+        }
+        if let Some(v) = &out.verify_command {
+            println!("\nVerify: {v}");
+        }
+        if let Some(u) = &out.usage_example {
+            println!("Use   : {u}");
+        }
+        for w in &out.warnings {
+            println!("! {w}");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -902,6 +1328,9 @@ async fn cmd_init(
     if let Some((path, key)) = recovery_info {
         println!("  Recovery Kit: {path}");
         println!("  Recovery Key: {key}");
+    } else {
+        let loc = Localizer::load(Some(vault_dir));
+        println!("  {}", loc.t("backup.reminder"));
     }
 
     let run_guided = !no_guided && (guided || (!headless && io::stdin().is_terminal()));
@@ -943,11 +1372,20 @@ async fn cmd_init(
             ans.is_empty() || ans == "y" || ans == "yes"
         };
         if should_connect {
-            let outcomes =
-                registry.connect_detected(&discovery_ctx, vault_ref, &ConnectOptions::default())?;
+            let outcomes = registry.connect_detected(
+                &discovery_ctx,
+                vault_ref,
+                &ConnectOptions {
+                    with_skill: true,
+                    ..Default::default()
+                },
+            )?;
             for o in outcomes {
                 if o.changed {
                     println!("  + Connected {} -> {}", o.agent, o.config_path);
+                    for sp in &o.skill_paths {
+                        println!("    + Installed skill/rule -> {sp}");
+                    }
                 }
             }
         }
@@ -1028,6 +1466,22 @@ async fn cmd_test(
     json_mode: bool,
 ) -> Result<ExitCode> {
     let (vault, _, _) = open_vault(vault_dir, false, false)?;
+    if vault.get_credential_by_handle(handle)?.is_none() {
+        let handles: Vec<String> = vault
+            .list_credentials()?
+            .into_iter()
+            .map(|c| c.handle)
+            .collect();
+        let refs: Vec<&str> = handles.iter().map(String::as_str).collect();
+        if let Some(suggestion) = suggest_closest(handle, &refs) {
+            let loc = Localizer::load(Some(vault_dir));
+            bail!(
+                "handle '{handle}' not found. {}: `{suggestion}` (`sealmux test {suggestion}`). [SMX-E0006]",
+                loc.t("error.did_you_mean")
+            );
+        }
+        bail!("handle '{handle}' not found [SMX-E0006]");
+    }
     let registry = load_provider_registry(vault_dir);
     let dlp = DlpEngine::new();
     dlp.rebuild_from_vault(vault.as_ref())?;
@@ -1091,7 +1545,20 @@ fn cmd_rm(vault_dir: &Path, handle: &str, json_mode: bool) -> Result<ExitCode> {
     let (vault, _, _) = open_vault(vault_dir, false, false)?;
     let deleted = vault.delete_credential_by_handle(handle)?;
     if !deleted {
-        bail!("handle '{handle}' not found");
+        let handles: Vec<String> = vault
+            .list_credentials()?
+            .into_iter()
+            .map(|c| c.handle)
+            .collect();
+        let refs: Vec<&str> = handles.iter().map(String::as_str).collect();
+        if let Some(suggestion) = suggest_closest(handle, &refs) {
+            let loc = Localizer::load(Some(vault_dir));
+            bail!(
+                "handle '{handle}' not found. {}: `{suggestion}` (`sealmux rm {suggestion}`). [SMX-E0006]",
+                loc.t("error.did_you_mean")
+            );
+        }
+        bail!("handle '{handle}' not found [SMX-E0006]");
     }
     let _ = vault.append_audit(NewAuditEvent {
         agent_name: "cli".to_string(),
@@ -1164,7 +1631,21 @@ async fn cmd_oauth_connect(
     let dlp = DlpEngine::new();
     dlp.rebuild_from_vault(vault.as_ref())?;
     let registry = OAuthRecipeRegistry::load(Some(vault_dir))?;
-    let recipe = registry.get(provider)?.clone();
+    let recipe = match registry.get(provider) {
+        Ok(r) => r.clone(),
+        Err(err) => {
+            let names = registry.list_providers();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            if let Some(suggestion) = suggest_closest(provider, &refs) {
+                let loc = Localizer::load(Some(vault_dir));
+                bail!(
+                    "{err}. {}: `{suggestion}` (`sealmux login {suggestion}`). [SMX-E0019]",
+                    loc.t("error.did_you_mean")
+                );
+            }
+            return Err(err.into());
+        }
+    };
     let refresher = OAuthRefresher::new(Arc::clone(&vault), dlp, registry, Vec::new())?;
 
     let pkce = PkceSession::generate()?;
@@ -1228,7 +1709,21 @@ async fn cmd_login(
     let dlp = DlpEngine::new();
     dlp.rebuild_from_vault(vault.as_ref())?;
     let registry = OAuthRecipeRegistry::load(Some(vault_dir))?;
-    let recipe = registry.get(provider)?.clone();
+    let recipe = match registry.get(provider) {
+        Ok(r) => r.clone(),
+        Err(err) => {
+            let names = registry.list_providers();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            if let Some(suggestion) = suggest_closest(provider, &refs) {
+                let loc = Localizer::load(Some(vault_dir));
+                bail!(
+                    "{err}. {}: `{suggestion}` (`sealmux login {suggestion}`). [SMX-E0019]",
+                    loc.t("error.did_you_mean")
+                );
+            }
+            return Err(err.into());
+        }
+    };
     let refresher = OAuthRefresher::new(Arc::clone(&vault), dlp, registry, Vec::new())?;
 
     let saved_cfg = vault.get_oauth_client_config(&recipe.provider)?;
@@ -1710,6 +2205,7 @@ fn cmd_connect(
     stdio: bool,
     wsl_bridge: bool,
     rotate: bool,
+    with_skill: bool,
     project: Option<PathBuf>,
     port: u16,
     proxy_port: u16,
@@ -1724,6 +2220,7 @@ fn cmd_connect(
         dry_run,
         rotate,
         wsl_bridge,
+        with_skill,
     };
 
     let outcomes = if let Some(name) = agent {
@@ -1747,6 +2244,9 @@ fn cmd_connect(
                 "  {:<15} {} (changed={}, prefix={}, backup={:?})",
                 o.agent, o.config_path, o.changed, o.token_prefix, o.backup_path
             );
+            for sp in &o.skill_paths {
+                println!("      skill/rule: {sp}");
+            }
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -2198,48 +2698,310 @@ fn cmd_approve(
 
 fn format_friendly_error(err: &anyhow::Error) -> String {
     let msg = format!("{err:#}");
-    let lower = msg.to_ascii_lowercase();
+    let entry = classify_error_message(&msg);
+    let loc = Localizer::load(None);
+    format!(
+        "error: {msg}\n  {}: {}\n  {}: {} (run `sealmux explain {}`) [{}]",
+        loc.t("error.why_label"),
+        entry.explanation,
+        loc.t("error.fix_label"),
+        entry.fix_command,
+        entry.code,
+        entry.code
+    )
+}
 
-    let hint = if lower.contains("not initialized")
-        || lower.contains("vault key missing")
-        || lower.contains("no such file") && lower.contains("vault")
+async fn cmd_default_overview(vault_dir: &Path, json_mode: bool) -> Result<ExitCode> {
+    let loc = Localizer::load(Some(vault_dir));
+    let vault_exists = vault_dir.join("vault.db").exists();
+
+    if !vault_exists {
+        let next_step = loc.t("status.next_init");
+        if json_mode {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "schema_version": "1",
+                    "lang": loc.lang(),
+                    "vault_initialized": false,
+                    "credential_count": 0,
+                    "daemon_reachable": false,
+                    "next_step": next_step,
+                    "next_command": "sealmux init",
+                }))?
+            );
+        } else {
+            println!("{} ({})", loc.t("status.title"), vault_dir.display());
+            println!("  {}", loc.t("status.vault_missing"));
+            println!("  {next_step}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let (vault, _, _) = open_vault(vault_dir, false, false)?;
+    let creds = vault.list_credentials()?;
+    let kill_switch_active = vault.get_kill_switch()?;
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let daemon_reachable = match reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(350))
+        .build()
     {
-        Some((
-            "SealMux vault has not been initialized yet in this directory.",
-            "Run `sealmux init` to create your encrypted vault (or `sealmux doctor --fix`).",
-        ))
-    } else if lower.contains("does not exist in this vault")
-        || lower.contains("not found") && lower.contains("handle")
-    {
-        Some((
-            "No credential with that handle name is stored in the vault.",
-            "Run `sealmux list` to view existing handles, or `sealmux add` to add a new key.",
-        ))
-    } else if lower.contains("invalid domain") || lower.contains("domain pattern") {
-        Some((
-            "Domain-Lock patterns must be exact hostnames (e.g. `api.github.com`) or `*.domain` wildcards without paths/IPs.",
-            "Re-run with a valid hostname pattern such as `--domains api.github.com`.",
-        ))
-    } else if lower.contains("kill switch") || lower.contains("kill-switch") {
-        Some((
-            "The SealMux Emergency Kill-Switch is currently locking all credential access.",
-            "Run `sealmux resume` once you are ready to re-enable brokering.",
-        ))
-    } else if lower.contains("handle") && lower.contains("invalid") {
-        Some((
-            "Credential handles may only contain letters, numbers, `_`, and `-`.",
-            "Choose a handle such as `github_personal` or `openai_prod`.",
-        ))
-    } else {
-        None
+        Ok(client) => client
+            .get(format!(
+                "http://127.0.0.1:{DEFAULT_DAEMON_PORT}/api/v1/session"
+            ))
+            .send()
+            .await
+            .is_ok(),
+        Err(_) => false,
     };
 
-    match hint {
-        Some((why, fix)) => format!("error: {msg}\n  why: {why}\n  fix: {fix}"),
-        None => format!(
-            "error: {msg}\n  fix: Run `sealmux doctor --fix` or `sealmux status` for diagnostics."
-        ),
+    let (next_step, next_command) = if creds.is_empty() {
+        (loc.t("status.next_add"), "sealmux add")
+    } else if !daemon_reachable {
+        (loc.t("status.next_daemon"), "sealmux doctor --fix")
+    } else {
+        (loc.t("status.next_ready"), "sealmux status")
+    };
+
+    if json_mode {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "schema_version": "1",
+                "lang": loc.lang(),
+                "vault_initialized": true,
+                "vault_dir": vault_dir.display().to_string(),
+                "credential_count": creds.len(),
+                "kill_switch_active": kill_switch_active,
+                "daemon_reachable": daemon_reachable,
+                "next_step": next_step,
+                "next_command": next_command,
+            }))?
+        );
+    } else {
+        println!("{} ({})", loc.t("status.title"), vault_dir.display());
+        println!(
+            "  Daemon: {} | Vault: {} key(s) | Kill-Switch: {}",
+            if daemon_reachable {
+                "RUNNING"
+            } else {
+                "STOPPED"
+            },
+            creds.len(),
+            if kill_switch_active { "ACTIVE" } else { "OFF" }
+        );
+        println!("  {next_step}");
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn cmd_rotate(
+    vault_dir: &Path,
+    handle: &str,
+    from_stdin: bool,
+    from_clipboard: bool,
+    verify: bool,
+    yes: bool,
+    allow_loopback_for_tests: bool,
+    json_mode: bool,
+) -> Result<ExitCode> {
+    let (vault, _, _) = open_vault(vault_dir, false, false)?;
+    let existing = match vault.get_credential_by_handle(handle)? {
+        Some(cred) => cred,
+        None => {
+            let handles: Vec<String> = vault
+                .list_credentials()?
+                .into_iter()
+                .map(|c| c.handle)
+                .collect();
+            let refs: Vec<&str> = handles.iter().map(String::as_str).collect();
+            if let Some(suggestion) = suggest_closest(handle, &refs) {
+                let loc = Localizer::load(Some(vault_dir));
+                bail!(
+                    "handle '{handle}' not found. {}: `{suggestion}` (`sealmux rotate {suggestion}`). [SMX-E0006]",
+                    loc.t("error.did_you_mean")
+                );
+            }
+            bail!("handle '{handle}' not found [SMX-E0006]");
+        }
+    };
+
+    let new_secret = if from_stdin {
+        let mut buf = String::new();
+        io::stdin().read_to_string(&mut buf)?;
+        Zeroizing::new(buf.trim().to_string())
+    } else if from_clipboard {
+        let clip = read_clipboard()?;
+        let v = Zeroizing::new(clip.expose_secret().trim().to_string());
+        let _ = clear_clipboard();
+        v
+    } else {
+        Zeroizing::new(read_secret_line(&format!(
+            "Paste new secret for '{handle}' (hidden): "
+        ))?)
+    };
+
+    if new_secret.is_empty() {
+        bail!("Replacement secret cannot be empty. [SMX-E0022]");
+    }
+
+    let updated_payload = match existing.payload.expose_secret() {
+        CredentialPayload::ApiKey {
+            header_template, ..
+        } => CredentialPayload::ApiKey {
+            value: new_secret.as_str().to_string(),
+            header_template: header_template.clone(),
+        },
+        CredentialPayload::LoginPassword {
+            username,
+            totp,
+            login_url,
+            ..
+        } => CredentialPayload::LoginPassword {
+            username: username.clone(),
+            password: new_secret.as_str().to_string(),
+            totp: totp.clone(),
+            login_url: login_url.clone(),
+        },
+        CredentialPayload::TotpSecret { .. } => CredentialPayload::TotpSecret {
+            totp: new_secret.as_str().to_string(),
+        },
+        _ => CredentialPayload::ApiKey {
+            value: new_secret.as_str().to_string(),
+            header_template: None,
+        },
+    };
+
+    let meta = vault.upsert_credential(NewCredential {
+        handle: existing.meta.handle.clone(),
+        allowed_domains: existing.meta.allowed_domains.clone(),
+        injection_policy: existing.meta.injection_policy.clone(),
+        tags: existing.meta.tags.clone(),
+        provider_id: existing.meta.provider_id.clone(),
+        account_label: existing.meta.account_label.clone(),
+        payload: updated_payload,
+    })?;
+
+    let _ = vault.append_audit(NewAuditEvent {
+        agent_name: "cli".to_string(),
+        action: "credential_rotate".to_string(),
+        handle: Some(meta.handle.clone()),
+        target_host: meta.allowed_domains.first().cloned(),
+        decision: AuditDecision::Allow,
+        reason: format!("rotated secret to v{}", meta.version),
+    });
+
+    let mut verify_outcome = None;
+    if verify || (!yes && !from_stdin && !from_clipboard && io::stdin().is_terminal()) {
+        let registry = load_provider_registry(vault_dir);
+        let dlp = DlpEngine::new();
+        dlp.rebuild_from_vault(vault.as_ref())?;
+        let policy = DomainPolicy::with_loopback_for_tests(allow_loopback_for_tests);
+        let outcome = verify_saved_handle(
+            vault.as_ref(),
+            &registry,
+            &dlp,
+            &meta.handle,
+            meta.provider_id.as_deref(),
+            &policy,
+            "cli",
+        )
+        .await?;
+        verify_outcome = Some(outcome);
+    }
+
+    if json_mode {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "schema_version": "1",
+                "rotated": true,
+                "handle": meta.handle,
+                "version": meta.version,
+                "provider_id": meta.provider_id,
+                "allowed_domains": meta.allowed_domains,
+                "verification": verify_outcome,
+            }))?
+        );
+    } else {
+        let loc = Localizer::load(Some(vault_dir));
+        println!(
+            "{} (handle='{}', v{}, domains={})",
+            loc.t("rotate.success"),
+            meta.handle,
+            meta.version,
+            meta.allowed_domains.join(", ")
+        );
+        if let Some(v) = &verify_outcome {
+            println!("  Verify: {}", v.message);
+        }
+        println!("  Test  : sealmux test {}", meta.handle);
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_completions(action: CompletionsCommands, json_mode: bool) -> Result<ExitCode> {
+    let cmd = Cli::command();
+    match action {
+        CompletionsCommands::Powershell => {
+            print!("{}", render_completion_script(&cmd, ShellKind::PowerShell));
+        }
+        CompletionsCommands::Bash => {
+            print!("{}", render_completion_script(&cmd, ShellKind::Bash));
+        }
+        CompletionsCommands::Zsh => {
+            print!("{}", render_completion_script(&cmd, ShellKind::Zsh));
+        }
+        CompletionsCommands::Fish => {
+            print!("{}", render_completion_script(&cmd, ShellKind::Fish));
+        }
+        CompletionsCommands::Install { shell, dry_run } => {
+            let target_shell = match shell.as_deref() {
+                Some(raw) => ShellKind::parse(raw).map_err(|e| anyhow::anyhow!("{e}"))?,
+                None => ShellKind::detect_default(),
+            };
+            let report = install_completions(&cmd, &resolve_home_dir(), target_shell, dry_run)?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                let loc = Localizer::load(None);
+                println!(
+                    "{} ({} -> {})",
+                    loc.t("completions.installed"),
+                    report.shell,
+                    report.target_path
+                );
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_complete_dynamic(vault_dir: &Path, kind: &str) -> Result<ExitCode> {
+    match kind {
+        "handles" => {
+            if let Ok((vault, _, _)) = open_vault(vault_dir, false, false)
+                && let Ok(creds) = vault.list_credentials()
+            {
+                for c in creds {
+                    println!("{}", c.handle);
+                }
+            }
+        }
+        "providers" => {
+            let reg = load_provider_registry(vault_dir);
+            for p in reg.list() {
+                println!("{}", p.id);
+            }
+        }
+        _ => {}
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn read_secret_line(prompt: &str) -> Result<String> {

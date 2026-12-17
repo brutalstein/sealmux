@@ -1,0 +1,15 @@
+{
+  "status.title": "SealMux Yerel Durum",
+  "status.vault_missing": "Kasa henüz oluşturulmamış.",
+  "status.next_init": "Sonraki adım: Şifreli kasayı oluşturmak için `sealmux init` çalıştırın.",
+  "status.next_add": "Henüz kayıtlı anahtar yok. Çalıştırın: `sealmux add`",
+  "status.next_daemon": "Arka plan servisi çalışmıyor. Çalıştırın: `sealmux doctor --fix`",
+  "status.next_ready": "Hazır! Ayrıntılar için `sealmux status` çalıştırın veya yapay zeka asistanınıza sorun.",
+  "error.why_label": "neden",
+  "error.fix_label": "çözüm",
+  "error.causes_label": "olası nedenler",
+  "error.did_you_mean": "Bunu mu demek istediniz",
+  "backup.reminder": "İpucu: Kasa ana anahtarınızı çevrimdışı yedeklemek için bir kez `sealmux recovery export ~/sealmux-recovery.kit` çalıştırın.",
+  "rotate.success": "Gizli anahtar, aynı handle adı ve dar alan adı kilidi korunarak başarıyla yenilendi.",
+  "completions.installed": "Kabuk tamamlamaları başarıyla kuruldu."
+}

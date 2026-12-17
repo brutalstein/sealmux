@@ -496,3 +496,298 @@ fn guided_init_connects_detected_agent_and_capture_prompts_when_sidecar_missing(
 
     Ok(())
 }
+
+#[test]
+fn agent_docs_generate_check_detects_drift() -> anyhow::Result<()> {
+    let bin = locate_sealmux_binary()?;
+    let tmp = TempDir::new()?;
+
+    // Initial generate into isolated root directory
+    let gen_out = Command::new(&bin)
+        .args([
+            "agent-docs",
+            "generate",
+            "--root",
+            tmp.path().to_str().unwrap(),
+        ])
+        .output()?;
+    assert!(
+        gen_out.status.success(),
+        "generate failed: {}",
+        String::from_utf8_lossy(&gen_out.stderr)
+    );
+
+    // Immediate --check must succeed
+    let check_ok = Command::new(&bin)
+        .args([
+            "agent-docs",
+            "generate",
+            "--check",
+            "--root",
+            tmp.path().to_str().unwrap(),
+        ])
+        .output()?;
+    assert!(
+        check_ok.status.success(),
+        "--check should pass right after generate: {}",
+        String::from_utf8_lossy(&check_ok.stderr)
+    );
+
+    // Mutate generated command schema & AGENTS.md to simulate drift
+    let schema_path = tmp
+        .path()
+        .join("crates/sealmux-mcp/src/generated_cli_schema.json");
+    let agents_md_path = tmp.path().join("AGENTS.md");
+    fs::write(&schema_path, "{\"stale\":true}\n")?;
+    fs::write(&agents_md_path, "# drifted\n")?;
+
+    let check_fail = Command::new(&bin)
+        .args([
+            "agent-docs",
+            "generate",
+            "--check",
+            "--root",
+            tmp.path().to_str().unwrap(),
+            "--json",
+        ])
+        .output()?;
+    assert!(
+        !check_fail.status.success(),
+        "--check MUST fail when generated files drift"
+    );
+    let report: Value = serde_json::from_slice(&check_fail.stdout)?;
+    assert_eq!(report["ok"].as_bool(), Some(false));
+    let stale = report["stale_files"]
+        .as_array()
+        .expect("stale_files array")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    assert!(
+        stale.contains(&"AGENTS.md")
+            && stale.contains(&"crates/sealmux-mcp/src/generated_cli_schema.json"),
+        "expected both drifted files in stale_files: {stale:?}"
+    );
+
+    // Re-running generate heals drift cleanly
+    let regen = Command::new(&bin)
+        .args([
+            "agent-docs",
+            "generate",
+            "--root",
+            tmp.path().to_str().unwrap(),
+        ])
+        .output()?;
+    assert!(regen.status.success());
+    let recheck = Command::new(&bin)
+        .args([
+            "agent-docs",
+            "generate",
+            "--check",
+            "--root",
+            tmp.path().to_str().unwrap(),
+        ])
+        .output()?;
+    assert!(recheck.status.success());
+    Ok(())
+}
+
+#[test]
+fn no_arg_rotate_completions_did_you_mean_and_localization_work() -> anyhow::Result<()> {
+    let bin = locate_sealmux_binary()?;
+    let tmp = TempDir::new()?;
+    let vault_dir = tmp.path().join("vault");
+    let home_dir = tmp.path().join("home");
+    fs::create_dir_all(&home_dir)?;
+
+    // 1. No-arg on uninitialized vault in EN vs TR
+    let no_arg_en = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_LANG", "en")
+        .output()?;
+    assert!(no_arg_en.status.success());
+    let out_en = String::from_utf8_lossy(&no_arg_en.stdout);
+    assert!(out_en.contains("sealmux init"), "EN output: {out_en}");
+
+    let no_arg_tr = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_LANG", "tr")
+        .output()?;
+    assert!(no_arg_tr.status.success());
+    let out_tr = String::from_utf8_lossy(&no_arg_tr.stdout);
+    assert_ne!(out_en, out_tr, "SEALMUX_LANG=tr must localize messages");
+    assert!(
+        out_tr.contains("sealmux init"),
+        "CLI command must remain untranslated in TR: {out_tr}"
+    );
+
+    // 2. Init vault & verify no-arg status + backup reminder
+    let init_out = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_LANG", "en")
+        .args(["init", "--headless", "--no-service", "--no-guided"])
+        .output()?;
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let init_stdout = String::from_utf8_lossy(&init_out.stdout);
+    assert!(
+        init_stdout.contains("sealmux recovery export"),
+        "expected backup reminder after init: {init_stdout}"
+    );
+
+    let no_arg_json = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_LANG", "en")
+        .arg("--json")
+        .output()?;
+    assert!(no_arg_json.status.success());
+    let overview: Value = serde_json::from_slice(&no_arg_json.stdout)?;
+    assert_eq!(overview["schema_version"], "1");
+    assert_eq!(overview["next_command"], "sealmux add");
+
+    // 3. Add a fake Stripe key, then rotate it while preserving handle & narrow domain
+    let old_secret = "sk_test_fakeOldStripeSecret9876543210abcdef";
+    let new_secret = "sk_test_fakeNewStripeSecret1234567890fedcba";
+
+    let mut add_child = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .args([
+            "add",
+            "stripe",
+            "--handle",
+            "stripe_prod",
+            "--from-stdin",
+            "--yes",
+            "--no-verify",
+            "--json",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    add_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(old_secret.as_bytes())?;
+    let add_out = add_child.wait_with_output()?;
+    assert!(
+        add_out.status.success(),
+        "add failed: {}",
+        String::from_utf8_lossy(&add_out.stderr)
+    );
+
+    let mut rot_child = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .args(["rotate", "stripe_prod", "--from-stdin", "--yes", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    rot_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(new_secret.as_bytes())?;
+    let rot_out = rot_child.wait_with_output()?;
+    assert!(
+        rot_out.status.success(),
+        "rotate failed: {}",
+        String::from_utf8_lossy(&rot_out.stderr)
+    );
+    let rot_stdout = String::from_utf8_lossy(&rot_out.stdout);
+    let rot_stderr = String::from_utf8_lossy(&rot_out.stderr);
+    assert!(!rot_stdout.contains(old_secret) && !rot_stdout.contains(new_secret));
+    assert!(!rot_stderr.contains(old_secret) && !rot_stderr.contains(new_secret));
+    let rot_json: Value = serde_json::from_str(&rot_stdout)?;
+    assert_eq!(rot_json["schema_version"], "1");
+    assert_eq!(rot_json["rotated"], true);
+    assert_eq!(rot_json["version"], 2);
+    assert_eq!(rot_json["allowed_domains"], json!(["api.stripe.com"]));
+
+    // 4. "Did you mean" on mistyped handle & mistyped provider (EN & TR, keeping SMX-E####)
+    let typo_handle_tr = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_LANG", "tr")
+        .args(["rm", "stripe_prdo"])
+        .output()?;
+    assert!(!typo_handle_tr.status.success());
+    let typo_err = String::from_utf8_lossy(&typo_handle_tr.stderr);
+    assert!(
+        typo_err.contains("stripe_prod")
+            && typo_err.contains("Bunu mu demek istediniz")
+            && typo_err.contains("[SMX-E0006]"),
+        "expected localized Did-you-mean + SMX-E0006: {typo_err}"
+    );
+
+    let typo_prov_en = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_LANG", "en")
+        .args(["providers", "show", "strpe"])
+        .output()?;
+    assert!(!typo_prov_en.status.success());
+    let prov_err = String::from_utf8_lossy(&typo_prov_en.stderr);
+    assert!(
+        prov_err.contains("stripe")
+            && prov_err.contains("Did you mean")
+            && prov_err.contains("[SMX-E0019]"),
+        "expected Did-you-mean provider + SMX-E0019: {prov_err}"
+    );
+
+    // 5. Shell completions + dynamic handles & providers
+    for shell in ["powershell", "bash", "zsh", "fish"] {
+        let comp = Command::new(&bin)
+            .env("SEALMUX_HOME", &vault_dir)
+            .args(["completions", shell])
+            .output()?;
+        assert!(comp.status.success(), "completions {shell} failed");
+        let text = String::from_utf8_lossy(&comp.stdout);
+        assert!(
+            text.contains("__complete-dynamic handles")
+                && text.contains("__complete-dynamic providers"),
+            "completions {shell} missing dynamic hooks:\n{text}"
+        );
+    }
+
+    let dyn_handles = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .args(["__complete-dynamic", "handles"])
+        .output()?;
+    assert!(dyn_handles.status.success());
+    let handles_text = String::from_utf8_lossy(&dyn_handles.stdout);
+    assert!(handles_text.lines().any(|l| l == "stripe_prod"));
+    assert!(!handles_text.contains(new_secret));
+
+    let dyn_provs = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .args(["__complete-dynamic", "providers"])
+        .output()?;
+    assert!(dyn_provs.status.success());
+    let provs_text = String::from_utf8_lossy(&dyn_provs.stdout);
+    assert!(provs_text.lines().any(|l| l == "stripe"));
+    assert!(provs_text.lines().any(|l| l == "google_business"));
+
+    let install_dry = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_TEST_HOME", &home_dir)
+        .env("HOME", &home_dir)
+        .args([
+            "completions",
+            "install",
+            "--shell",
+            "bash",
+            "--dry-run",
+            "--json",
+        ])
+        .output()?;
+    assert!(install_dry.status.success());
+    let install_json: Value = serde_json::from_slice(&install_dry.stdout)?;
+    assert_eq!(install_json["schema_version"], "1");
+    assert_eq!(install_json["shell"], "bash");
+    assert_eq!(install_json["dry_run"], true);
+
+    Ok(())
+}

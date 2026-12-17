@@ -15,6 +15,7 @@ use crate::patcher::{
     patch_toml_mcp_server, read_json_or_jsonc_entry, read_toml_entry, restore_from_backup,
     unpatch_json_text, unpatch_jsonc_text, unpatch_toml_mcp_server,
 };
+use crate::skills::{install_skill_for_agent, remove_skill_for_agent};
 use crate::wsl::windows_path_to_wsl;
 
 /// Supported AI agent / runtime targets in the SealMux Multiplexer.
@@ -147,7 +148,7 @@ impl DiscoveryContext {
         }
     }
 
-    fn roaming_or_config_dir(&self) -> PathBuf {
+    pub(crate) fn roaming_or_config_dir(&self) -> PathBuf {
         if let Some(dir) = &self.app_data_dir {
             return dir.clone();
         }
@@ -190,6 +191,8 @@ pub struct ConnectOptions {
     pub rotate: bool,
     /// Translate CA / host paths for WSL2 compatibility.
     pub wsl_bridge: bool,
+    /// Install Agent Skill / assistant rule files alongside MCP configuration.
+    pub with_skill: bool,
 }
 
 /// Status record returned by `GET /api/v1/agents` and discovery scans.
@@ -215,6 +218,8 @@ pub struct ConnectOutcome {
     pub changed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_paths: Vec<String>,
 }
 
 /// Outcome returned by `POST /api/v1/agents/{name}/disconnect`.
@@ -654,14 +659,23 @@ impl AgentConnector for BuiltinConnector {
             && self.entry_matches_desired(&entry, ctx, use_stdio)
             && let Some(prefix) = self.find_active_token_prefix(entry.token.as_deref(), Some(vault))
         {
+            let skill_paths = if opts.with_skill {
+                install_skill_for_agent(self.kind, ctx, opts.dry_run)?
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let bak = backup_path_for(&path);
             return Ok(ConnectOutcome {
                 agent: self.kind.as_str().to_string(),
                 config_path: path.to_string_lossy().to_string(),
                 backup_path: bak.exists().then(|| bak.to_string_lossy().to_string()),
                 token_prefix: prefix,
-                changed: false,
+                changed: !skill_paths.is_empty(),
                 diff_preview: None,
+                skill_paths,
             });
         }
 
@@ -673,6 +687,14 @@ impl AgentConnector for BuiltinConnector {
                 use_stdio,
                 opts.wsl_bridge,
             )?;
+            let skill_paths = if opts.with_skill {
+                install_skill_for_agent(self.kind, ctx, true)?
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let bak = backup_path_for(&path);
             return Ok(ConnectOutcome {
                 agent: self.kind.as_str().to_string(),
@@ -685,6 +707,7 @@ impl AgentConnector for BuiltinConnector {
                 token_prefix: "smx_dry".to_string(),
                 changed: true,
                 diff_preview: Some(preview_raw),
+                skill_paths,
             });
         }
 
@@ -712,6 +735,14 @@ impl AgentConnector for BuiltinConnector {
             self.kind.format()
         };
         let outcome = atomic_write_verified(&path, write_fmt, &content)?;
+        let skill_paths = if opts.with_skill {
+            install_skill_for_agent(self.kind, ctx, false)?
+                .into_iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let _ = vault.append_audit(NewAuditEvent {
             agent_name: self.kind.as_str().to_string(),
@@ -724,10 +755,11 @@ impl AgentConnector for BuiltinConnector {
             target_host: None,
             decision: AuditDecision::Allow,
             reason: format!(
-                "configured {} ({}, prefix {})",
+                "configured {} ({}, prefix {}, skills={})",
                 path.display(),
                 if use_stdio { "stdio" } else { "http" },
-                minted.record.token_prefix
+                minted.record.token_prefix,
+                skill_paths.len()
             ),
         });
 
@@ -738,6 +770,7 @@ impl AgentConnector for BuiltinConnector {
             token_prefix: minted.record.token_prefix,
             changed: true,
             diff_preview: None,
+            skill_paths,
         })
     }
 
@@ -749,8 +782,9 @@ impl AgentConnector for BuiltinConnector {
     ) -> Result<DisconnectOutcome> {
         let path = self.config_path(ctx);
         let revoked_count = vault.revoke_agent_tokens_for_agent(self.kind.as_str())?;
+        let skill_changed = remove_skill_for_agent(self.kind, ctx, restore)?;
 
-        let (changed, restored_from) = if restore {
+        let (cfg_changed, restored_from) = if restore {
             let (restored, src) = restore_from_backup(&path)?;
             if !restored && path.exists() {
                 unpatch_file_in_place(self.kind, &path)?
@@ -765,6 +799,7 @@ impl AgentConnector for BuiltinConnector {
         } else {
             (revoked_count > 0, None)
         };
+        let changed = cfg_changed || skill_changed;
 
         let _ = vault.append_audit(NewAuditEvent {
             agent_name: self.kind.as_str().to_string(),

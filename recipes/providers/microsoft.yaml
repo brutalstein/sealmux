@@ -1,8 +1,16 @@
 id: microsoft
 display_name: Microsoft Graph / Entra ID
+aliases: [ms-graph, entra, entra-id, outlook-oauth, onedrive, office365]
+category: productivity
 kind: oauth2
 default_handle: microsoft_personal
+create_key_url: https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade
 docs_url: https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade
+oauth_preset: microsoft
+env_var_names:
+  - MICROSOFT_GRAPH_
+  - AZURE_AD_
+  - MSAL_
 allowed_domains:
   - graph.microsoft.com
 keywords:

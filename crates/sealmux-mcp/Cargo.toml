@@ -10,6 +10,7 @@ license.workspace = true
 sealmux-core.workspace = true
 sealmux-policy.workspace = true
 sealmux-lifecycle.workspace = true
+sealmux-connectors.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

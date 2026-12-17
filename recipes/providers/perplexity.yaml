@@ -1,7 +1,10 @@
 id: perplexity
 display_name: Perplexity
+aliases: [pplx, perplexity-ai, perpleksity]
+category: ai
 kind: api_key
 default_handle: perplexity_personal
+create_key_url: https://www.perplexity.ai/settings/api
 docs_url: https://www.perplexity.ai/settings/api
 allowed_domains:
   - api.perplexity.ai

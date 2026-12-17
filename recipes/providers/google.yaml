@@ -1,8 +1,12 @@
 id: google
 display_name: Google / Gemini
+aliases: [gemini, google-gemini, google_gemini, google-ai, gemni, gemini-api]
+category: ai
 kind: api_key
 default_handle: google_personal
+create_key_url: https://aistudio.google.com/apikey
 docs_url: https://aistudio.google.com/apikey
+oauth_preset: google
 allowed_domains:
   - "*.googleapis.com"
 env_var_names:

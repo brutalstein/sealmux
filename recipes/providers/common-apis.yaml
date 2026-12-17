@@ -1,7 +1,10 @@
 providers:
   - id: cloudflare
     display_name: Cloudflare
+    aliases: [cloudflare-api, cf, cloudfare]
+    category: cloud
     kind: api_key
+    create_key_url: https://dash.cloudflare.com/profile/api-tokens
     docs_url: https://dash.cloudflare.com/profile/api-tokens
     allowed_domains:
       - api.cloudflare.com
@@ -19,10 +22,18 @@ providers:
 
   - id: supabase
     display_name: Supabase
+    aliases: [supabase-api, supabse, supbase]
+    category: data
     kind: api_key
+    create_key_url: https://supabase.com/dashboard/account/tokens
     docs_url: https://supabase.com/dashboard/account/tokens
     allowed_domains:
       - "*.supabase.co"
+    domain_templates:
+      - template: "<project>.supabase.co"
+        variable: project
+        prompt: What is your Supabase project reference ID (the subdomain before `.supabase.co`)?
+        example: abcdefghij.supabase.co
     env_var_names:
       - SUPABASE_
     keywords: [supabase, postgres, database]
@@ -32,10 +43,15 @@ providers:
         description: Supabase personal access token (sbp_*)
     inject:
       - "header:Authorization: Bearer {secret}"
+      - "header:apikey: {secret}"
+    notes: Lock `--domains <your-project-ref>.supabase.co` instead of keeping the wildcard when calling a specific project.
 
   - id: twilio
     display_name: Twilio
+    aliases: [twilio-sms, twillo]
+    category: comms
     kind: api_key
+    create_key_url: https://console.twilio.com/
     docs_url: https://console.twilio.com/
     allowed_domains:
       - api.twilio.com
@@ -47,7 +63,10 @@ providers:
 
   - id: resend
     display_name: Resend
+    aliases: [resend-email, resnd]
+    category: comms
     kind: api_key
+    create_key_url: https://resend.com/api-keys
     docs_url: https://resend.com/api-keys
     allowed_domains:
       - api.resend.com
@@ -63,7 +82,10 @@ providers:
 
   - id: sendgrid
     display_name: SendGrid
+    aliases: [twilio-sendgrid, send-grid]
+    category: comms
     kind: api_key
+    create_key_url: https://app.sendgrid.com/settings/api_keys
     docs_url: https://app.sendgrid.com/settings/api_keys
     allowed_domains:
       - api.sendgrid.com
@@ -79,7 +101,10 @@ providers:
 
   - id: mistral
     display_name: Mistral AI
+    aliases: [mistral-ai, mistralai]
+    category: ai
     kind: api_key
+    create_key_url: https://console.mistral.ai/api-keys/
     docs_url: https://console.mistral.ai/api-keys/
     allowed_domains:
       - api.mistral.ai
@@ -91,7 +116,10 @@ providers:
 
   - id: cohere
     display_name: Cohere
+    aliases: [cohere-ai]
+    category: ai
     kind: api_key
+    create_key_url: https://dashboard.cohere.com/api-keys
     docs_url: https://dashboard.cohere.com/api-keys
     allowed_domains:
       - api.cohere.com
@@ -103,7 +131,10 @@ providers:
 
   - id: deepseek
     display_name: DeepSeek
+    aliases: [deepseek-ai, deep-seek]
+    category: ai
     kind: api_key
+    create_key_url: https://platform.deepseek.com/api_keys
     docs_url: https://platform.deepseek.com/api_keys
     allowed_domains:
       - api.deepseek.com
@@ -119,7 +150,10 @@ providers:
 
   - id: together
     display_name: Together AI
+    aliases: [together-ai, togetherai]
+    category: ai
     kind: api_key
+    create_key_url: https://api.together.xyz/settings/api-keys
     docs_url: https://api.together.xyz/settings/api-keys
     allowed_domains:
       - api.together.xyz
@@ -131,7 +165,10 @@ providers:
 
   - id: openrouter
     display_name: OpenRouter
+    aliases: [open-router]
+    category: ai
     kind: api_key
+    create_key_url: https://openrouter.ai/keys
     docs_url: https://openrouter.ai/keys
     allowed_domains:
       - openrouter.ai
@@ -147,7 +184,10 @@ providers:
 
   - id: elevenlabs
     display_name: ElevenLabs
+    aliases: [eleven-labs, 11labs]
+    category: ai
     kind: api_key
+    create_key_url: https://elevenlabs.io/app/settings/api-keys
     docs_url: https://elevenlabs.io/app/settings/api-keys
     allowed_domains:
       - api.elevenlabs.io
@@ -159,7 +199,10 @@ providers:
 
   - id: discord
     display_name: Discord
+    aliases: [discord-bot, disord]
+    category: comms
     kind: api_key
+    create_key_url: https://discord.com/developers/applications
     docs_url: https://discord.com/developers/applications
     allowed_domains:
       - discord.com
@@ -171,7 +214,10 @@ providers:
 
   - id: telegram
     display_name: Telegram Bot API
+    aliases: [telegram-bot, tg-bot, telegrm]
+    category: comms
     kind: api_key
+    create_key_url: https://core.telegram.org/bots#how-do-i-create-a-bot
     docs_url: https://core.telegram.org/bots
     allowed_domains:
       - api.telegram.org
@@ -183,7 +229,10 @@ providers:
 
   - id: datadog
     display_name: Datadog
+    aliases: [dd, data-dog]
+    category: cloud
     kind: api_key
+    create_key_url: https://app.datadoghq.com/organization-settings/api-keys
     docs_url: https://app.datadoghq.com/organization-settings/api-keys
     allowed_domains:
       - api.datadoghq.com
@@ -196,7 +245,10 @@ providers:
 
   - id: sentry
     display_name: Sentry
+    aliases: [sentry-io]
+    category: cloud
     kind: api_key
+    create_key_url: https://sentry.io/settings/account/api/auth-tokens/
     docs_url: https://sentry.io/settings/account/api/auth-tokens/
     allowed_domains:
       - sentry.io
@@ -212,7 +264,10 @@ providers:
 
   - id: vercel
     display_name: Vercel
+    aliases: [vercel-api, versel]
+    category: cloud
     kind: api_key
+    create_key_url: https://vercel.com/account/tokens
     docs_url: https://vercel.com/account/tokens
     allowed_domains:
       - api.vercel.com
@@ -224,7 +279,10 @@ providers:
 
   - id: netlify
     display_name: Netlify
+    aliases: [netlify-api, netlfy]
+    category: cloud
     kind: api_key
+    create_key_url: https://app.netlify.com/user/applications
     docs_url: https://app.netlify.com/user/applications
     allowed_domains:
       - api.netlify.com
@@ -236,7 +294,10 @@ providers:
 
   - id: fly
     display_name: Fly.io
+    aliases: [flyio, fly-io]
+    category: cloud
     kind: api_key
+    create_key_url: https://fly.io/user/personal_access_tokens
     docs_url: https://fly.io/user/personal_access_tokens
     allowed_domains:
       - api.machines.dev
@@ -248,7 +309,10 @@ providers:
 
   - id: brave_search
     display_name: Brave Search
+    aliases: [brave, brave-api]
+    category: data
     kind: api_key
+    create_key_url: https://api-dashboard.search.brave.com/app/keys
     docs_url: https://api-dashboard.search.brave.com/app/keys
     allowed_domains:
       - api.search.brave.com
@@ -260,7 +324,10 @@ providers:
 
   - id: tavily
     display_name: Tavily
+    aliases: [tavily-search]
+    category: data
     kind: api_key
+    create_key_url: https://app.tavily.com/home
     docs_url: https://app.tavily.com/home
     allowed_domains:
       - api.tavily.com
@@ -276,7 +343,10 @@ providers:
 
   - id: exa
     display_name: Exa
+    aliases: [exa-search, metaphor]
+    category: data
     kind: api_key
+    create_key_url: https://dashboard.exa.ai/api-keys
     docs_url: https://dashboard.exa.ai/api-keys
     allowed_domains:
       - api.exa.ai
@@ -288,7 +358,10 @@ providers:
 
   - id: posthog
     display_name: PostHog
+    aliases: [post-hog]
+    category: data
     kind: api_key
+    create_key_url: https://us.posthog.com/settings/user-api-keys
     docs_url: https://us.posthog.com/settings/user-api-keys
     allowed_domains:
       - app.posthog.com
@@ -304,7 +377,10 @@ providers:
 
   - id: hubspot
     display_name: HubSpot
+    aliases: [hub-spot]
+    category: productivity
     kind: api_key
+    create_key_url: https://developers.hubspot.com/docs/api/private-apps
     docs_url: https://developers.hubspot.com/docs/api/private-apps
     allowed_domains:
       - api.hubapi.com
@@ -316,10 +392,18 @@ providers:
 
   - id: shopify
     display_name: Shopify
+    aliases: [shopify-admin, shopfy, e-ticaret]
+    category: payments
     kind: api_key
+    create_key_url: https://shopify.dev/docs/apps/build/authentication
     docs_url: https://shopify.dev/docs/apps/build/authentication
     allowed_domains:
       - "*.myshopify.com"
+    domain_templates:
+      - template: "<shop>.myshopify.com"
+        variable: shop
+        prompt: What is your Shopify store subdomain (the name before `.myshopify.com`)?
+        example: my-store.myshopify.com
     env_var_names:
       - SHOPIFY_
     keywords: [shopify, store, ecommerce]
@@ -329,10 +413,14 @@ providers:
         description: Shopify Admin API access token (shpat_*)
     inject:
       - "header:X-Shopify-Access-Token: {secret}"
+    notes: Lock `--domains <your-shop>.myshopify.com` instead of keeping the wildcard subdomain.
 
   - id: figma
     display_name: Figma
+    aliases: [figma-api, fimga]
+    category: design
     kind: api_key
+    create_key_url: https://www.figma.com/developers/api#access-tokens
     docs_url: https://www.figma.com/developers/api#access-tokens
     allowed_domains:
       - api.figma.com
@@ -348,13 +436,22 @@ providers:
 
   - id: atlassian
     display_name: Atlassian / Jira / Confluence
+    aliases: [jira, confluence, jira-cloud, atlasian]
+    category: productivity
     kind: api_key
+    create_key_url: https://id.atlassian.com/manage-profile/security/api-tokens
     docs_url: https://id.atlassian.com/manage-profile/security/api-tokens
     allowed_domains:
       - "*.atlassian.net"
+    domain_templates:
+      - template: "<site>.atlassian.net"
+        variable: site
+        prompt: What is your Atlassian Cloud site name (the subdomain before `.atlassian.net`)?
+        example: acme-eng.atlassian.net
     env_var_names:
       - JIRA_
       - ATLASSIAN_
     keywords: [jira, atlassian, confluence, ticket]
     inject:
       - "header:Authorization: Bearer {secret}"
+    notes: Lock `--domains <your-site>.atlassian.net` for tighter Domain-Lock isolation.

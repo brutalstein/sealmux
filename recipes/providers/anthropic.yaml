@@ -1,7 +1,10 @@
 id: anthropic
 display_name: Anthropic (Claude)
+aliases: [claude, claude-api, anthropic-claude, antropic, claude-anahtar]
+category: ai
 kind: api_key
 default_handle: anthropic_personal
+create_key_url: https://console.anthropic.com/settings/keys
 docs_url: https://console.anthropic.com/settings/keys
 allowed_domains:
   - api.anthropic.com

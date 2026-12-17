@@ -141,6 +141,19 @@ impl InjectRule {
     }
 }
 
+/// Parameterized per-tenant hostname template (e.g. `<project>.supabase.co`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainTemplate {
+    /// Template hostname shown to users (`<project>.supabase.co`).
+    pub template: String,
+    /// Variable placeholder inside `template` (`project`).
+    pub variable: String,
+    /// Question prompting the user for their tenant/resource identifier.
+    pub prompt: String,
+    /// Concrete example host (`xyzcompany.supabase.co`).
+    pub example: String,
+}
+
 /// Optional read-only HTTP verification call for testing a stored credential.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerifySpec {
@@ -192,18 +205,30 @@ pub struct ProviderSpec {
     pub id: String,
     /// Display name shown in CLI and UI (`OpenAI`, `GitHub`, `Google / Gemini`).
     pub display_name: String,
+    /// Searchable aliases including alternate names, common typos, and Turkish terms.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Logical category (`ai`, `code`, `cloud`, `payments`, `comms`, `data`, `design`, `productivity`, `other`).
+    #[serde(default = "default_provider_category")]
+    pub category: String,
     /// Default credential kind (`api_key`, `oauth2`, `basic`, ...).
     #[serde(default = "default_credential_kind")]
     pub kind: CredentialKind,
     /// Suggested handle prefix when creating a new credential (`github_personal`).
     #[serde(default)]
     pub default_handle: Option<String>,
+    /// Official key creation / developer portal URL (falls back to `docs_url`).
+    #[serde(default)]
+    pub create_key_url: Option<String>,
     /// Documentation URL where the user can obtain a key or OAuth app.
     #[serde(default)]
     pub docs_url: Option<String>,
-    /// Default Domain-Lock patterns.
+    /// Default Domain-Lock patterns (narrowest official host set).
     #[serde(default)]
     pub allowed_domains: Vec<String>,
+    /// Parameterized domain templates for multi-tenant/resource hosts.
+    #[serde(default)]
+    pub domain_templates: Vec<DomainTemplate>,
     /// Environment variable exact names or `_`-terminated prefixes for `sealmux import`.
     #[serde(default)]
     pub env_var_names: Vec<String>,
@@ -216,6 +241,12 @@ pub struct ProviderSpec {
     /// Allowed secret injection locations (`header:...`, `query:...`, `body`).
     #[serde(default)]
     pub inject: Vec<String>,
+    /// Optional OAuth preset recipe ID (`google`, `github`, `microsoft`, ...).
+    #[serde(default)]
+    pub oauth_preset: Option<String>,
+    /// Concise guidance notes for users and AI assistants.
+    #[serde(default)]
+    pub notes: Option<String>,
     /// Optional read-only identity/health check specification.
     #[serde(default)]
     pub verify: Option<VerifySpec>,
@@ -229,6 +260,10 @@ pub struct ProviderSpec {
 
 fn default_credential_kind() -> CredentialKind {
     CredentialKind::ApiKey
+}
+
+fn default_provider_category() -> String {
+    "other".to_string()
 }
 
 impl ProviderSpec {
@@ -252,6 +287,14 @@ impl ProviderSpec {
         self.default_handle
             .clone()
             .unwrap_or_else(|| format!("{}_personal", self.id))
+    }
+
+    /// Official URL where a key or OAuth app is created (`create_key_url` or `docs_url`).
+    pub fn effective_create_key_url(&self) -> Option<&str> {
+        self.create_key_url
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| self.docs_url.as_deref().filter(|s| !s.trim().is_empty()))
     }
 }
 
@@ -379,6 +422,10 @@ const BUILTIN_PROVIDER_YAMLS: &[(&str, &str)] = &[
     (
         "recipes/providers/common-apis.yaml",
         include_str!("../../../recipes/providers/common-apis.yaml"),
+    ),
+    (
+        "recipes/providers/extended-apis.yaml",
+        include_str!("../../../recipes/providers/extended-apis.yaml"),
     ),
 ];
 
@@ -583,16 +630,56 @@ impl ProviderRegistry {
     }
 
     /// Suggest providers matching a natural-language user or agent description
-    /// (for example `"I need to call the GitHub API to open PRs"`).
+    /// (for example `"I need to call the GitHub API to open PRs"` or Turkish `"Stripe anahtarım"`).
     pub fn suggest_by_text(&self, need: &str) -> Vec<&ProviderSpec> {
-        let lower = need.trim().to_ascii_lowercase();
+        self.score_by_text(need)
+            .into_iter()
+            .map(|(_, spec)| spec)
+            .collect()
+    }
+
+    /// Fuzzy search providers by ID, aliases, display name, category, keywords, or typos.
+    pub fn search(&self, query: &str) -> Vec<&ProviderSpec> {
+        self.suggest_by_text(query)
+    }
+
+    /// Resolve a provider by exact ID or exact alias (case-insensitive).
+    pub fn resolve_id_or_alias(&self, query: &str) -> Option<&ProviderSpec> {
+        if let Some(exact) = self.get(query) {
+            return Some(exact);
+        }
+        let norm = normalize_lookup_token(query);
+        if norm.is_empty() {
+            return None;
+        }
+        self.providers.iter().find_map(|entry| {
+            let spec = &entry.spec;
+            if normalize_lookup_token(&spec.id) == norm
+                || normalize_lookup_token(&spec.display_name) == norm
+                || spec
+                    .aliases
+                    .iter()
+                    .any(|a| normalize_lookup_token(a) == norm)
+            {
+                Some(spec)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Score matching providers with numeric relevance weights (used by `howto` and `search`).
+    pub fn score_by_text(&self, query: &str) -> Vec<(usize, &ProviderSpec)> {
+        let lower = fold_turkish_lower(query);
         if lower.is_empty() {
             return Vec::new();
         }
-        let tokens: Vec<&str> = lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
+        let tokens: Vec<String> = lower
+            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+            .map(normalize_lookup_token)
             .filter(|t| t.len() >= 2)
             .collect();
+        let norm_full = normalize_lookup_token(&lower);
 
         let mut scored: Vec<(usize, &ProviderSpec)> = self
             .providers
@@ -600,36 +687,165 @@ impl ProviderRegistry {
             .filter_map(|entry| {
                 let spec = &entry.spec;
                 let mut score = 0usize;
-                let id_l = spec.id.to_ascii_lowercase();
-                let name_l = spec.display_name.to_ascii_lowercase();
+                let id_l = fold_turkish_lower(&spec.id);
+                let id_norm = normalize_lookup_token(&spec.id);
+                let name_l = fold_turkish_lower(&spec.display_name);
+                let name_norm = normalize_lookup_token(&spec.display_name);
+                let cat_l = fold_turkish_lower(&spec.category);
 
-                if lower.contains(&id_l) {
-                    score += 10;
+                if norm_full == id_norm || norm_full == name_norm {
+                    score += 50;
+                } else if contains_word(&lower, &id_l) || lower.contains(&id_l) {
+                    score += 18;
                 }
                 if lower.contains(&name_l) {
-                    score += 10;
+                    score += if name_l.contains(' ') { 24 } else { 16 };
                 }
+
+                for alias in &spec.aliases {
+                    let alias_l = fold_turkish_lower(alias);
+                    let alias_spaced = alias_l.replace(['-', '_'], " ");
+                    let alias_norm = normalize_lookup_token(alias);
+                    if norm_full == alias_norm {
+                        score += 45;
+                    } else if contains_word(&lower, &alias_l)
+                        || contains_word(&lower, &alias_spaced)
+                        || (alias_spaced.len() >= 4 && lower.contains(&alias_spaced))
+                    {
+                        score += if alias_spaced.contains(' ') { 22 } else { 15 };
+                    }
+                }
+
+                if tokens.contains(&cat_l) {
+                    score += 6;
+                }
+
                 for dom in &spec.allowed_domains {
                     let dom_clean = dom.trim_start_matches("*.").to_ascii_lowercase();
-                    if lower.contains(&dom_clean) {
-                        score += 8;
+                    if !dom_clean.is_empty() && lower.contains(&dom_clean) {
+                        score += 14;
                     }
                 }
+                for tmpl in &spec.domain_templates {
+                    let base = tmpl
+                        .template
+                        .split('.')
+                        .skip(1)
+                        .collect::<Vec<_>>()
+                        .join(".")
+                        .to_ascii_lowercase();
+                    if !base.is_empty() && lower.contains(&base) {
+                        score += 14;
+                    }
+                }
+
                 for kw in &spec.keywords {
-                    let kw_l = kw.to_ascii_lowercase();
-                    if lower.contains(&kw_l) {
+                    let kw_l = fold_turkish_lower(kw);
+                    let kw_norm = normalize_lookup_token(kw);
+                    if contains_word(&lower, &kw_l) {
+                        score += 9;
+                    } else if tokens.contains(&kw_norm) {
+                        score += 8;
+                    } else if kw_l.len() >= 4 && lower.contains(&kw_l) {
                         score += 5;
-                    } else if tokens.iter().any(|t| *t == kw_l) {
-                        score += 4;
                     }
                 }
+
+                // Typo tolerance against provider id & aliases (Levenshtein <= 2 for >=4 chars)
+                for tok in &tokens {
+                    if tok.len() >= 4 {
+                        if levenshtein_distance(tok, &id_norm) <= 1 && id_norm.len() >= 4 {
+                            score += 12;
+                        } else if levenshtein_distance(tok, &id_norm) == 2 && tok.len() >= 6 {
+                            score += 7;
+                        }
+                        for alias in &spec.aliases {
+                            let anorm = normalize_lookup_token(alias);
+                            if anorm.len() >= 4 && levenshtein_distance(tok, &anorm) <= 1 {
+                                score += 11;
+                            }
+                        }
+                    }
+                }
+
                 if score > 0 { Some((score, spec)) } else { None }
             })
             .collect();
 
         scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
-        scored.into_iter().map(|(_, spec)| spec).collect()
+        scored
     }
+}
+
+fn fold_turkish_lower(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .map(|ch| match ch {
+            'ı' | 'İ' | 'I' => 'i',
+            'ğ' | 'Ğ' => 'g',
+            'ü' | 'Ü' => 'u',
+            'ş' | 'Ş' => 's',
+            'ö' | 'Ö' => 'o',
+            'ç' | 'Ç' => 'c',
+            other => other.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+fn normalize_lookup_token(raw: &str) -> String {
+    fold_turkish_lower(raw)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')
+        .collect::<String>()
+        .replace(['-', ' '], "_")
+}
+
+fn contains_word(haystack_lower: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return false;
+    }
+    let bytes = haystack_lower.as_bytes();
+    let nbytes = needle_lower.as_bytes();
+    if nbytes.len() > bytes.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(rel) = haystack_lower[start..].find(needle_lower) {
+        let abs = start + rel;
+        let left_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let right_idx = abs + nbytes.len();
+        let right_ok = right_idx == bytes.len() || !bytes[right_idx].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+        if start >= bytes.len() {
+            break;
+        }
+    }
+    false
+}
+
+fn levenshtein_distance(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    if a_chars.is_empty() {
+        return b_chars.len();
+    }
+    if b_chars.is_empty() {
+        return a_chars.len();
+    }
+    let mut prev: Vec<usize> = (0..=b_chars.len()).collect();
+    let mut curr = vec![0usize; b_chars.len() + 1];
+    for (i, &ca) in a_chars.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b_chars.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b_chars.len()]
 }
 
 /// Propose a sanitized, deduplicated handle name (`github_personal`, `github_personal_2`, ...).
@@ -1156,6 +1372,70 @@ key_patterns:
         assert!(
             reg.infer_domains_for_env_key("CUSTOM_UNMAPPED_KEY")
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn builtin_registry_has_at_least_40_valid_providers_and_supports_fuzzy_search() {
+        let (reg, warnings) = ProviderRegistry::load_with_diagnostics(None);
+        assert!(
+            warnings.is_empty(),
+            "builtin providers produced warnings: {warnings:?}"
+        );
+        let all: Vec<&ProviderSpec> = reg.list().collect();
+        assert!(
+            all.len() >= 40,
+            "expected at least 40 built-in providers, got {}",
+            all.len()
+        );
+
+        for spec in &all {
+            assert!(
+                spec.effective_create_key_url().is_some(),
+                "provider `{}` missing create_key_url/docs_url",
+                spec.id
+            );
+            assert!(
+                !spec.key_patterns.is_empty() || !spec.env_var_names.is_empty(),
+                "provider `{}` must have at least one key_pattern or env_var_name",
+                spec.id
+            );
+            assert!(
+                !spec.allowed_domains.is_empty() || !spec.domain_templates.is_empty(),
+                "provider `{}` must define allowed_domains or domain_templates",
+                spec.id
+            );
+            for dom in &spec.allowed_domains {
+                assert_ne!(dom.trim(), "*", "provider `{}` has bare `*`", spec.id);
+                crate::domain::validate_domain_pattern(dom).unwrap_or_else(|e| {
+                    panic!("provider `{}` invalid domain `{dom}`: {e}", spec.id)
+                });
+            }
+        }
+
+        assert_eq!(
+            reg.resolve_id_or_alias("gemini").map(|p| p.id.as_str()),
+            Some("google")
+        );
+        assert_eq!(
+            reg.resolve_id_or_alias("jira").map(|p| p.id.as_str()),
+            Some("atlassian")
+        );
+        assert_eq!(
+            reg.resolve_id_or_alias("gmail").map(|p| p.id.as_str()),
+            Some("google_apis")
+        );
+        assert_eq!(
+            reg.search("strpe").first().map(|p| p.id.as_str()),
+            Some("stripe")
+        );
+        assert_eq!(
+            reg.search("supabse").first().map(|p| p.id.as_str()),
+            Some("supabase")
+        );
+        assert_eq!(
+            reg.search("google isletme").first().map(|p| p.id.as_str()),
+            Some("google_business")
         );
     }
 }

@@ -1,7 +1,10 @@
 id: xai
 display_name: xAI (Grok)
+aliases: [grok, x-ai]
+category: ai
 kind: api_key
 default_handle: xai_personal
+create_key_url: https://console.x.ai/
 docs_url: https://console.x.ai/
 allowed_domains:
   - api.x.ai

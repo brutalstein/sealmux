@@ -361,3 +361,47 @@ export interface AuditVerifyResponse {
   issues: string[];
   head_hash: string | null;
 }
+
+export type ShellKind = "powershell" | "bash" | "zsh" | "fish";
+
+export interface ShellCommandStep {
+  label: string;
+  command: string;
+  notes: string;
+}
+
+export interface HowtoOption {
+  id: string;
+  title: string;
+  command: string;
+}
+
+export interface DomainTemplate {
+  template: string;
+  variable: string;
+  prompt: string;
+  example: string;
+}
+
+export interface HowtoResponse {
+  schema_version: string;
+  kind: string;
+  confidence: string;
+  verified: boolean;
+  language: string;
+  shell: ShellKind;
+  provider_id: string | null;
+  display_name: string | null;
+  credential_kind: string | null;
+  create_key_url: string | null;
+  recommended_handle: string | null;
+  allowed_domains: string[];
+  domain_templates: DomainTemplate[];
+  steps: string[];
+  commands: ShellCommandStep[];
+  verify_command: string | null;
+  usage_example: string | null;
+  warnings: string[];
+  closest_options: HowtoOption[];
+  starter_provider_yaml: string | null;
+}

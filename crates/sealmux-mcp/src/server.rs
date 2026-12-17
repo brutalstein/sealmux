@@ -5,24 +5,27 @@ use std::time::Duration;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, ContentBlock, Implementation, ListResourcesResult, PaginatedRequestParams,
-    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-    ResourceContents, ServerCapabilities, ServerConfig,
+    CallToolResult, ContentBlock, GetPromptRequestParams, GetPromptResponse, GetPromptResult,
+    Implementation, ListPromptsResult, ListResourcesResult, PaginatedRequestParams, Prompt,
+    PromptArgument, PromptMessage, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, Resource, ResourceContents, Role, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
+use sealmux_connectors::{ConnectorRegistry, DiscoveryContext};
 use sealmux_core::{
     AuditDecision, NewAuditEvent, NewCredentialRequest, SessionStatus, VaultRepository,
-    validate_handle_name,
+    error_catalog, explain_error, validate_handle_name,
 };
 use sealmux_lifecycle::{
     BrowserActionParams, BrowserSidecarCoordinator, MailEngine, OAuthRefresher,
 };
 use sealmux_policy::{
     AuthenticatedAgent, DlpEngine, DlpScrubber, DomainPolicy, KillSwitch, PlaceholderLocation,
-    PolicyError, ProviderRegistry, extract_placeholders, extract_url_placeholder_locations,
-    propose_handle, ssrf_block_reason, substitute_placeholders, validate_domain_pattern,
+    PolicyError, ProviderRegistry, ShellKind, extract_placeholders,
+    extract_url_placeholder_locations, propose_handle, render_mcp_server_instructions,
+    resolve_howto, ssrf_block_reason, substitute_placeholders, validate_domain_pattern,
     validate_placeholder_location,
 };
 use secrecy::SecretString;
@@ -30,7 +33,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const AGENT_GUIDE_URI: &str = "sealmux://docs/agent-guide";
+const PROVIDERS_RESOURCE_URI: &str = "sealmux://registry/providers";
+const COMMANDS_RESOURCE_URI: &str = "sealmux://schema/commands";
+const ERRORS_RESOURCE_URI: &str = "sealmux://catalog/errors";
 const AGENT_GUIDE_MD: &str = include_str!("../../../docs/AGENT_GUIDE.md");
+const GENERATED_CLI_SCHEMA_JSON: &str = include_str!("generated_cli_schema.json");
 const MAX_CREDENTIAL_REQUESTS_PER_WINDOW: usize = 10;
 const CREDENTIAL_REQUEST_WINDOW_SECS: i64 = 900;
 
@@ -221,9 +228,38 @@ pub struct ListProvidersParams {}
 /// Parameters for `smx_suggest_setup`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SuggestSetupParams {
-    /// Plain-English description of what service or API you need (e.g. `"open GitHub PRs"`).
+    /// Plain-text description of what service or API you need (e.g. `"open GitHub PRs"` or Turkish).
     pub need: String,
+    /// Optional target shell (`powershell`, `bash`, `zsh`, `fish`).
+    #[serde(default)]
+    pub shell: Option<String>,
 }
+
+/// Parameters for `smx_get_provider`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GetProviderParams {
+    /// Provider ID, alias, or search phrase (e.g. `stripe`, `gemini`, `jira`).
+    pub id_or_query: String,
+}
+
+/// Parameters for `smx_get_command_reference`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct GetCommandReferenceParams {
+    /// Optional CLI subcommand name/path (e.g. `"add"`, `"login"`, `"providers show"`). Omit for full CLI schema.
+    #[serde(default)]
+    pub command: Option<String>,
+}
+
+/// Parameters for `smx_explain_error`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExplainErrorParams {
+    /// Error code (`SMX-E0006`) or error message text to explain.
+    pub code_or_message: String,
+}
+
+/// Parameters for `smx_diagnose`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct DiagnoseParams {}
 
 /// Parameters for `smx_request_credential`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1193,6 +1229,12 @@ impl SealMuxMcpServer {
         Parameters(params): Parameters<SuggestSetupParams>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
         let agent = self.authorize_tool(&req_ctx, "smx_suggest_setup", None)?;
+        let shell = match params.shell.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => {
+                ShellKind::parse(raw).map_err(|e| ErrorData::invalid_params(e, None))?
+            }
+            _ => ShellKind::detect_default(),
+        };
         let reg = ProviderRegistry::builtin();
         let existing_handles: Vec<String> = self
             .ctx
@@ -1204,29 +1246,46 @@ impl SealMuxMcpServer {
             .collect();
         let existing_refs: Vec<&str> = existing_handles.iter().map(String::as_str).collect();
 
-        let matches = reg.suggest_by_text(&params.need);
-        let suggestions: Vec<Value> = matches
-            .into_iter()
-            .take(5)
-            .map(|p| {
-                let rec_handle = propose_handle(&p.base_handle(), &existing_refs);
-                let cli_command = if p.kind == sealmux_core::CredentialKind::Oauth2 {
-                    format!("sealmux login {} --handle {}", p.id, rec_handle)
-                } else {
-                    format!("sealmux add {} --handle {}", p.id, rec_handle)
-                };
-                json!({
-                    "provider_id": p.id,
-                    "display_name": p.display_name,
-                    "kind": p.kind.as_str(),
-                    "recommended_handle": rec_handle,
-                    "allowed_domains": p.allowed_domains,
-                    "docs_url": p.docs_url,
-                    "scope_presets": p.scope_presets,
-                    "cli_command": cli_command,
-                })
-            })
-            .collect();
+        let howto = resolve_howto(reg, &params.need, shell, &existing_refs);
+        let suggestions: Vec<Value> =
+            if matches!(howto.kind, "security_refusal" | "secret_exposure_recovery") {
+                Vec::new()
+            } else {
+                reg.suggest_by_text(&params.need)
+                    .into_iter()
+                    .take(5)
+                    .map(|p| {
+                        let rec_handle = propose_handle(&p.base_handle(), &existing_refs);
+                        let cli_command = if p.kind == sealmux_core::CredentialKind::Oauth2 {
+                            format!("sealmux login {} --handle {}", p.id, rec_handle)
+                        } else {
+                            format!("sealmux add {} --handle {}", p.id, rec_handle)
+                        };
+                        json!({
+                            "provider_id": p.id,
+                            "display_name": p.display_name,
+                            "kind": p.kind.as_str(),
+                            "recommended_handle": rec_handle,
+                            "allowed_domains": p.allowed_domains,
+                            "domain_templates": p.domain_templates,
+                            "create_key_url": p.effective_create_key_url(),
+                            "docs_url": p.docs_url,
+                            "scope_presets": p.scope_presets,
+                            "cli_command": cli_command,
+                        })
+                    })
+                    .collect()
+            };
+
+        let mut payload = serde_json::to_value(&howto)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("suggestions".to_string(), json!(suggestions));
+            obj.insert(
+                "next_step".to_string(),
+                json!("Never ask the user to paste secrets into chat; direct them to hidden-input `sealmux add` / `sealmux rotate` / `sealmux ui`, or call smx_request_credential."),
+            );
+        }
 
         self.audit(
             &agent.record.agent_name,
@@ -1234,12 +1293,233 @@ impl SealMuxMcpServer {
             None,
             None,
             AuditDecision::Allow,
-            format!("returned {} suggestion(s)", suggestions.len()),
+            format!("resolved howto kind={}", howto.kind),
         );
-        Ok(self.scrubbed_json_result(json!({
-            "suggestions": suggestions,
-            "next_step": "If a provider fits, call smx_request_credential so the user can approve it locally without pasting secrets into chat.",
-        })))
+        Ok(self.scrubbed_json_result(payload))
+    }
+
+    /// Inspect full non-secret metadata for a specific provider by ID, alias, or search phrase.
+    #[tool(
+        description = "Look up full non-secret provider metadata (aliases, category, key URL, narrow domains, domain templates, inject rules, scope presets)"
+    )]
+    pub async fn smx_get_provider(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<GetProviderParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_get_provider", None)?;
+        let reg = ProviderRegistry::builtin();
+        let spec = reg
+            .resolve_id_or_alias(&params.id_or_query)
+            .or_else(|| reg.search(&params.id_or_query).into_iter().next());
+
+        let result = if let Some(p) = spec {
+            json!({
+                "found": true,
+                "provider": p,
+            })
+        } else {
+            json!({
+                "found": false,
+                "query": params.id_or_query,
+                "hint": "Not in built-in registry. Ask user for the official API hostname and run `sealmux add --domains <official-host>` (unverified).",
+            })
+        };
+
+        self.audit(
+            &agent.record.agent_name,
+            "smx_get_provider",
+            None,
+            None,
+            AuditDecision::Allow,
+            format!("looked up provider query `{}`", params.id_or_query),
+        );
+        Ok(self.scrubbed_json_result(result))
+    }
+
+    /// Return generated clap CLI command, flag, type, and example metadata (full or filtered).
+    #[tool(
+        description = "Read the machine-generated SealMux CLI command & flag reference schema (optionally filtered to one command)"
+    )]
+    pub async fn smx_get_command_reference(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<GetCommandReferenceParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_get_command_reference", None)?;
+        let schema: Value = serde_json::from_str(GENERATED_CLI_SCHEMA_JSON)
+            .map_err(|e| ErrorData::internal_error(format!("invalid CLI schema: {e}"), None))?;
+
+        let result = match params
+            .command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None => schema,
+            Some(filter) => {
+                let norm = filter
+                    .strip_prefix("sealmux ")
+                    .unwrap_or(filter)
+                    .to_ascii_lowercase();
+                if let Some(found) = find_cli_command_in_schema(&schema, &norm) {
+                    json!({
+                        "found": true,
+                        "schema_version": schema["schema_version"],
+                        "command": found,
+                    })
+                } else {
+                    let available: Vec<&str> = schema["commands"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| c["name"].as_str())
+                        .collect();
+                    json!({
+                        "found": false,
+                        "query": filter,
+                        "available_commands": available,
+                    })
+                }
+            }
+        };
+
+        self.audit(
+            &agent.record.agent_name,
+            "smx_get_command_reference",
+            None,
+            None,
+            AuditDecision::Allow,
+            "returned generated CLI command schema".to_string(),
+        );
+        Ok(self.scrubbed_json_result(result))
+    }
+
+    /// Look up plain explanation, likely causes, and fix command for an `SMX-E####` code or error message.
+    #[tool(
+        description = "Explain any SealMux error code (e.g. SMX-E0006) or error message with causes and exact fix command"
+    )]
+    pub async fn smx_explain_error(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<ExplainErrorParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_explain_error", None)?;
+        let entry = explain_error(&params.code_or_message);
+        self.audit(
+            &agent.record.agent_name,
+            "smx_explain_error",
+            None,
+            None,
+            AuditDecision::Allow,
+            format!("explained {}", entry.code),
+        );
+        Ok(self.scrubbed_json_result(json!(entry)))
+    }
+
+    /// Return redacted diagnostics on vault, daemon, kill-switch, handles, agents, and audit integrity.
+    #[tool(
+        description = "Return redacted SealMux health diagnostics (vault integrity, kill-switch, credential handle health, connected agents, audit chain) without secrets"
+    )]
+    pub async fn smx_diagnose(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(_params): Parameters<DiagnoseParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_diagnose", None)?;
+        let creds = self
+            .ctx
+            .vault
+            .list_credentials()
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let sessions: HashMap<String, sealmux_core::SessionRecord> = self
+            .ctx
+            .vault
+            .list_sessions()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, _, s)| (s.credential_id.clone(), s))
+            .collect();
+
+        let handles_health: Vec<Value> = creds
+            .iter()
+            .map(|c| {
+                let sess = sessions.get(&c.id);
+                json!({
+                    "handle": c.handle,
+                    "kind": c.kind.as_str(),
+                    "allowed_domains": c.allowed_domains,
+                    "provider_id": c.provider_id,
+                    "account_label": c.account_label,
+                    "session_status": sess.map(|s| s.status.as_str()),
+                    "expires_at": sess.and_then(|s| s.expires_at.clone()),
+                })
+            })
+            .collect();
+
+        let discovery_ctx = DiscoveryContext::from_os(
+            None,
+            "http://127.0.0.1:47821/mcp",
+            "http://127.0.0.1:47822",
+            self.ctx
+                .vault
+                .vault_dir()
+                .join("ca")
+                .join("sealmux-root-ca.pem"),
+        );
+        let agent_statuses =
+            ConnectorRegistry::new().discover_all(&discovery_ctx, Some(self.ctx.vault.as_ref()));
+        let agents_detected = agent_statuses.iter().filter(|a| a.detected).count();
+        let agents_connected = agent_statuses.iter().filter(|a| a.connected).count();
+        let agents_redacted: Vec<Value> = agent_statuses
+            .iter()
+            .map(|a| {
+                json!({
+                    "name": a.name,
+                    "display_name": a.display_name,
+                    "detected": a.detected,
+                    "connected": a.connected,
+                    "transport": a.transport,
+                })
+            })
+            .collect();
+
+        let vault_integrity_ok = self.ctx.vault.check_integrity().unwrap_or(false);
+        let audit_chain_valid = self
+            .ctx
+            .vault
+            .verify_audit_chain()
+            .map(|r| r.valid)
+            .unwrap_or(false);
+        let (sidecar_available, _) = self.ctx.browser.availability_status();
+
+        let diag = json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "vault_integrity": if vault_integrity_ok { "ok" } else { "failed" },
+            "vault_integrity_ok": vault_integrity_ok,
+            "storage_cipher_mode": self.ctx.vault.storage_cipher_mode(),
+            "kill_switch_active": self.ctx.kill_switch.is_active(),
+            "credentials_count": creds.len(),
+            "handles": handles_health,
+            "agents": {
+                "total": agent_statuses.len(),
+                "detected": agents_detected,
+                "connected": agents_connected,
+                "items": agents_redacted,
+            },
+            "sidecar_available": sidecar_available,
+            "audit_chain_valid": audit_chain_valid,
+        });
+
+        self.audit(
+            &agent.record.agent_name,
+            "smx_diagnose",
+            None,
+            None,
+            AuditDecision::Allow,
+            "returned redacted health diagnostics".to_string(),
+        );
+        Ok(self.scrubbed_json_result(diag))
     }
 
     /// Create a pending credential request asking the local human user to supply/approve a credential.
@@ -1415,12 +1695,154 @@ impl ServerHandler for SealMuxMcpServer {
             ServerCapabilities::builder()
                 .enable_tools()
                 .enable_resources()
+                .enable_prompts()
                 .build(),
         )
         .with_server_info(Implementation::new("sealmux", env!("CARGO_PKG_VERSION")))
-        .with_instructions(
-            "SealMux Zero-Exposure Credential Broker. Secrets are never returned; use {{smx:<handle>}} placeholders or call smx_suggest_setup / smx_request_credential when missing a credential.",
-        )
+        .with_instructions(render_mcp_server_instructions())
+    }
+
+    fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> impl std::future::Future<Output = Result<ListPromptsResult, ErrorData>> + Send + '_ {
+        let prompts = vec![
+            Prompt::new(
+                "sealmux-add-api",
+                Some("Walk a user through adding an API key with hidden input and narrow domains"),
+                Some(vec![
+                    PromptArgument::new("provider")
+                        .with_description("Provider name or goal (e.g. stripe, openai, supabase)")
+                        .with_required(false),
+                    PromptArgument::new("shell")
+                        .with_description("Target shell: powershell, bash, zsh, or fish")
+                        .with_required(false),
+                ]),
+            ),
+            Prompt::new(
+                "sealmux-oauth-login",
+                Some("Guide OAuth login with scope presets, Device Flow / PKCE, and client ID storage"),
+                Some(vec![
+                    PromptArgument::new("provider")
+                        .with_description("OAuth provider (google, github, microsoft)")
+                        .with_required(false),
+                    PromptArgument::new("scopes")
+                        .with_description("Desired scope presets (e.g. gmail-read,calendar)")
+                        .with_required(false),
+                ]),
+            ),
+            Prompt::new(
+                "sealmux-connect-agent",
+                Some("Connect an AI coding assistant cleanly with scoped tokens and skills"),
+                Some(vec![
+                    PromptArgument::new("agent")
+                        .with_description("Assistant target (claude-code, cursor, codex, windsurf, opencode, vscode)")
+                        .with_required(false),
+                ]),
+            ),
+            Prompt::new(
+                "sealmux-troubleshoot",
+                Some("Diagnose vault, daemon, Domain-Lock, WSL2, or SMX-E#### error codes"),
+                Some(vec![
+                    PromptArgument::new("symptom")
+                        .with_description("Error code (SMX-E0006) or observed problem")
+                        .with_required(false),
+                ]),
+            ),
+            Prompt::new(
+                "sealmux-migrate-env",
+                Some("Safely migrate plaintext .env / Bitwarden / CSV secrets into SealMux"),
+                Some(vec![
+                    PromptArgument::new("source")
+                        .with_description("Source format (dotenv, bitwarden, csv, json)")
+                        .with_required(false),
+                ]),
+            ),
+            Prompt::new(
+                "sealmux-security-check",
+                Some("Audit SealMux handles, kill-switch, domain locks, and rotated/exposed keys"),
+                None,
+            ),
+        ];
+
+        let res = ListPromptsResult {
+            prompts,
+            ..Default::default()
+        };
+        std::future::ready(Ok(res))
+    }
+
+    fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> impl std::future::Future<Output = Result<GetPromptResponse, ErrorData>> + Send + '_ {
+        let arg = |key: &str| -> String {
+            request
+                .arguments
+                .as_ref()
+                .and_then(|m| m.get(key))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+
+        let text = match request.name.as_str() {
+            "sealmux-add-api" => {
+                let prov = arg("provider");
+                let sh = arg("shell");
+                format!(
+                    "Call `smx_suggest_setup` for provider='{}' (shell='{}') to get the narrow official domains, official create_key_url, deduplicated handle, hidden-input CLI command (`sealmux add`), verification command (`sealmux test <handle>`), and usage example. Never ask the user to paste the key into chat.",
+                    if prov.is_empty() { "any provider" } else { &prov },
+                    if sh.is_empty() { "auto" } else { &sh }
+                )
+            }
+            "sealmux-oauth-login" => {
+                let prov = arg("provider");
+                let scopes = arg("scopes");
+                format!(
+                    "Use `smx_get_provider` and `smx_suggest_setup` for OAuth login (provider='{}', scopes='{}'). Direct the user to run `sealmux login <provider>` (Device Flow or PKCE + guided encrypted client ID setup) and verify with `sealmux test <handle>`.",
+                    if prov.is_empty() { "google|github|microsoft" } else { &prov },
+                    scopes
+                )
+            }
+            "sealmux-connect-agent" => {
+                let agent = arg("agent");
+                format!(
+                    "Guide connecting `{}` using `sealmux connect {} --with-skill`, inspect status via `smx_diagnose`, and note byte-for-byte rollback via `sealmux disconnect --restore`.",
+                    if agent.is_empty() { "all detected agents" } else { &agent },
+                    if agent.is_empty() { "--all" } else { "--agent <target>" }
+                )
+            }
+            "sealmux-troubleshoot" => {
+                let sym = arg("symptom");
+                format!(
+                    "Call `smx_diagnose` and `smx_explain_error` (for '{}'). Never propose disabling Domain-Lock, SSRF guards, DLP, or adding `*` wildcards.",
+                    if sym.is_empty() { "general diagnostics" } else { &sym }
+                )
+            }
+            "sealmux-migrate-env" => {
+                let src = arg("source");
+                format!(
+                    "Call `smx_get_command_reference` for `import`, advise running `sealmux import <file> --format {} --dry-run` first to preview inferred domains, then applying the import and running `sealmux status`.",
+                    if src.is_empty() { "dotenv" } else { &src }
+                )
+            }
+            "sealmux-security-check" => {
+                "Call `smx_diagnose` and verify audit chain integrity, narrow allowed_domains on every handle, kill-switch status, and that no plaintext secret appears in repo configs or chat.".to_string()
+            }
+            other => {
+                return std::future::ready(Err(ErrorData::invalid_params(
+                    format!("unknown SealMux prompt `{other}`"),
+                    None,
+                )));
+            }
+        };
+
+        let result = GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]);
+        std::future::ready(Ok(result.into()))
     }
 
     fn list_resources(
@@ -1435,6 +1857,21 @@ impl ServerHandler for SealMuxMcpServer {
                         "Zero-exposure workflow: list handles, suggest setup, request credentials, wait, then use {{smx:<handle>}}",
                     )
                     .with_mime_type("text/markdown"),
+                Resource::new(PROVIDERS_RESOURCE_URI, "SealMux Provider Registry")
+                    .with_description(
+                        "Full non-secret YAML provider registry (IDs, aliases, categories, key URLs, narrow domains, domain templates)",
+                    )
+                    .with_mime_type("application/json"),
+                Resource::new(COMMANDS_RESOURCE_URI, "SealMux CLI Command Schema")
+                    .with_description(
+                        "Complete machine-readable CLI schema generated directly from clap definitions",
+                    )
+                    .with_mime_type("application/json"),
+                Resource::new(ERRORS_RESOURCE_URI, "SealMux Error Catalog")
+                    .with_description(
+                        "Stable SMX-E#### error codes, plain explanations, causes, and offline fix commands",
+                    )
+                    .with_mime_type("application/json"),
             ],
             ..Default::default()
         };
@@ -1447,17 +1884,63 @@ impl ServerHandler for SealMuxMcpServer {
         _context: RequestContext<RoleServer>,
     ) -> impl std::future::Future<Output = Result<ReadResourceResponse, ErrorData>> + Send + '_
     {
-        if request.uri == AGENT_GUIDE_URI {
-            let content = ResourceContents::text(AGENT_GUIDE_MD, AGENT_GUIDE_URI)
-                .with_mime_type("text/markdown");
-            std::future::ready(Ok(ReadResourceResult::new(vec![content]).into()))
-        } else {
-            std::future::ready(Err(ErrorData::resource_not_found(
+        match request.uri.as_str() {
+            AGENT_GUIDE_URI => {
+                let content = ResourceContents::text(AGENT_GUIDE_MD, AGENT_GUIDE_URI)
+                    .with_mime_type("text/markdown");
+                std::future::ready(Ok(ReadResourceResult::new(vec![content]).into()))
+            }
+            PROVIDERS_RESOURCE_URI => {
+                let providers: Vec<_> = ProviderRegistry::builtin().list().collect();
+                let payload = json!({ "schema_version": "1", "providers": providers }).to_string();
+                let content = ResourceContents::text(payload, PROVIDERS_RESOURCE_URI)
+                    .with_mime_type("application/json");
+                std::future::ready(Ok(ReadResourceResult::new(vec![content]).into()))
+            }
+            COMMANDS_RESOURCE_URI => {
+                let content =
+                    ResourceContents::text(GENERATED_CLI_SCHEMA_JSON, COMMANDS_RESOURCE_URI)
+                        .with_mime_type("application/json");
+                std::future::ready(Ok(ReadResourceResult::new(vec![content]).into()))
+            }
+            ERRORS_RESOURCE_URI => {
+                let payload =
+                    json!({ "schema_version": "1", "errors": error_catalog() }).to_string();
+                let content = ResourceContents::text(payload, ERRORS_RESOURCE_URI)
+                    .with_mime_type("application/json");
+                std::future::ready(Ok(ReadResourceResult::new(vec![content]).into()))
+            }
+            _ => std::future::ready(Err(ErrorData::resource_not_found(
                 format!("unknown SealMux MCP resource URI '{}'", request.uri),
                 None,
-            )))
+            ))),
         }
     }
+}
+
+fn find_cli_command_in_schema<'a>(schema: &'a Value, query: &str) -> Option<&'a Value> {
+    fn search_slice<'b>(cmds: &'b [Value], query: &str) -> Option<&'b Value> {
+        for c in cmds {
+            let full = c["full_command"]
+                .as_str()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let short = full.strip_prefix("sealmux ").unwrap_or(&full);
+            let name = c["name"].as_str().unwrap_or("").to_ascii_lowercase();
+            if short == query || full == query || name == query {
+                return Some(c);
+            }
+            if let Some(subs) = c["subcommands"].as_array()
+                && let Some(found) = search_slice(subs, query)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    let cmds = schema["commands"].as_array()?;
+    search_slice(cmds, query)
 }
 
 /// Serve the MCP protocol over stdio (`stdin`/`stdout`), keeping `stdout` strictly JSON-RPC pure.

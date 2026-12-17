@@ -1,0 +1,15 @@
+{
+  "status.title": "SealMux Local Status",
+  "status.vault_missing": "Vault is not initialized yet.",
+  "status.next_init": "Next step: Run `sealmux init` to create your encrypted vault.",
+  "status.next_add": "No keys yet. Run: `sealmux add`",
+  "status.next_daemon": "Daemon is not running. Run: `sealmux doctor --fix`",
+  "status.next_ready": "Ready! Run `sealmux status` for details or ask your AI assistant.",
+  "error.why_label": "why",
+  "error.fix_label": "fix",
+  "error.causes_label": "causes",
+  "error.did_you_mean": "Did you mean",
+  "backup.reminder": "Tip: Back up your vault master key offline once with `sealmux recovery export ~/sealmux-recovery.kit`.",
+  "rotate.success": "Rotated secret cleanly while keeping handle and narrow domains intact.",
+  "completions.installed": "Installed shell completions cleanly."
+}

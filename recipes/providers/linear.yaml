@@ -1,7 +1,10 @@
 id: linear
 display_name: Linear
+aliases: [linear-app, liner]
+category: productivity
 kind: api_key
 default_handle: linear_personal
+create_key_url: https://linear.app/settings/api
 docs_url: https://linear.app/settings/api
 allowed_domains:
   - api.linear.app

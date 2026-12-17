@@ -94,8 +94,18 @@ jobs:
       - name: Test full workspace (unit, integration, red-team, e2e smoke)
         run: cargo test --workspace
 
+      - name: Run deterministic AI Mastery eval suite
+        run: cargo test --test eval_ai_mastery
+
       - name: Build release binary
         run: cargo build --release -p sealmux-cli --bin sealmux
+
+      - name: Verify generated agent docs & schema (no drift)
+        shell: bash
+        run: |
+          BIN="./target/release/sealmux"
+          [ -f "./target/release/sealmux.exe" ] && BIN="./target/release/sealmux.exe"
+          "$BIN" agent-docs generate --check
 
       - name: Verify release binary doctor smoke check
         shell: bash
@@ -107,3 +117,4 @@ jobs:
           SEALMUX_HOME="$TMP_VAULT" "$BIN" init --headless --no-service --json
           SEALMUX_HOME="$TMP_VAULT" "$BIN" status --json
           SEALMUX_HOME="$TMP_VAULT" "$BIN" doctor --json
+          SEALMUX_HOME="$TMP_VAULT" "$BIN" howto "add my stripe key" --json > /dev/null

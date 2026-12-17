@@ -4,6 +4,7 @@ pub mod audit;
 pub mod blob;
 pub mod crypto;
 pub mod error;
+pub mod error_catalog;
 pub mod models;
 pub mod recovery;
 pub mod unsealer;
@@ -12,6 +13,9 @@ pub mod vault;
 pub use audit::GENESIS_PREV_HASH;
 pub use crypto::{EnvelopeAad, MasterKey};
 pub use error::{CoreError, Result};
+pub use error_catalog::{
+    ErrorCatalogEntry, classify_error_message, error_catalog, explain_error, lookup_error_by_code,
+};
 pub use models::{
     AgentTokenRecord, ApprovalTier, AuditDecision, AuditEntry, AuditQuery, AuditVerificationReport,
     CredentialKind, CredentialMetadata, CredentialPayload, CredentialRequestRecord,

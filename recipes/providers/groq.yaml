@@ -1,7 +1,10 @@
 id: groq
 display_name: Groq
+aliases: [groqcloud, grok-fast, grq]
+category: ai
 kind: api_key
 default_handle: groq_personal
+create_key_url: https://console.groq.com/keys
 docs_url: https://console.groq.com/keys
 allowed_domains:
   - api.groq.com

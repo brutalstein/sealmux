@@ -1,8 +1,12 @@
 id: github
 display_name: GitHub
+aliases: [gh, git-hub, githb, github-pat, github-oauth]
+category: code
 kind: api_key
 default_handle: github_personal
+create_key_url: https://github.com/settings/tokens
 docs_url: https://github.com/settings/tokens
+oauth_preset: github
 allowed_domains:
   - api.github.com
 env_var_names:

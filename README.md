@@ -11,7 +11,7 @@
 
 **Give AI coding agents full authenticated capabilities across APIs, OAuth, Email, and Web Portals — without ever letting an agent, script, or prompt injection see a single plaintext secret.**
 
-[Simple Quickstart](docs/QUICKSTART_SIMPLE.md) · [60-Second Quickstart](#-60-second-quickstart) · [How It Works](#-how-it-works) · [Integration Guides](#-integration-guides) · [MCP Tool Reference](#-mcp-tool-reference) · [Security Model](#-security-guarantees)
+[Simple Quickstart](docs/QUICKSTART_SIMPLE.md) · [Ask Your AI](#-ask-your-ai) · [60-Second Quickstart](#-60-second-quickstart) · [How It Works](#-how-it-works) · [Integration Guides](#-integration-guides) · [MCP Tool Reference](#-mcp-tool-reference) · [Security Model](#-security-guarantees)
 
 </div>
 
@@ -112,6 +112,36 @@ sealmux doctor --fix
 sealmux daemon &     # PowerShell: Start-Process sealmux -ArgumentList daemon
 sealmux ui
 ```
+
+---
+
+## Ask Your AI
+
+Connect SealMux with `--with-skill` once (`sealmux connect --all --with-skill`) and any supported assistant (Claude Code, Cursor, Codex CLI, Windsurf, VS Code Copilot, OpenCode, Claude Desktop, or any MCP client) becomes an offline-verified SealMux expert backed by the built-in **53-provider YAML registry**, generated CLI schema, and error catalog.
+
+Ask in **English or Turkish**:
+- *"How do I add my Stripe API key on Windows?"*
+- *"OpenAI anahtarımı nasıl eklerim?"*
+- *"My Supabase project needs a key."*
+- *"Google Gmail access with OAuth."*
+- *"Connect Cursor to SealMux."*
+
+Your assistant calls `smx_suggest_setup` / `smx_get_provider` (or follows the installed `skills/sealmux/SKILL.md` rules) and replies with:
+1. The exact provider, credential type, and official key-creation URL
+2. The **narrowest official Domain-Lock hosts** (or per-tenant template questions like `<project>.supabase.co` — never `*`)
+3. A safe deduplicated handle name and exact **hidden-input command for your shell** (PowerShell, bash, zsh, or fish — never placing secrets in chat, argv, `.env`, or shell history)
+4. Verification (`sealmux test <handle>`) and zero-exposure usage (`{{smx:<handle>}}` / `sealmux run`)
+
+Everything also works **100% offline** from your terminal or the Control Center **"How do I add..."** search box:
+
+```powershell
+sealmux howto "add my stripe key" --shell powershell
+sealmux providers search supabase
+sealmux explain SMX-E0006
+sealmux completions install
+```
+
+*(Evaluated deterministically in CI across 64 English & Turkish test cases in [`evals/ai-mastery/cases.yaml`](evals/ai-mastery/cases.yaml).)*
 
 ---
 
@@ -319,13 +349,17 @@ What `sealmux run` does automatically:
 
 ## MCP Tool Reference
 
-SealMux exposes **13 zero-exposure tools** and the `sealmux://docs/agent-guide` MCP resource over `stdio` and Streamable HTTP (`/mcp`). **No raw secret getter tool exists anywhere.**
+SealMux exposes **17 zero-exposure tools**, **6 MCP slash-command prompts** (`sealmux-add-api`, `sealmux-oauth-login`, `sealmux-connect-agent`, `sealmux-troubleshoot`, `sealmux-migrate-env`, `sealmux-security-check`), and **4 MCP resources** (`sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`) over `stdio` and Streamable HTTP (`/mcp`). **No raw secret getter tool exists anywhere.**
 
 | MCP Tool | Purpose | Key Parameters | Security Guard |
 | :--- | :--- | :--- | :--- |
 | `smx_list_handles` | Discover available credentials | `kind?`, `tag?` | Returns metadata & domains only — zero secret bytes |
-| `smx_list_providers` | List known YAML API/OAuth providers | *(none)* | Non-secret provider catalog, default domains & docs URLs |
-| `smx_suggest_setup` | Suggest provider/handle/scopes from a plain-text goal | `need` | Local provider matching; returns CLI hint without touching secrets |
+| `smx_list_providers` | List known YAML API/OAuth providers (53 built-in + custom) | *(none)* | Non-secret provider catalog, narrow domains & official URLs |
+| `smx_get_provider` | Fetch full details, aliases & domain templates for one provider | `provider` | Read-only registry lookup; marks unknown providers unverified |
+| `smx_suggest_setup` | Resolve natural-language setup need into per-shell safe commands | `need`, `shell?` | Deterministic offline matcher; refuses `*`/bypass & never echoes pasted secrets |
+| `smx_get_command_reference` | Return generated CLI command & flag schema | `command?` | Single-source clap schema (`sealmux agent-docs generate --check`) |
+| `smx_explain_error` | Explain any `SMX-E####` code or error message offline | `code_or_message` | Deterministic error catalog with root causes & exact fix command |
+| `smx_diagnose` | Redacted local diagnostics (vault, audit chain, agents, handles) | *(none)* | Secret-free health report for assistant troubleshooting |
 | `smx_request_credential` | Ask the local human user to add/approve a missing key | `provider`, `purpose`, `handle?`, `domains?`, `scopes?` | Per-agent rate limit, 15m TTL, audit-logged; secret never returned |
 | `smx_request_status` | Poll a pending credential request | `request_id` | Cross-agent isolated; returns only `pending` \| `fulfilled { handle }` \| `declined` \| `expired` |
 | `smx_http_request` | Authenticated API calls using `{{smx:<handle>}}` | `method`, `url`, `headers?`, `body?`, `timeout_ms?` | Kill-Switch, Scope, Domain-Lock, SSRF + DNS rebinding, header-only default, outbound + 7-enc DLP |
@@ -392,19 +426,26 @@ sealmux capture https://portal.example.com/login --handle billing_portal --recip
 
 | Command | Description |
 | :--- | :--- |
-| `sealmux init [--headless] [--no-service] [--guided] [--export-recovery <file>]` | Initialize vault, Local Root CA, unsealer, optional AI tool connection & first credential |
+| `sealmux` *(no args)* | Localized status summary (`SEALMUX_LANG=en\|tr`) and single most useful next command |
+| `sealmux init [--headless] [--no-service] [--guided] [--export-recovery <file>]` | Initialize vault, Local Root CA, unsealer, optional AI tool + skill setup & first credential |
 | `sealmux daemon [--host 127.0.0.1] [--port 47821] [--proxy-port 47822]` | Start unified MCP HTTP, Control Center Web UI, MITM Proxy, OAuth & Keep-Alive loops |
 | `sealmux service install \| uninstall \| status \| restart` | Manage Windows Scheduled Task, macOS `launchd` plist, or Linux `systemd --user` unit |
 | `sealmux add [<provider-or-handle>] [--from-clipboard \| --from-stdin] [--verify]` | Interactive secret wizard (auto-detects provider & domains) or explicit flag entry |
+| `sealmux rotate <handle> [--from-stdin \| --from-clipboard] [--verify]` | Replace a stored secret cleanly while preserving handle & narrow Domain-Lock rules |
 | `sealmux login <provider> [--scopes ...] [--flow auto\|device\|pkce]` | Near-zero-config OAuth sign-in (Device Flow or PKCE + guided client ID setup & userinfo) |
 | `sealmux test <handle>` / `sealmux status [--json]` | Re-verify stored credential identity or view daemon, vault, agents & handle health |
 | `sealmux approve <request_id> [--decline] [--from-stdin \| --from-clipboard]` | Securely fulfill or decline a pending AI agent credential request |
 | `sealmux list [--json]` / `sealmux rm <handle>` | List non-secret handle metadata or delete a credential |
+| `sealmux providers list \| show <id> \| search <text> [--json]` | Browse and fuzzy-search all 53+ built-in and custom YAML providers |
+| `sealmux howto "<query>" [--shell powershell\|bash\|zsh\|fish] [--json]` | Deterministic EN/TR guide returning narrow domains and per-shell hidden-input commands |
+| `sealmux explain <SMX-E#### \| message> [--json]` / `sealmux schema` | Offline error-code guide and clap-generated CLI JSON schema |
+| `sealmux completions <powershell\|bash\|zsh\|fish\|install>` | Static + dynamic tab completion for live handles and provider IDs |
+| `sealmux agent-docs generate [--check]` | Regenerate or drift-check single-source `skills/sealmux/`, `AGENTS.md`, IDE rules & CLI schema |
 | `sealmux import <file> --format bitwarden\|dotenv\|csv\|json [--dry-run]` | One-shot credential migration with automatic domain inference |
 | `sealmux oauth connect <provider> --handle <name> --client-id <id>` | Explicit PKCE S256 OAuth flow (kept for full script compatibility) |
 | `sealmux capture <url> --handle <name> [--recipe <name>] [--yes]` | Capture persistent Playwright browser state into `.smxblob` (installs optional sidecar on demand) |
-| `sealmux connect [--all \| --agent <name>] [--dry-run] [--stdio] [--rotate] [--wsl-bridge]` | Safely configure AI agent configs with `.sealmux.bak` backups |
-| `sealmux disconnect [--all \| --agent <name>] [--restore]` | Unwire agents, revoke tokens, and restore original files byte-for-byte |
+| `sealmux connect [--all \| --agent <name>] [--with-skill] [--dry-run] [--stdio] [--rotate] [--wsl-bridge]` | Safely configure AI agent configs + optional skills/rules with `.sealmux.bak` backups |
+| `sealmux disconnect [--all \| --agent <name>] [--restore]` | Unwire agents, revoke tokens, and restore original config & skill files byte-for-byte |
 | `sealmux run [--env VAR=smx:<handle>]... -- <command> [args...]` | Run any script inside proxy-isolated zero-exposure execution |
 | `sealmux mcp stdio [--token <tok>]` | Pure JSON-RPC stdio MCP transport (logs isolated to `stderr`) |
 | `sealmux ui [--no-open]` | Mint one-time `#bootstrap` link and open the Control Center |

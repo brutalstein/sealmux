@@ -250,6 +250,7 @@ pub fn build_daemon_router(
         .route("/providers", get(api_list_providers))
         .route("/providers/detect", post(api_detect_secret))
         .route("/suggest", post(api_suggest_setup))
+        .route("/howto", post(api_howto))
         .route("/requests", get(api_list_requests))
         .route("/requests/{id}/approve", post(api_approve_request))
         .route("/requests/{id}/decline", post(api_decline_request))
@@ -1109,6 +1110,46 @@ async fn api_suggest_setup(
         })
         .collect();
     Ok(axum::Json(json!({ "suggestions": suggestions })))
+}
+
+#[derive(Deserialize)]
+struct HowtoApiRequest {
+    query: String,
+    #[serde(default)]
+    shell: Option<String>,
+}
+
+async fn api_howto(
+    State(state): State<Arc<DaemonAppState>>,
+    body: Bytes,
+) -> Result<axum::Json<Value>, ApiError> {
+    let req: HowtoApiRequest = parse_json_required(&body)?;
+    if req.query.trim().is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "query must not be empty",
+        ));
+    }
+    let shell = match req.shell.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => sealmux_policy::ShellKind::parse(raw)
+            .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e))?,
+        _ => sealmux_policy::ShellKind::detect_default(),
+    };
+    let reg = crate::wizard::load_provider_registry(&state.vault_dir);
+    let existing_handles: Vec<String> = state
+        .mcp
+        .vault
+        .list_credentials()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.handle)
+        .collect();
+    let existing_refs: Vec<&str> = existing_handles.iter().map(String::as_str).collect();
+    let out = sealmux_policy::resolve_howto(&reg, &req.query, shell, &existing_refs);
+    Ok(axum::Json(
+        serde_json::to_value(out).map_err(|e| ApiError::internal(e.to_string()))?,
+    ))
 }
 
 async fn api_list_requests(

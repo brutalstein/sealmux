@@ -242,6 +242,31 @@ impl SqliteVault {
         f(&mut guard)
     }
 
+    /// Read a non-secret operational metadata flag from `vault_meta` (e.g. `recovery_exported_at`).
+    pub fn get_meta_flag(&self, key: &str) -> Result<Option<String>> {
+        self.with_connection(|conn| {
+            let val: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM vault_meta WHERE key = ?1",
+                    params![key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(val)
+        })
+    }
+
+    /// Persist a non-secret operational metadata flag inside `vault_meta`.
+    pub fn set_meta_flag(&self, key: &str, value: &str) -> Result<()> {
+        self.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO vault_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?;
+            Ok(())
+        })
+    }
+
     fn configure_and_migrate(&self) -> Result<()> {
         let dek = &self.dek;
         self.with_connection(|conn| {

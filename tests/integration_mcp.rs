@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http::{Response, StatusCode};
-use rmcp::model::{CallToolRequestParams, ReadResourceRequestParams};
+use rmcp::model::{CallToolRequestParams, GetPromptRequestParams, ReadResourceRequestParams};
 use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
@@ -214,11 +214,15 @@ async fn mcp_stdio_transport_enforces_pure_jsonrpc_and_zero_exposure() -> anyhow
 
     let tools = client.list_all_tools().await?;
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-    assert_eq!(names.len(), 13);
+    assert_eq!(names.len(), 17);
     for expected in [
         "smx_list_handles",
         "smx_list_providers",
+        "smx_get_provider",
         "smx_suggest_setup",
+        "smx_get_command_reference",
+        "smx_explain_error",
+        "smx_diagnose",
         "smx_request_credential",
         "smx_request_status",
         "smx_http_request",
@@ -323,7 +327,7 @@ async fn mcp_streamable_http_injects_secrets_and_scrubs_responses() -> anyhow::R
     let client = rmcp::serve_client((), transport).await?;
 
     let tools = client.list_all_tools().await?;
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 17);
 
     // 1. smx_http_request: injects API key and scrubs response echo.
     let http_args = json!({
@@ -716,5 +720,184 @@ async fn mcp_agent_credential_request_and_cli_approve_workflow() -> anyhow::Resu
     stdio_server.await??;
     ct.cancel();
     http_server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_ai_mastery_tools_prompts_resources_and_scope_denial() -> anyhow::Result<()> {
+    let (_tmp, ctx, vault, token) = setup_test_ctx(vec![])?;
+    let full_agent = sealmux_policy::AuthenticatedAgent {
+        record: vault
+            .find_agent_token_by_hash(&sealmux_core::crypto::sha256_hex(token.as_bytes()))?
+            .expect("agent token"),
+    };
+
+    // Restricted agent token: excludes `smx_diagnose` from allowed_tools.
+    let limited_mint = issue_and_store_agent_token(
+        vault.as_ref(),
+        "limited-agent",
+        vec!["*".to_string()],
+        vec![
+            "smx_list_handles".to_string(),
+            "smx_list_providers".to_string(),
+        ],
+        120,
+    )?;
+    let limited_tok = limited_mint.token.expose_secret().to_string();
+
+    // 1. Stdio transport check (instructions, tools, prompts, resources)
+    let (c_stdio, s_stdio) = tokio::io::duplex(64 * 1024);
+    let stdio_ctx = Arc::clone(&ctx);
+    let stdio_srv = tokio::spawn(async move { serve_mcp_io(stdio_ctx, full_agent, s_stdio).await });
+    let stdio_client = rmcp::serve_client((), c_stdio).await?;
+
+    let info_instructions = stdio_client
+        .peer_info()
+        .and_then(|i| i.instructions.clone())
+        .unwrap_or_default();
+    assert!(info_instructions.contains("Zero-Exposure"));
+
+    let prompts = stdio_client.list_all_prompts().await?;
+    assert_eq!(prompts.len(), 6);
+    for expected in [
+        "sealmux-add-api",
+        "sealmux-oauth-login",
+        "sealmux-connect-agent",
+        "sealmux-troubleshoot",
+        "sealmux-migrate-env",
+        "sealmux-security-check",
+    ] {
+        assert!(
+            prompts.iter().any(|p| p.name == expected),
+            "missing prompt {expected}"
+        );
+    }
+    let prompt_res = stdio_client
+        .get_prompt(
+            GetPromptRequestParams::new("sealmux-add-api").with_arguments(
+                json!({ "provider": "stripe", "shell": "powershell" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await?;
+    assert!(!prompt_res.messages.is_empty());
+
+    let resources = stdio_client.list_all_resources().await?;
+    assert_eq!(resources.len(), 4);
+    for uri in [
+        "sealmux://docs/agent-guide",
+        "sealmux://registry/providers",
+        "sealmux://schema/commands",
+        "sealmux://catalog/errors",
+    ] {
+        assert!(
+            resources.iter().any(|r| r.uri == uri),
+            "missing resource {uri}"
+        );
+        let read_res = stdio_client
+            .read_resource(ReadResourceRequestParams::new(uri))
+            .await?;
+        assert!(!serde_json::to_string(&read_res)?.is_empty());
+    }
+
+    // 2. Streamable HTTP transport check (new tools + scope refusal)
+    let ct = CancellationToken::new();
+    let app = build_mcp_http_router(Arc::clone(&ctx), AgentRateLimiter::new(), ct.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let http_srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let http_client = rmcp::serve_client(
+        (),
+        StreamableHttpClientTransport::with_client(
+            reqwest::Client::builder().no_proxy().build()?,
+            StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp"))
+                .auth_header(token),
+        ),
+    )
+    .await?;
+
+    let get_prov = http_client
+        .call_tool(
+            CallToolRequestParams::new("smx_get_provider").with_arguments(
+                json!({ "id_or_query": "gemini" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await?;
+    assert_eq!(call_result_json(&get_prov)?["provider"]["id"], "google");
+
+    let suggest_ps = http_client
+        .call_tool(
+            CallToolRequestParams::new("smx_suggest_setup").with_arguments(
+                json!({ "need": "add stripe key", "shell": "powershell" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await?;
+    let suggest_json = call_result_json(&suggest_ps)?;
+    assert_eq!(suggest_json["provider_id"], "stripe");
+    assert_eq!(suggest_json["shell"], "powershell");
+
+    let cmd_ref = http_client
+        .call_tool(
+            CallToolRequestParams::new("smx_get_command_reference")
+                .with_arguments(json!({ "command": "add" }).as_object().unwrap().clone()),
+        )
+        .await?;
+    let cmd_json = call_result_json(&cmd_ref)?;
+    assert_eq!(cmd_json["found"], true);
+    assert_eq!(cmd_json["command"]["full_command"], "sealmux add");
+
+    let explain = http_client
+        .call_tool(
+            CallToolRequestParams::new("smx_explain_error").with_arguments(
+                json!({ "code_or_message": "SMX-E0006" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await?;
+    assert_eq!(call_result_json(&explain)?["code"], "SMX-E0006");
+
+    let diag = http_client
+        .call_tool(CallToolRequestParams::new("smx_diagnose"))
+        .await?;
+    let diag_json = call_result_json(&diag)?;
+    assert_eq!(diag_json["audit_chain_valid"], true);
+    assert!(diag_json["credentials_count"].as_u64().unwrap_or(0) >= 2);
+
+    // 3. Limited agent token WITHOUT `smx_diagnose` MUST be denied cleanly.
+    let limited_client = rmcp::serve_client(
+        (),
+        StreamableHttpClientTransport::with_client(
+            reqwest::Client::builder().no_proxy().build()?,
+            StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp"))
+                .auth_header(limited_tok),
+        ),
+    )
+    .await?;
+    let denied_err = limited_client
+        .call_tool(CallToolRequestParams::new("smx_diagnose"))
+        .await
+        .expect_err("limited agent must be rejected from smx_diagnose")
+        .to_string();
+    assert!(denied_err.contains("forbidden") && denied_err.contains("smx_diagnose"));
+
+    limited_client.cancel().await?;
+    http_client.cancel().await?;
+    stdio_client.cancel().await?;
+    stdio_srv.await??;
+    ct.cancel();
+    http_srv.abort();
     Ok(())
 }

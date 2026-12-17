@@ -1,7 +1,10 @@
 id: openai
 display_name: OpenAI
+aliases: [chatgpt, gpt, gpt-4, gpt4, open-ai, openia, openai-anahtar]
+category: ai
 kind: api_key
 default_handle: openai_personal
+create_key_url: https://platform.openai.com/api-keys
 docs_url: https://platform.openai.com/api-keys
 allowed_domains:
   - api.openai.com

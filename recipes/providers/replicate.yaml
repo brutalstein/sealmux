@@ -1,7 +1,10 @@
 id: replicate
 display_name: Replicate
+aliases: [replicat, replicate-ai]
+category: ai
 kind: api_key
 default_handle: replicate_personal
+create_key_url: https://replicate.com/account/api-tokens
 docs_url: https://replicate.com/account/api-tokens
 allowed_domains:
   - api.replicate.com

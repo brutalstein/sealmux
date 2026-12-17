@@ -1,0 +1,255 @@
+providers:
+  - id: google_apis
+    display_name: Google APIs (OAuth)
+    aliases: [google-oauth, gmail, google-calendar, google-drive, gmail-api, google-giris, google-oauth2]
+    category: productivity
+    kind: oauth2
+    default_handle: google_oauth
+    create_key_url: https://console.cloud.google.com/apis/credentials
+    docs_url: https://console.cloud.google.com/apis/credentials
+    allowed_domains:
+      - gmail.googleapis.com
+      - www.googleapis.com
+      - oauth2.googleapis.com
+    env_var_names:
+      - GOOGLE_CLIENT_ID
+      - GOOGLE_OAUTH_
+    keywords: [google, oauth, gmail, calendar, drive, giris, e-posta, takvim]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    oauth_preset: google
+    notes: Use `sealmux login google --scopes gmail-read,calendar` for Device Flow or Loopback PKCE OAuth with automatic 75% TTL refresh.
+    scope_presets:
+      - id: gmail-read
+        label: Gmail (read-only)
+        description: Read email messages and threads without sending or deleting
+        scopes: [openid, email, https://www.googleapis.com/auth/gmail.readonly]
+      - id: calendar
+        label: Google Calendar
+        description: Read and manage calendar events
+        scopes: [openid, email, https://www.googleapis.com/auth/calendar.events]
+      - id: drive-read
+        label: Google Drive (read-only)
+        description: Read files in Google Drive
+        scopes: [openid, email, https://www.googleapis.com/auth/drive.readonly]
+      - id: full-profile
+        label: Basic Google profile
+        description: Read your email address and profile name
+        scopes: [openid, email, profile]
+
+  - id: google_business
+    display_name: Google Business Profile
+    aliases: [google-business-profile, gbp, google-my-business, google-isletme, isletme-profili]
+    category: productivity
+    kind: oauth2
+    default_handle: google_business
+    create_key_url: https://console.cloud.google.com/apis/credentials
+    docs_url: https://developers.google.com/my-business/content/basic-setup
+    allowed_domains:
+      - mybusinessbusinessinformation.googleapis.com
+      - mybusinessaccountmanagement.googleapis.com
+      - oauth2.googleapis.com
+    env_var_names:
+      - GOOGLE_BUSINESS_
+    keywords: [google, business, profile, locations, reviews, isletme]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    oauth_preset: google
+    notes: Uses Google OAuth (`sealmux login google --scopes https://www.googleapis.com/auth/business.manage`) locked strictly to Google Business Profile API hosts.
+
+  - id: bitbucket
+    display_name: Bitbucket
+    aliases: [bitbucket-cloud, bitbuket, atlassian-bitbucket]
+    category: code
+    kind: api_key
+    default_handle: bitbucket_personal
+    create_key_url: https://bitbucket.org/account/settings/app-passwords/
+    docs_url: https://developer.atlassian.com/cloud/bitbucket/rest/intro/
+    allowed_domains:
+      - api.bitbucket.org
+    env_var_names:
+      - BITBUCKET_
+    keywords: [bitbucket, git, repo, pull request, pipeline]
+    key_patterns:
+      - regex: "^ATBB[A-Za-z0-9]{24,}$"
+        confidence: high
+        description: Bitbucket repository/workspace access token (ATBB*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: https://api.bitbucket.org/2.0/user
+      expected_status: [200]
+      identity_fields: [username, display_name]
+
+  - id: paypal
+    display_name: PayPal
+    aliases: [paypal-rest, paypall]
+    category: payments
+    kind: api_key
+    default_handle: paypal_personal
+    create_key_url: https://developer.paypal.com/dashboard/applications
+    docs_url: https://developer.paypal.com/api/rest/
+    allowed_domains:
+      - api-m.paypal.com
+      - api-m.sandbox.paypal.com
+    env_var_names:
+      - PAYPAL_
+    keywords: [paypal, payment, checkout, odeme]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: Restrict to `api-m.sandbox.paypal.com` for sandbox testing or `api-m.paypal.com` for live traffic.
+
+  - id: mailgun
+    display_name: Mailgun
+    aliases: [mail-gun, mailgn]
+    category: comms
+    kind: api_key
+    default_handle: mailgun_personal
+    create_key_url: https://app.mailgun.com/settings/api_security
+    docs_url: https://documentation.mailgun.com/docs/mailgun/api-reference/authentication
+    allowed_domains:
+      - api.mailgun.net
+      - api.eu.mailgun.net
+    env_var_names:
+      - MAILGUN_
+    keywords: [mailgun, email, smtp, e-posta]
+    key_patterns:
+      - regex: "^key-[0-9a-f]{32}$"
+        confidence: medium
+        description: Mailgun private API key (key-*)
+    inject:
+      - "header:Authorization: Basic {secret}"
+    notes: Use `api.eu.mailgun.net` for EU region domains or `api.mailgun.net` for US region domains.
+
+  - id: azure_openai
+    display_name: Azure OpenAI
+    aliases: [azure-ai, azureopenai, microsoft-openai, azure]
+    category: ai
+    kind: api_key
+    default_handle: azure_openai_prod
+    create_key_url: https://portal.azure.com/#view/Microsoft_Azure_ProjectOxford/CognitiveServicesHub/~/OpenAI
+    docs_url: https://learn.microsoft.com/azure/ai-services/openai/reference
+    allowed_domains:
+      - "*.openai.azure.com"
+    domain_templates:
+      - template: "<resource>.openai.azure.com"
+        variable: resource
+        prompt: What is your Azure OpenAI resource name (the subdomain before `.openai.azure.com`)?
+        example: contoso-ai.openai.azure.com
+    env_var_names:
+      - AZURE_OPENAI_
+    keywords: [azure, openai, gpt, microsoft]
+    inject:
+      - "header:api-key: {secret}"
+    notes: Lock the domain to your exact `<resource>.openai.azure.com` hostname instead of keeping the wildcard when known.
+
+  - id: firebase
+    display_name: Firebase
+    aliases: [google-firebase, firebas, fcm]
+    category: cloud
+    kind: api_key
+    default_handle: firebase_personal
+    create_key_url: https://console.firebase.google.com/
+    docs_url: https://firebase.google.com/docs/reference
+    allowed_domains:
+      - firebase.googleapis.com
+      - identitytoolkit.googleapis.com
+      - fcm.googleapis.com
+    env_var_names:
+      - FIREBASE_
+    keywords: [firebase, auth, firestore, fcm]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: pinecone
+    display_name: Pinecone
+    aliases: [pinecon, pine-cone, vector-db]
+    category: data
+    kind: api_key
+    default_handle: pinecone_personal
+    create_key_url: https://app.pinecone.io/
+    docs_url: https://docs.pinecone.io/reference/api/introduction
+    allowed_domains:
+      - api.pinecone.io
+    domain_templates:
+      - template: "<index>-<project>.svc.<environment>.pinecone.io"
+        variable: index_host
+        prompt: What is your Pinecone index host from the Pinecone console?
+        example: docs-abc1234.svc.aped-4627-b74a.pinecone.io
+    env_var_names:
+      - PINECONE_
+    keywords: [pinecone, vector, embeddings, rag]
+    key_patterns:
+      - regex: "^pcsk_[A-Za-z0-9_]{32,}$"
+        confidence: high
+        description: Pinecone API key (pcsk_*)
+    inject:
+      - "header:Api-Key: {secret}"
+
+  - id: algolia
+    display_name: Algolia
+    aliases: [algolia-search, algolya]
+    category: data
+    kind: api_key
+    default_handle: algolia_personal
+    create_key_url: https://dashboard.algolia.com/account/api-keys
+    docs_url: https://www.algolia.com/doc/rest-api/search/
+    allowed_domains:
+      - "*.algolia.net"
+    domain_templates:
+      - template: "<app-id>-dsn.algolia.net"
+        variable: app-id
+        prompt: What is your Algolia Application ID?
+        example: latency-dsn.algolia.net
+    env_var_names:
+      - ALGOLIA_
+    keywords: [algolia, search, index]
+    inject:
+      - "header:X-Algolia-API-Key: {secret}"
+
+  - id: airtable
+    display_name: Airtable
+    aliases: [air-table, airtabl]
+    category: productivity
+    kind: api_key
+    default_handle: airtable_personal
+    create_key_url: https://airtable.com/create/tokens
+    docs_url: https://airtable.com/developers/web/api/introduction
+    allowed_domains:
+      - api.airtable.com
+    env_var_names:
+      - AIRTABLE_
+    keywords: [airtable, spreadsheet, database, base]
+    key_patterns:
+      - regex: "^pat[A-Za-z0-9]{14}\\.[A-Za-z0-9]{48,}$"
+        confidence: high
+        description: Airtable personal access token (pat*)
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: https://api.airtable.com/v0/meta/whoami
+      expected_status: [200]
+      identity_fields: [id, email]
+
+  - id: dropbox
+    display_name: Dropbox
+    aliases: [drop-box, dropbx]
+    category: productivity
+    kind: api_key
+    default_handle: dropbox_personal
+    create_key_url: https://www.dropbox.com/developers/apps
+    docs_url: https://www.dropbox.com/developers/documentation/http/documentation
+    allowed_domains:
+      - api.dropboxapi.com
+      - content.dropboxapi.com
+    env_var_names:
+      - DROPBOX_
+    keywords: [dropbox, storage, files]
+    key_patterns:
+      - regex: "^sl\\.[A-Za-z0-9_-]{32,}$"
+        confidence: medium
+        description: Dropbox short-lived OAuth access token (sl.*)
+    inject:
+      - "header:Authorization: Bearer {secret}"

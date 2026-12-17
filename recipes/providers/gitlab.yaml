@@ -1,7 +1,10 @@
 id: gitlab
 display_name: GitLab
+aliases: [gl, git-lab, gitlb]
+category: code
 kind: api_key
 default_handle: gitlab_personal
+create_key_url: https://gitlab.com/-/user_settings/personal_access_tokens
 docs_url: https://gitlab.com/-/user_settings/personal_access_tokens
 allowed_domains:
   - gitlab.com

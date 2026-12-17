@@ -15,6 +15,7 @@ import { ApiError, SealMuxClient } from "../api/client.ts";
 import type { StatusResponse } from "../api/types.ts";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { CopyButton } from "../components/CopyButton.tsx";
+import { HowtoSearchPanel } from "../components/HowtoSearchPanel.tsx";
 
 export interface DashboardViewProps {
   client: SealMuxClient;
@@ -448,6 +449,8 @@ export function DashboardView({
           </div>
         </dl>
       </section>
+
+      <HowtoSearchPanel client={client} />
 
       <ConfirmDialog
         open={confirmOpen}

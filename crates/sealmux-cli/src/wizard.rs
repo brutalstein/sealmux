@@ -22,6 +22,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::clipboard::{clear_clipboard, read_clipboard};
+use crate::i18n::Localizer;
 use crate::paths::{open_vault, resolve_app_data_dir, resolve_home_dir};
 use crate::verify::{VerifyOutcome, verify_secret_against_provider};
 
@@ -119,26 +120,42 @@ pub async fn run_add(vault_dir: &Path, args: AddCommandArgs) -> Result<i32> {
             && (args.from_stdin || args.secret.is_some())
             && !args.yes);
 
-    if is_explicit_legacy {
-        return run_explicit_add(vault.as_ref(), &registry, &args).await;
+    let code = if is_explicit_legacy {
+        run_explicit_add(vault.as_ref(), &registry, &args).await?
+    } else {
+        let stdin_is_tty = io::stdin().is_terminal();
+        let stdin = io::stdin();
+        let mut reader = io::BufReader::new(stdin.lock());
+        let mut stderr = io::stderr();
+        let mut stdout = io::stdout();
+
+        run_add_wizard_with_io(
+            vault.as_ref(),
+            &registry,
+            &args,
+            stdin_is_tty,
+            &mut reader,
+            &mut stderr,
+            &mut stdout,
+        )
+        .await?
+    };
+
+    if code == 0
+        && !args.json_mode
+        && vault.list_credentials().map(|c| c.len()).unwrap_or(0) >= 3
+        && vault.get_meta_flag("recovery_exported_at")?.is_none()
+        && vault.get_meta_flag("backup_reminded_at")?.is_none()
+    {
+        let loc = Localizer::load(Some(vault_dir));
+        println!("\n{}", loc.t("backup.reminder"));
+        let now = time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_else(|_| "1".to_string());
+        let _ = vault.set_meta_flag("backup_reminded_at", &now);
     }
 
-    let stdin_is_tty = io::stdin().is_terminal();
-    let stdin = io::stdin();
-    let mut reader = io::BufReader::new(stdin.lock());
-    let mut stderr = io::stderr();
-    let mut stdout = io::stdout();
-
-    run_add_wizard_with_io(
-        vault.as_ref(),
-        &registry,
-        &args,
-        stdin_is_tty,
-        &mut reader,
-        &mut stderr,
-        &mut stdout,
-    )
-    .await
+    Ok(code)
 }
 
 async fn run_explicit_add(

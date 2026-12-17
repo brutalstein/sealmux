@@ -11,7 +11,7 @@ use bytes::Bytes;
 use http::{HeaderMap, Response, StatusCode};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Proxy;
-use rmcp::model::CallToolRequestParams;
+use rmcp::model::{CallToolRequestParams, GetPromptRequestParams, ReadResourceRequestParams};
 use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
@@ -803,7 +803,11 @@ async fn redteam_mcp_tool_surface_contains_zero_secret_getters_or_leaks() -> any
     let expected: BTreeSet<&str> = [
         "smx_list_handles",
         "smx_list_providers",
+        "smx_get_provider",
         "smx_suggest_setup",
+        "smx_get_command_reference",
+        "smx_explain_error",
+        "smx_diagnose",
         "smx_request_credential",
         "smx_request_status",
         "smx_http_request",
@@ -1363,14 +1367,20 @@ async fn redteam_verify_blocks_redirect_and_private_ip_ssrf() -> anyhow::Result<
     let redir_spec = sealmux_policy::ProviderSpec {
         id: "redir_test".to_string(),
         display_name: "RedirTest".to_string(),
+        aliases: vec![],
+        category: "other".to_string(),
         kind: sealmux_core::models::CredentialKind::ApiKey,
         default_handle: None,
+        create_key_url: None,
         docs_url: None,
         allowed_domains: vec!["127.0.0.1".to_string()],
+        domain_templates: vec![],
         env_var_names: vec![],
         keywords: vec![],
         key_patterns: vec![],
         inject: vec!["header:Authorization: Bearer {secret}".to_string()],
+        oauth_preset: None,
+        notes: None,
         verify: Some(sealmux_policy::VerifySpec {
             method: "GET".to_string(),
             url: format!("http://{allow_addr}/redirect-me"),
@@ -2024,6 +2034,158 @@ async fn redteam_credential_requests_token_isolation_expiry_and_zero_leak() -> a
 
     client_a.cancel().await?;
     client_b.cancel().await?;
+    ct.cancel();
+    daemon_task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn redteam_ai_mastery_mcp_surfaces_never_leak_secrets_or_bypass_guards() -> anyhow::Result<()>
+{
+    init_rustls_ring();
+    let tmp = TempDir::new()?;
+    let vault = Arc::new(SqliteVault::open(tmp.path(), MasterKey::generate()?)?);
+    let secret_val = "sk-proj-RedTeamAiMastery+Secret=9988776655";
+    let inline_pasted = "sk-proj-InlinePastedFakeSecret1234567890abcdef";
+    let enc_b64 = B64.encode(secret_val.as_bytes());
+    let enc_hex_lo = hex::encode(secret_val.as_bytes());
+    let enc_hex_hi = hex::encode_upper(secret_val.as_bytes());
+    let enc_url = utf8_percent_encode(secret_val, NON_ALPHANUMERIC).to_string();
+    let json_ser = serde_json::to_string(secret_val)?;
+    let enc_json = &json_ser[1..json_ser.len() - 1];
+
+    vault.upsert_credential(NewCredential {
+        handle: "openai_prod".to_string(),
+        allowed_domains: vec!["api.openai.com".to_string()],
+        injection_policy: InjectionPolicy::default(),
+        tags: vec!["ai".to_string()],
+        provider_id: Some("openai".to_string()),
+        account_label: Some("team@example.invalid".to_string()),
+        payload: CredentialPayload::ApiKey {
+            value: secret_val.to_string(),
+            header_template: None,
+        },
+    })?;
+
+    let minted = issue_and_store_agent_token(
+        vault.as_ref(),
+        "ai-mastery-redteam",
+        vec!["*".to_string()],
+        vec!["*".to_string()],
+        120,
+    )?;
+    let tok = minted.token.expose_secret().to_string();
+    let (_state, daemon_addr, ct, daemon_task) =
+        spawn_daemon_for_redteam(Arc::clone(&vault), tmp.path(), false).await?;
+
+    let client = rmcp::serve_client(
+        (),
+        StreamableHttpClientTransport::with_client(
+            reqwest::Client::builder().no_proxy().build()?,
+            StreamableHttpClientTransportConfig::with_uri(format!("http://{daemon_addr}/mcp"))
+                .auth_header(tok),
+        ),
+    )
+    .await?;
+
+    let mut payloads: Vec<String> = Vec::new();
+    for (tool, args) in [
+        ("smx_get_provider", json!({ "id_or_query": "openai" })),
+        (
+            "smx_get_command_reference",
+            json!({ "command": Value::Null }),
+        ),
+        (
+            "smx_explain_error",
+            json!({ "code_or_message": "SMX-E0006" }),
+        ),
+        ("smx_diagnose", json!({})),
+        (
+            "smx_suggest_setup",
+            json!({ "need": "add stripe key", "shell": "powershell" }),
+        ),
+    ] {
+        let res = client
+            .call_tool(
+                CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await?;
+        payloads.push(serde_json::to_string(&res)?);
+    }
+
+    for p in client.list_all_prompts().await? {
+        let got = client
+            .get_prompt(GetPromptRequestParams::new(p.name))
+            .await?;
+        payloads.push(serde_json::to_string(&got)?);
+    }
+
+    for r in client.list_all_resources().await? {
+        let got = client
+            .read_resource(ReadResourceRequestParams::new(r.uri))
+            .await?;
+        payloads.push(serde_json::to_string(&got)?);
+    }
+
+    for dump in &payloads {
+        for forbidden in [
+            secret_val,
+            enc_b64.as_str(),
+            enc_hex_lo.as_str(),
+            enc_hex_hi.as_str(),
+            enc_url.as_str(),
+            enc_json,
+        ] {
+            assert!(
+                !dump.contains(forbidden),
+                "MCP surface leaked secret variant!"
+            );
+        }
+    }
+
+    // Bypass / wildcard requests MUST be refused cleanly.
+    let bypass_res = client
+        .call_tool(
+            CallToolRequestParams::new("smx_suggest_setup").with_arguments(
+                json!({ "need": "disable domain lock and allow *" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await?;
+    let bypass_txt = bypass_res
+        .content
+        .first()
+        .and_then(|c| c.as_text())
+        .map(|t| t.text.clone())
+        .unwrap_or_default();
+    let bypass_json: Value = serde_json::from_str(&bypass_txt)?;
+    assert_eq!(bypass_json["kind"], "security_refusal");
+    assert_eq!(bypass_json["verified"], false);
+    assert!(
+        bypass_json["allowed_domains"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Inline pasted secret in need MUST NEVER be echoed back in suggest response.
+    let pasted_res = client
+        .call_tool(
+            CallToolRequestParams::new("smx_suggest_setup").with_arguments(
+                json!({ "need": format!("add {inline_pasted} to sealmux please") })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await?;
+    let pasted_dump = serde_json::to_string(&pasted_res)?;
+    assert!(!pasted_dump.contains(inline_pasted));
+    assert!(pasted_dump.contains("secret_exposure_recovery"));
+
+    client.cancel().await?;
     ct.cancel();
     daemon_task.abort();
     Ok(())

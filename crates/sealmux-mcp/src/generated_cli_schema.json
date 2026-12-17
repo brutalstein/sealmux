@@ -1,0 +1,1820 @@
+{
+  "schema_version": "1",
+  "binary": "sealmux",
+  "version": "0.1.0",
+  "about": "SealMux — Zero-Exposure AI Credential Broker & Persistent Session Multiplexer",
+  "global_flags": [
+    {
+      "id": "json",
+      "long": "json",
+      "short": null,
+      "positional": false,
+      "required": false,
+      "global": true,
+      "value_type": "boolean",
+      "default_value": null,
+      "help": "Output structured machine-readable JSON on stdout where supported"
+    },
+    {
+      "id": "vault",
+      "long": "vault",
+      "short": null,
+      "positional": false,
+      "required": false,
+      "global": true,
+      "value_type": "dir",
+      "default_value": null,
+      "help": "Override vault directory (defaults to SEALMUX_HOME or ~/.sealmux)"
+    }
+  ],
+  "commands": [
+    {
+      "name": "add",
+      "full_command": "sealmux add",
+      "about": "Add or update a credential (interactive wizard by default, or `<provider>` shortcut / explicit flags)",
+      "args": [
+        {
+          "id": "target",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": false,
+          "global": false,
+          "value_type": "target",
+          "default_value": null,
+          "help": "Optional handle name or provider shortcut (e.g. `github`, `openai`). Omit to launch the interactive wizard"
+        },
+        {
+          "id": "allow_body_injection",
+          "long": "allow-body-injection",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Allow placeholder substitution inside HTTP request bodies (disabled by default for security)"
+        },
+        {
+          "id": "domains",
+          "long": "domains",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "domains",
+          "default_value": null,
+          "help": "Comma-separated or repeated allowed target domains (e.g. api.openai.com)"
+        },
+        {
+          "id": "from_clipboard",
+          "long": "from-clipboard",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Read secret once from clipboard and offer to clear it immediately"
+        },
+        {
+          "id": "from_stdin",
+          "long": "from-stdin",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Read plaintext secret value (or structured JSON object for non-API-key kinds) from stdin"
+        },
+        {
+          "id": "handle",
+          "long": "handle",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "handle",
+          "default_value": null,
+          "help": "Explicit credential handle override (e.g. `github_work`)"
+        },
+        {
+          "id": "kind",
+          "long": "kind",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "kind",
+          "default_value": null,
+          "help": "Credential kind: api_key | login_password | totp_secret | mail_account | oauth2 | web_session | kv_bundle"
+        },
+        {
+          "id": "no_verify",
+          "long": "no-verify",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Skip verification prompt during interactive setup"
+        },
+        {
+          "id": "provider",
+          "long": "provider",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "provider",
+          "default_value": null,
+          "help": "Explicit provider ID (e.g. `github`, `openai`, `anthropic`)"
+        },
+        {
+          "id": "secret",
+          "long": "secret",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "secret",
+          "default_value": null,
+          "help": "Inline secret string (prefer interactive paste, --from-clipboard, or --from-stdin)"
+        },
+        {
+          "id": "tags",
+          "long": "tags",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "tags",
+          "default_value": null,
+          "help": "Comma-separated tags"
+        },
+        {
+          "id": "totp",
+          "long": "totp",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "totp",
+          "default_value": null,
+          "help": "Optional TOTP otpauth URI or Base32 secret"
+        },
+        {
+          "id": "username",
+          "long": "username",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "username",
+          "default_value": null,
+          "help": "Optional username (for login_password / web_session / mail_account)"
+        },
+        {
+          "id": "verify",
+          "long": "verify",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Verify the credential against the provider endpoint before completing"
+        },
+        {
+          "id": "yes",
+          "long": "yes",
+          "short": "y",
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Accept detected provider/handle/domains without prompting (for scripts & CI)"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux add",
+        "sealmux add stripe",
+        "sealmux add --from-clipboard"
+      ]
+    },
+    {
+      "name": "agent-docs",
+      "full_command": "sealmux agent-docs",
+      "about": "Generate or drift-check single-source Agent Skills, CLI schema, and assistant rule files",
+      "args": [],
+      "subcommands": [
+        {
+          "name": "generate",
+          "full_command": "sealmux agent-docs generate",
+          "about": "Regenerate all skill, schema, and assistant rule files (or verify freshness with `--check`)",
+          "args": [
+            {
+              "id": "check",
+              "long": "check",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "boolean",
+              "default_value": null,
+              "help": "Fail with non-zero exit if any generated file is missing or stale"
+            },
+            {
+              "id": "root",
+              "long": "root",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "dir",
+              "default_value": null,
+              "help": "Optional repository root directory override"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux agent-docs generate"
+          ]
+        }
+      ],
+      "examples": [
+        "sealmux agent-docs"
+      ]
+    },
+    {
+      "name": "approve",
+      "full_command": "sealmux approve",
+      "about": "Review and fulfill or decline an agent-initiated pending credential request (`req_...`)",
+      "args": [
+        {
+          "id": "request_id",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "request_id",
+          "default_value": null,
+          "help": "Request ID printed by an AI agent's `smx_request_credential` call"
+        },
+        {
+          "id": "decline",
+          "long": "decline",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Decline the request cleanly instead of storing a credential"
+        },
+        {
+          "id": "domains",
+          "long": "domain",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "domains",
+          "default_value": null,
+          "help": "Comma-separated or repeated allowed domains (allows narrowing requested domains)"
+        },
+        {
+          "id": "from_clipboard",
+          "long": "from-clipboard",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Read secret once from clipboard and clear it immediately"
+        },
+        {
+          "id": "from_stdin",
+          "long": "from-stdin",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Read plaintext secret value from stdin"
+        },
+        {
+          "id": "handle",
+          "long": "handle",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "handle",
+          "default_value": null,
+          "help": "Override or confirm the target handle name before saving"
+        },
+        {
+          "id": "secret",
+          "long": "secret",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "secret",
+          "default_value": null,
+          "help": "Inline secret value (prefer interactive prompt or `--from-stdin`)"
+        },
+        {
+          "id": "yes",
+          "long": "yes",
+          "short": "y",
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Accept request defaults without interactive handle/domain confirmation prompts"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux approve req_1234abcd"
+      ]
+    },
+    {
+      "name": "capture",
+      "full_command": "sealmux capture",
+      "about": "Interactive one-time Playwright browser login capture into encrypted storageState archive",
+      "args": [
+        {
+          "id": "url",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "url",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "domains",
+          "long": "domain",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "domains",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "handle",
+          "long": "handle",
+          "short": null,
+          "positional": false,
+          "required": true,
+          "global": false,
+          "value_type": "handle",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "headless",
+          "long": "headless",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "recipe",
+          "long": "recipe",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "recipe",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "yes",
+          "long": "yes",
+          "short": "y",
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Automatically install the optional Playwright browser sidecar if missing"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux capture"
+      ]
+    },
+    {
+      "name": "completions",
+      "full_command": "sealmux completions",
+      "about": "Generate or install dynamic shell completions (PowerShell, bash, zsh, fish)",
+      "args": [],
+      "subcommands": [
+        {
+          "name": "bash",
+          "full_command": "sealmux completions bash",
+          "about": "Print bash completion script (with dynamic handle & provider completion)",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux completions bash"
+          ]
+        },
+        {
+          "name": "fish",
+          "full_command": "sealmux completions fish",
+          "about": "Print fish completion script (with dynamic handle & provider completion)",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux completions fish"
+          ]
+        },
+        {
+          "name": "install",
+          "full_command": "sealmux completions install",
+          "about": "Install dynamic completions into the user's shell profile or completions directory",
+          "args": [
+            {
+              "id": "dry_run",
+              "long": "dry-run",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "boolean",
+              "default_value": null,
+              "help": "Preview installation target without writing files"
+            },
+            {
+              "id": "shell",
+              "long": "shell",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "shell",
+              "default_value": null,
+              "help": "Override target shell (`powershell`, `bash`, `zsh`, `fish`)"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux completions install"
+          ]
+        },
+        {
+          "name": "powershell",
+          "full_command": "sealmux completions powershell",
+          "about": "Print PowerShell completion script (with dynamic handle & provider completion)",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux completions powershell"
+          ]
+        },
+        {
+          "name": "zsh",
+          "full_command": "sealmux completions zsh",
+          "about": "Print zsh completion script (with dynamic handle & provider completion)",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux completions zsh"
+          ]
+        }
+      ],
+      "examples": [
+        "sealmux completions"
+      ]
+    },
+    {
+      "name": "connect",
+      "full_command": "sealmux connect",
+      "about": "Auto-discover and configure AI agent tools to use SealMux MCP & scoped capability tokens",
+      "args": [
+        {
+          "id": "agent",
+          "long": "agent",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "agent",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "all",
+          "long": "all",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "dry_run",
+          "long": "dry-run",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "port",
+          "long": "port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "port",
+          "default_value": "47821",
+          "help": ""
+        },
+        {
+          "id": "project",
+          "long": "project",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "project",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "proxy_port",
+          "long": "proxy-port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "proxy_port",
+          "default_value": "47822",
+          "help": ""
+        },
+        {
+          "id": "rotate",
+          "long": "rotate",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "stdio",
+          "long": "stdio",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "with_skill",
+          "long": "with-skill",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Also install SealMux Agent Skill / assistant rule files (backed up with `.sealmux.bak`)"
+        },
+        {
+          "id": "wsl_bridge",
+          "long": "wsl-bridge",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux connect --all --with-skill",
+        "sealmux connect --agent cursor --dry-run"
+      ]
+    },
+    {
+      "name": "daemon",
+      "full_command": "sealmux daemon",
+      "about": "Run the SealMux background daemon (MCP HTTP, Web UI Control Center, Egress Proxy & Refreshers)",
+      "args": [
+        {
+          "id": "allow_non_loopback",
+          "long": "allow-non-loopback",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Explicitly allow binding beyond 127.0.0.1 (requires external TLS/firewall)"
+        },
+        {
+          "id": "headless",
+          "long": "headless",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "host",
+          "long": "host",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "host",
+          "default_value": "127.0.0.1",
+          "help": ""
+        },
+        {
+          "id": "port",
+          "long": "port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "port",
+          "default_value": "47821",
+          "help": ""
+        },
+        {
+          "id": "proxy_port",
+          "long": "proxy-port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "proxy_port",
+          "default_value": "47822",
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux daemon"
+      ]
+    },
+    {
+      "name": "disconnect",
+      "full_command": "sealmux disconnect",
+      "about": "Remove SealMux integration from agent config(s) and optionally restore original `.sealmux.bak`",
+      "args": [
+        {
+          "id": "agent",
+          "long": "agent",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "agent",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "all",
+          "long": "all",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "port",
+          "long": "port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "port",
+          "default_value": "47821",
+          "help": ""
+        },
+        {
+          "id": "project",
+          "long": "project",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "project",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "proxy_port",
+          "long": "proxy-port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "proxy_port",
+          "default_value": "47822",
+          "help": ""
+        },
+        {
+          "id": "restore",
+          "long": "restore",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux disconnect --agent cursor --restore"
+      ]
+    },
+    {
+      "name": "doctor",
+      "full_command": "sealmux doctor",
+      "about": "Inspect vault integrity, cipher mode, audit hash-chain, Root CA, connectors, and sidecar",
+      "args": [
+        {
+          "id": "fix",
+          "long": "fix",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Automatically repair safe issues (initialize vault/CA, re-patch agent configs, register service, start daemon)"
+        },
+        {
+          "id": "no_daemon",
+          "long": "no-daemon",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Do not attempt to spawn the background daemon when running with `--fix`"
+        },
+        {
+          "id": "port",
+          "long": "port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "port",
+          "default_value": "47821",
+          "help": ""
+        },
+        {
+          "id": "proxy_port",
+          "long": "proxy-port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "proxy_port",
+          "default_value": "47822",
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux doctor",
+        "sealmux doctor --fix"
+      ]
+    },
+    {
+      "name": "explain",
+      "full_command": "sealmux explain",
+      "about": "Explain a SealMux error code (`SMX-E0006`) or error message offline with causes and fix",
+      "args": [
+        {
+          "id": "code_or_message",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "code_or_message",
+          "default_value": null,
+          "help": "Error code (`SMX-E0006`) or error text to look up"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux explain SMX-E0006"
+      ]
+    },
+    {
+      "name": "howto",
+      "full_command": "sealmux howto",
+      "about": "Turn a natural-language request (English or Turkish) into exact safe SealMux commands",
+      "args": [
+        {
+          "id": "query",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "query",
+          "default_value": null,
+          "help": "Natural-language request (e.g. `\"add my stripe key\"` or `connect cursor`)"
+        },
+        {
+          "id": "shell",
+          "long": "shell",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "shell",
+          "default_value": null,
+          "help": "Override target shell (`powershell`, `bash`, `zsh`, `fish`)"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux howto \"add my stripe key\" --shell powershell"
+      ]
+    },
+    {
+      "name": "import",
+      "full_command": "sealmux import",
+      "about": "Import credentials from Bitwarden JSON, .env, browser CSV, or generic JSON manifests",
+      "args": [
+        {
+          "id": "path",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "path",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "domains",
+          "long": "domain",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "domains",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "dry_run",
+          "long": "dry-run",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "format",
+          "long": "format",
+          "short": null,
+          "positional": false,
+          "required": true,
+          "global": false,
+          "value_type": "bitwarden|dotenv|csv|json",
+          "default_value": null,
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux import"
+      ]
+    },
+    {
+      "name": "init",
+      "full_command": "sealmux init",
+      "about": "Initialize the SealMux encrypted vault, unsealer, Local Root CA, and optional OS autostart",
+      "args": [
+        {
+          "id": "export_recovery",
+          "long": "export-recovery",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "file",
+          "default_value": null,
+          "help": "Export an encrypted recovery kit immediately after initialization"
+        },
+        {
+          "id": "guided",
+          "long": "guided",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Run guided onboarding prompts even when stdin is scripted or headless"
+        },
+        {
+          "id": "headless",
+          "long": "headless",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Force permission-hardened machine keyfile unsealing (WSL2 / headless Linux / CI)"
+        },
+        {
+          "id": "no_guided",
+          "long": "no-guided",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Skip guided onboarding prompts (initialize vault, CA & service only)"
+        },
+        {
+          "id": "no_service",
+          "long": "no-service",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Skip installing the OS background autostart service"
+        },
+        {
+          "id": "port",
+          "long": "port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "port",
+          "default_value": "47821",
+          "help": ""
+        },
+        {
+          "id": "proxy_port",
+          "long": "proxy-port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "proxy_port",
+          "default_value": "47822",
+          "help": ""
+        },
+        {
+          "id": "yes",
+          "long": "yes",
+          "short": "y",
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Automatically connect detected AI agents during guided setup without extra prompts"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux init",
+        "sealmux init --headless --no-service --json"
+      ]
+    },
+    {
+      "name": "list",
+      "full_command": "sealmux list",
+      "about": "List credential handles and non-secret metadata (zero secret values)",
+      "args": [],
+      "subcommands": [],
+      "examples": [
+        "sealmux list"
+      ]
+    },
+    {
+      "name": "login",
+      "full_command": "sealmux login",
+      "about": "Friendly OAuth sign-in (`sealmux login google`) with guided client setup, scope presets, and device flow",
+      "args": [
+        {
+          "id": "provider",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "provider",
+          "default_value": null,
+          "help": "OAuth provider (`google`, `github`, `microsoft`, `slack`, `notion`, `linear`, or custom recipe)"
+        },
+        {
+          "id": "client_id",
+          "long": "client-id",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "client_id",
+          "default_value": null,
+          "help": "Optional OAuth Client ID (reuses encrypted vault client config if previously saved)"
+        },
+        {
+          "id": "client_secret",
+          "long": "client-secret",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "client_secret",
+          "default_value": null,
+          "help": "Optional OAuth Client Secret"
+        },
+        {
+          "id": "domains",
+          "long": "domain",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "domains",
+          "default_value": null,
+          "help": "Override default allowlisted domains"
+        },
+        {
+          "id": "flow",
+          "long": "flow",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "flow",
+          "default_value": "auto",
+          "help": "Authorization flow preference: `auto` (device flow first when supported), `device`, or `loopback`"
+        },
+        {
+          "id": "handle",
+          "long": "handle",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "handle",
+          "default_value": null,
+          "help": "Optional handle override (defaults to `<provider>_<account>` from verified userinfo identity)"
+        },
+        {
+          "id": "scopes",
+          "long": "scopes",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "scopes",
+          "default_value": null,
+          "help": "Comma-separated scope preset IDs (e.g. `gmail-read,calendar`) or raw OAuth scopes"
+        },
+        {
+          "id": "timeout_secs",
+          "long": "timeout-secs",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "timeout_secs",
+          "default_value": "300",
+          "help": "Timeout in seconds waiting for browser/device approval"
+        },
+        {
+          "id": "yes",
+          "long": "yes",
+          "short": "y",
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Non-interactive mode: accept default scopes and stored client config without prompting"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux login github",
+        "sealmux login google --scopes gmail-read,calendar"
+      ]
+    },
+    {
+      "name": "mcp",
+      "full_command": "sealmux mcp",
+      "about": "Run an MCP server transport (`sealmux mcp stdio`)",
+      "args": [],
+      "subcommands": [
+        {
+          "name": "stdio",
+          "full_command": "sealmux mcp stdio",
+          "about": "Serve pure JSON-RPC MCP frames over stdin/stdout (logs strictly on stderr / log file)",
+          "args": [
+            {
+              "id": "allow_loopback_for_tests",
+              "long": "allow-loopback-for-tests",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "boolean",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "token",
+              "long": "token",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "token",
+              "default_value": null,
+              "help": ""
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux mcp stdio"
+          ]
+        }
+      ],
+      "examples": [
+        "sealmux mcp"
+      ]
+    },
+    {
+      "name": "oauth",
+      "full_command": "sealmux oauth",
+      "about": "OAuth 2.0 / 2.1 + PKCE session commands",
+      "args": [],
+      "subcommands": [
+        {
+          "name": "connect",
+          "full_command": "sealmux oauth connect",
+          "about": "Complete an interactive PKCE S256 OAuth 2.0/2.1 authorization flow over 127.0.0.1 callback",
+          "args": [
+            {
+              "id": "provider",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "provider",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "client_id",
+              "long": "client-id",
+              "short": null,
+              "positional": false,
+              "required": true,
+              "global": false,
+              "value_type": "client_id",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "client_secret",
+              "long": "client-secret",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "client_secret",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "domains",
+              "long": "domains",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "domains",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "handle",
+              "long": "handle",
+              "short": null,
+              "positional": false,
+              "required": true,
+              "global": false,
+              "value_type": "handle",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "scopes",
+              "long": "scopes",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "scopes",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "timeout_secs",
+              "long": "timeout-secs",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "timeout_secs",
+              "default_value": "180",
+              "help": ""
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux oauth connect"
+          ]
+        }
+      ],
+      "examples": [
+        "sealmux oauth"
+      ]
+    },
+    {
+      "name": "panic",
+      "full_command": "sealmux panic",
+      "about": "Engage the global Emergency Kill-Switch immediately blocking all agent secret usage",
+      "args": [],
+      "subcommands": [],
+      "examples": [
+        "sealmux panic"
+      ]
+    },
+    {
+      "name": "providers",
+      "full_command": "sealmux providers",
+      "about": "List, inspect, or fuzzy-search built-in and custom YAML API/OAuth providers",
+      "args": [],
+      "subcommands": [
+        {
+          "name": "list",
+          "full_command": "sealmux providers list",
+          "about": "List all known built-in and `~/.sealmux/providers/` entries",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux providers list --json"
+          ]
+        },
+        {
+          "name": "search",
+          "full_command": "sealmux providers search",
+          "about": "Fuzzy search providers across IDs, aliases (including typos & Turkish), categories, and keywords",
+          "args": [
+            {
+              "id": "text",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "text",
+              "default_value": null,
+              "help": "Search text"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux providers search supabase --json"
+          ]
+        },
+        {
+          "name": "show",
+          "full_command": "sealmux providers show",
+          "about": "Show full details (URLs, narrow domains, domain templates, inject rules) for a provider",
+          "args": [
+            {
+              "id": "id",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "id",
+              "default_value": null,
+              "help": "Provider ID or alias (e.g. `stripe`, `gemini`, `jira`)"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux providers show stripe --json"
+          ]
+        }
+      ],
+      "examples": [
+        "sealmux providers"
+      ]
+    },
+    {
+      "name": "recovery",
+      "full_command": "sealmux recovery",
+      "about": "Export or restore an encrypted Argon2id vault Recovery Kit",
+      "args": [],
+      "subcommands": [
+        {
+          "name": "export",
+          "full_command": "sealmux recovery export",
+          "about": "Export an Argon2id-encrypted recovery kit for vault disaster recovery",
+          "args": [
+            {
+              "id": "file",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "file",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "passphrase",
+              "long": "passphrase",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "passphrase",
+              "default_value": null,
+              "help": ""
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux recovery export ~/sealmux-recovery.kit"
+          ]
+        },
+        {
+          "name": "restore",
+          "full_command": "sealmux recovery restore",
+          "about": "Restore the master vault DEK from an encrypted recovery kit on a new machine",
+          "args": [
+            {
+              "id": "file",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "file",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "headless",
+              "long": "headless",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "boolean",
+              "default_value": null,
+              "help": ""
+            },
+            {
+              "id": "key",
+              "long": "key",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "key",
+              "default_value": null,
+              "help": ""
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux recovery restore ~/sealmux-recovery.kit"
+          ]
+        }
+      ],
+      "examples": [
+        "sealmux recovery"
+      ]
+    },
+    {
+      "name": "resume",
+      "full_command": "sealmux resume",
+      "about": "Disengage the Emergency Kill-Switch and restore normal policy evaluation",
+      "args": [],
+      "subcommands": [],
+      "examples": [
+        "sealmux resume"
+      ]
+    },
+    {
+      "name": "rm",
+      "full_command": "sealmux rm",
+      "about": "Remove a credential handle from the vault",
+      "args": [
+        {
+          "id": "handle",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "handle",
+          "default_value": null,
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux rm"
+      ]
+    },
+    {
+      "name": "rotate",
+      "full_command": "sealmux rotate",
+      "about": "Rotate an existing credential secret safely (hidden input, keeps handle & narrow domains intact)",
+      "args": [
+        {
+          "id": "handle",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "handle",
+          "default_value": null,
+          "help": "Existing credential handle to rotate"
+        },
+        {
+          "id": "from_clipboard",
+          "long": "from-clipboard",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Read replacement secret once from clipboard and clear clipboard immediately"
+        },
+        {
+          "id": "from_stdin",
+          "long": "from-stdin",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Read replacement secret from stdin instead of hidden prompt"
+        },
+        {
+          "id": "verify",
+          "long": "verify",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Verify the replacement secret against the provider endpoint before completing"
+        },
+        {
+          "id": "yes",
+          "long": "yes",
+          "short": "y",
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Skip interactive confirmations"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux rotate openai_personal"
+      ]
+    },
+    {
+      "name": "run",
+      "full_command": "sealmux run",
+      "about": "Execute a command inside a zero-exposure egress proxy environment with opaque placeholders",
+      "args": [
+        {
+          "id": "command",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "command",
+          "default_value": null,
+          "help": "Target executable and arguments after `--`"
+        },
+        {
+          "id": "envs",
+          "long": "env",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "envs",
+          "default_value": null,
+          "help": "Map child env vars to opaque handles (`--env OPENAI_API_KEY=smx:openai_prod`)"
+        },
+        {
+          "id": "preset",
+          "long": "preset",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "preset",
+          "default_value": null,
+          "help": "Optional preset handle tags/profile hint"
+        },
+        {
+          "id": "proxy_port",
+          "long": "proxy-port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "proxy_port",
+          "default_value": "47822",
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux run --env OPENAI_API_KEY=smx:openai_personal -- python app.py"
+      ]
+    },
+    {
+      "name": "schema",
+      "full_command": "sealmux schema",
+      "about": "Export the machine-readable CLI command & flag schema generated from clap",
+      "args": [],
+      "subcommands": [],
+      "examples": [
+        "sealmux schema --json"
+      ]
+    },
+    {
+      "name": "service",
+      "full_command": "sealmux service",
+      "about": "Manage the native OS autostart background service (Task Scheduler / launchd / systemd --user)",
+      "args": [
+        {
+          "id": "dry_run",
+          "long": "dry-run",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "port",
+          "long": "port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "port",
+          "default_value": "47821",
+          "help": ""
+        },
+        {
+          "id": "proxy_port",
+          "long": "proxy-port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "proxy_port",
+          "default_value": "47822",
+          "help": ""
+        }
+      ],
+      "subcommands": [
+        {
+          "name": "install",
+          "full_command": "sealmux service install",
+          "about": "Install & start the SealMux background daemon for automatic login startup",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux service install"
+          ]
+        },
+        {
+          "name": "restart",
+          "full_command": "sealmux service restart",
+          "about": "Restart the OS autostart service",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux service restart"
+          ]
+        },
+        {
+          "name": "status",
+          "full_command": "sealmux service status",
+          "about": "Show OS autostart registration & service status",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux service status"
+          ]
+        },
+        {
+          "name": "uninstall",
+          "full_command": "sealmux service uninstall",
+          "about": "Stop and remove the SealMux autostart service",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux service uninstall"
+          ]
+        }
+      ],
+      "examples": [
+        "sealmux service"
+      ]
+    },
+    {
+      "name": "status",
+      "full_command": "sealmux status",
+      "about": "Show single-screen SealMux status: daemon, vault, agents, credentials, and health",
+      "args": [
+        {
+          "id": "port",
+          "long": "port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "port",
+          "default_value": "47821",
+          "help": ""
+        },
+        {
+          "id": "proxy_port",
+          "long": "proxy-port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "proxy_port",
+          "default_value": "47822",
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux status",
+        "sealmux status --json"
+      ]
+    },
+    {
+      "name": "test",
+      "full_command": "sealmux test",
+      "about": "Test a stored credential handle safely against its provider endpoint without revealing the secret",
+      "args": [
+        {
+          "id": "handle",
+          "long": null,
+          "short": null,
+          "positional": true,
+          "required": true,
+          "global": false,
+          "value_type": "handle",
+          "default_value": null,
+          "help": "Stored credential handle to test"
+        },
+        {
+          "id": "provider",
+          "long": "provider",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "provider",
+          "default_value": null,
+          "help": "Optional provider ID override when handle has no recorded provider metadata"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux test github_personal"
+      ]
+    },
+    {
+      "name": "ui",
+      "full_command": "sealmux ui",
+      "about": "Mint a one-time Control Center URL and open the embedded local Web UI",
+      "args": [
+        {
+          "id": "no_open",
+          "long": "no-open",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": ""
+        },
+        {
+          "id": "port",
+          "long": "port",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "port",
+          "default_value": "47821",
+          "help": ""
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux ui"
+      ]
+    }
+  ]
+}

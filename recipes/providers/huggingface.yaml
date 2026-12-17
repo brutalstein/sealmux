@@ -1,7 +1,10 @@
 id: huggingface
 display_name: Hugging Face
+aliases: [hf, hugging-face, huggingface-hub, hugginface]
+category: ai
 kind: api_key
 default_handle: huggingface_personal
+create_key_url: https://huggingface.co/settings/tokens
 docs_url: https://huggingface.co/settings/tokens
 allowed_domains:
   - huggingface.co

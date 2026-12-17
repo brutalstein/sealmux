@@ -1,7 +1,10 @@
 id: stripe
 display_name: Stripe
+aliases: [stripe-billing, stripe-test, stripe-live, strip, stipe, stripe-odeme]
+category: payments
 kind: api_key
 default_handle: stripe_personal
+create_key_url: https://dashboard.stripe.com/apikeys
 docs_url: https://dashboard.stripe.com/apikeys
 allowed_domains:
   - api.stripe.com

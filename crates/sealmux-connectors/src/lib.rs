@@ -4,6 +4,7 @@
 pub mod connectors;
 pub mod error;
 pub mod patcher;
+pub mod skills;
 pub mod wsl;
 
 pub use connectors::{

@@ -16,12 +16,14 @@ import type {
   CredentialSummary,
   DeleteCredentialResponse,
   DetectSecretResponse,
+  HowtoResponse,
   ImportRequest,
   ImportResponse,
   KillSwitchStatus,
   ProviderSummary,
   SessionInfo,
   SessionResponse,
+  ShellKind,
   StatusResponse,
 } from "./types.ts";
 
@@ -355,5 +357,12 @@ export class SealMuxClient {
       `/api/v1/requests/${encodeURIComponent(id)}/decline`,
       { method: "POST" },
     );
+  }
+
+  public howto(query: string, shell?: ShellKind): Promise<HowtoResponse> {
+    return this.request<HowtoResponse>("/api/v1/howto", {
+      method: "POST",
+      body: shell ? { query, shell } : { query },
+    });
   }
 }

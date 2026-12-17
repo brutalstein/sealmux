@@ -1,7 +1,10 @@
 id: slack
 display_name: Slack
+aliases: [slack-bot, slack-app, slak]
+category: comms
 kind: api_key
 default_handle: slack_personal
+create_key_url: https://api.slack.com/apps
 docs_url: https://api.slack.com/apps
 allowed_domains:
   - slack.com

@@ -1,7 +1,10 @@
 id: notion
 display_name: Notion
+aliases: [notion-api, noton]
+category: productivity
 kind: api_key
 default_handle: notion_personal
+create_key_url: https://www.notion.so/profile/integrations
 docs_url: https://www.notion.so/profile/integrations
 allowed_domains:
   - api.notion.com
