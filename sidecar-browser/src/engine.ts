@@ -602,6 +602,8 @@ export class BrowserEngine {
         resolveCapture = res;
         rejectCapture = rej;
       });
+      // Prevent Node unhandledRejection if timeoutTimer or guard.onDenied rejects before `await donePromise`.
+      donePromise.catch(() => {});
 
       const succeed = (): void => {
         if (settled) return;
@@ -714,8 +716,12 @@ export class BrowserEngine {
         fail(new SidecarError("timeout", `Capture timed out after ${params.timeout_ms}ms`));
       }, params.timeout_ms);
 
-      await safeGoto(page, params.url, params.allowed_domains, guard, params.timeout_ms);
-      await snapshotAndCheck();
+      try {
+        await safeGoto(page, params.url, params.allowed_domains, guard, params.timeout_ms);
+        await snapshotAndCheck();
+      } catch (err) {
+        fail(err);
+      }
 
       if (!settled) {
         pollTimer = setInterval(() => {
