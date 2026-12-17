@@ -131,7 +131,7 @@ fn clear_os_clipboard() -> Result<()> {
         if !status.success() {
             bail!("pbcopy exited with status {}", status);
         }
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
