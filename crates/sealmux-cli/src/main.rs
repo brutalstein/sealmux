@@ -974,9 +974,21 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 let dek = restore_recovery_kit(&file, &secret)?;
                 let use_headless = should_use_headless(headless, &vault_dir);
                 let unsealer = default_unsealer_for_dir(&vault_dir, use_headless);
-                fs::create_dir_all(&vault_dir)?;
+                // Prove the key fits before it replaces the stored one: a kit from another vault
+                // would otherwise lock this vault for good.
+                let vault = SqliteVault::open(&vault_dir, dek.clone())?;
+                let stored = vault.list_credentials()?;
+                if !stored.is_empty()
+                    && !stored
+                        .iter()
+                        .any(|c| matches!(vault.get_credential_by_handle(&c.handle), Ok(Some(_))))
+                {
+                    bail!(
+                        "this recovery kit belongs to a different vault: its key cannot open the credentials in {}. Nothing was changed.",
+                        vault_dir.display()
+                    );
+                }
                 unsealer.seal_dek(&dek)?;
-                let _ = SqliteVault::open(&vault_dir, dek)?;
                 if json_mode {
                     println!(
                         "{}",
@@ -1573,20 +1585,12 @@ async fn cmd_test(
 ) -> Result<ExitCode> {
     let (vault, _, _) = open_vault(vault_dir, false, false)?;
     if vault.get_credential_by_handle(handle)?.is_none() {
-        let handles: Vec<String> = vault
-            .list_credentials()?
-            .into_iter()
-            .map(|c| c.handle)
-            .collect();
-        let refs: Vec<&str> = handles.iter().map(String::as_str).collect();
-        if let Some(suggestion) = suggest_closest(handle, &refs) {
-            let loc = Localizer::load(Some(vault_dir));
-            bail!(
-                "handle '{handle}' not found. {}: `{suggestion}` (`sealmux test {suggestion}`). [SMX-E0003]",
-                loc.t("error.did_you_mean")
-            );
-        }
-        bail!("handle '{handle}' not found [SMX-E0003]");
+        return Err(handle_not_found(
+            vault.as_ref(),
+            vault_dir,
+            handle,
+            "sealmux test ",
+        ));
     }
     let registry = load_provider_registry(vault_dir);
     let dlp = DlpEngine::new();
@@ -1651,20 +1655,12 @@ fn cmd_rm(vault_dir: &Path, handle: &str, json_mode: bool) -> Result<ExitCode> {
     let (vault, _, _) = open_vault(vault_dir, false, false)?;
     let deleted = vault.delete_credential_by_handle(handle)?;
     if !deleted {
-        let handles: Vec<String> = vault
-            .list_credentials()?
-            .into_iter()
-            .map(|c| c.handle)
-            .collect();
-        let refs: Vec<&str> = handles.iter().map(String::as_str).collect();
-        if let Some(suggestion) = suggest_closest(handle, &refs) {
-            let loc = Localizer::load(Some(vault_dir));
-            bail!(
-                "handle '{handle}' not found. {}: `{suggestion}` (`sealmux rm {suggestion}`). [SMX-E0003]",
-                loc.t("error.did_you_mean")
-            );
-        }
-        bail!("handle '{handle}' not found [SMX-E0003]");
+        return Err(handle_not_found(
+            vault.as_ref(),
+            vault_dir,
+            handle,
+            "sealmux rm ",
+        ));
     }
     let _ = vault.append_audit(NewAuditEvent {
         agent_name: "cli".to_string(),
@@ -2424,6 +2420,27 @@ fn cmd_disconnect(
     Ok(ExitCode::SUCCESS)
 }
 
+/// `SMX-E0003` error for a missing handle. Suggests the closest stored one, shown after `usage`.
+fn handle_not_found(
+    vault: &dyn VaultRepository,
+    vault_dir: &Path,
+    handle: &str,
+    usage: &str,
+) -> anyhow::Error {
+    let handles: Vec<String> = match vault.list_credentials() {
+        Ok(creds) => creds.into_iter().map(|c| c.handle).collect(),
+        Err(err) => return err.into(),
+    };
+    let refs: Vec<&str> = handles.iter().map(String::as_str).collect();
+    match suggest_closest(handle, &refs) {
+        Some(suggestion) => anyhow::anyhow!(
+            "handle '{handle}' not found. {}: `{suggestion}` (`{usage}{suggestion}`). [SMX-E0003]",
+            Localizer::load(Some(vault_dir)).t("error.did_you_mean")
+        ),
+        None => anyhow::anyhow!("handle '{handle}' not found [SMX-E0003]"),
+    }
+}
+
 async fn cmd_run(vault_dir: &Path, args: RunArgs) -> Result<ExitCode> {
     let (vault_concrete, _, dek) = open_vault(vault_dir, false, false)?;
     let vault: Arc<dyn VaultRepository> = vault_concrete;
@@ -2431,7 +2448,17 @@ async fn cmd_run(vault_dir: &Path, args: RunArgs) -> Result<ExitCode> {
 
     let mut mappings = Vec::with_capacity(args.envs.len());
     for spec in &args.envs {
-        mappings.push(RunEnvMapping::parse(spec)?);
+        let mapping = RunEnvMapping::parse(spec)?;
+        if vault.get_credential_by_handle(&mapping.handle)?.is_none() {
+            let usage = format!("sealmux run --env {}=smx:", mapping.env_var);
+            return Err(handle_not_found(
+                vault.as_ref(),
+                vault_dir,
+                &mapping.handle,
+                &usage,
+            ));
+        }
+        mappings.push(mapping);
     }
     if let Some(preset) = &args.preset {
         let tagged = vault
@@ -2954,20 +2981,12 @@ async fn cmd_rotate(
     let existing = match vault.get_credential_by_handle(handle)? {
         Some(cred) => cred,
         None => {
-            let handles: Vec<String> = vault
-                .list_credentials()?
-                .into_iter()
-                .map(|c| c.handle)
-                .collect();
-            let refs: Vec<&str> = handles.iter().map(String::as_str).collect();
-            if let Some(suggestion) = suggest_closest(handle, &refs) {
-                let loc = Localizer::load(Some(vault_dir));
-                bail!(
-                    "handle '{handle}' not found. {}: `{suggestion}` (`sealmux rotate {suggestion}`). [SMX-E0003]",
-                    loc.t("error.did_you_mean")
-                );
-            }
-            bail!("handle '{handle}' not found [SMX-E0003]");
+            return Err(handle_not_found(
+                vault.as_ref(),
+                vault_dir,
+                handle,
+                "sealmux rotate ",
+            ));
         }
     };
 

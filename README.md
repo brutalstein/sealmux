@@ -424,7 +424,7 @@ sealmux capture https://portal.example.com/login --handle billing_portal --recip
 - **Offline Disaster Recovery Kit:**
   ```bash
   sealmux recovery export ~/backup/sealmux-recovery.kit   # Argon2id (m=65536, t=3, p=4) wrapped DEK + offline key
-  sealmux recovery restore ~/backup/sealmux-recovery.kit  # Restore vault on a brand-new machine
+  sealmux recovery restore ~/backup/sealmux-recovery.kit  # Restore vault on a brand-new machine (the kit holds the key only; also copy vault.db)
   ```
 
 ---

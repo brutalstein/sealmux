@@ -1070,3 +1070,41 @@ async fn mcp_tools_stay_within_the_model_token_budget_and_never_return_raw_secre
     assert!(!serde_json::to_string(&handles)?.contains(PIN));
     Ok(())
 }
+
+#[tokio::test]
+async fn refused_http_request_is_read_before_the_answer() -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (_tmp, ctx, _vault, _token) = setup_test_ctx(vec![])?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let app = build_mcp_http_router(
+        ctx,
+        AgentRateLimiter::new(),
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let mut client = tokio::net::TcpStream::connect(addr).await?;
+    // Two refused requests on one connection, each body sent after its headers. Closing early
+    // would reset the connection and hide the 401 from the client.
+    for _ in 0..2 {
+        let head = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer wrong\r\nContent-Length: 4\r\n\r\n"
+        );
+        client.write_all(head.as_bytes()).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        client.write_all(b"body").await?;
+        let mut buf = [0u8; 2048];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut buf))
+            .await??;
+        let answer = String::from_utf8_lossy(&buf[..n]);
+        assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+        assert!(
+            !answer.to_ascii_lowercase().contains("connection: close"),
+            "{answer}"
+        );
+    }
+    server.abort();
+    Ok(())
+}

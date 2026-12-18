@@ -1,7 +1,8 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::{HeaderValue, Request, StatusCode};
 use axum::middleware::{self, Next};
@@ -10,12 +11,15 @@ use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
 use sealmux_core::{AuditDecision, NewAuditEvent};
-use sealmux_policy::{AgentRateLimiter, PolicyError, authenticate_agent_token};
+use sealmux_policy::{AgentRateLimiter, AuthenticatedAgent, PolicyError, authenticate_agent_token};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::security::validate_loopback_host_and_origin;
 use crate::server::{McpAppContext, SealMuxMcpServer};
+
+const MAX_REJECTED_BODY_DRAIN: usize = 256 * 1024;
+const REJECTED_BODY_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Shared auth/security middleware state for the Streamable HTTP `/mcp` route.
 #[derive(Clone)]
@@ -65,6 +69,28 @@ async fn mcp_guard_middleware(
     mut req: Request<Body>,
     next: Next,
 ) -> Response {
+    match authorize_request(&state, &req) {
+        Ok(agent) => {
+            req.extensions_mut().insert(agent);
+            next.run(req).await
+        }
+        Err(rejection) => {
+            // Read the body first: closing a socket with unread data resets the connection,
+            // and the client never sees the reason.
+            let _ = tokio::time::timeout(
+                REJECTED_BODY_DRAIN_TIMEOUT,
+                to_bytes(req.into_body(), MAX_REJECTED_BODY_DRAIN),
+            )
+            .await;
+            *rejection
+        }
+    }
+}
+
+fn authorize_request(
+    state: &McpHttpAuthState,
+    req: &Request<Body>,
+) -> Result<AuthenticatedAgent, Box<Response>> {
     if let Err(reason) = validate_loopback_host_and_origin(req.headers(), req.uri()) {
         let _ = state.ctx.vault.append_audit(NewAuditEvent {
             agent_name: "mcp-http".to_string(),
@@ -78,7 +104,7 @@ async fn mcp_guard_middleware(
             decision: AuditDecision::Deny,
             reason: reason.to_string(),
         });
-        return json_err(StatusCode::FORBIDDEN, "dns_rebinding_rejected", reason);
+        return reject(StatusCode::FORBIDDEN, "dns_rebinding_rejected", reason);
     }
 
     let _ = sealmux_policy::sync_external_vault_changes(
@@ -88,7 +114,7 @@ async fn mcp_guard_middleware(
     );
 
     if state.ctx.kill_switch.is_active() {
-        return json_err(
+        return reject(
             StatusCode::SERVICE_UNAVAILABLE,
             "SEALMUX_KILL_SWITCH_ACTIVE",
             "Emergency kill-switch is active",
@@ -106,36 +132,30 @@ async fn mcp_guard_middleware(
         .map(str::trim)
         .filter(|t| !t.is_empty())
     else {
-        return json_err(
+        return reject(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
             "Missing Authorization: Bearer <agent_token> header",
         );
     };
 
-    let agent = match authenticate_agent_token(state.ctx.vault.as_ref(), &state.rate_limiter, token)
-    {
-        Ok(a) => a,
+    match authenticate_agent_token(state.ctx.vault.as_ref(), &state.rate_limiter, token) {
+        Ok(agent) => Ok(agent),
         Err(PolicyError::Unauthorized(msg)) => {
-            return json_err(StatusCode::UNAUTHORIZED, "unauthorized", &msg);
+            reject(StatusCode::UNAUTHORIZED, "unauthorized", &msg)
         }
-        Err(PolicyError::Forbidden(msg)) => {
-            return json_err(StatusCode::FORBIDDEN, "forbidden", &msg);
-        }
-        Err(PolicyError::RateLimited(agent)) => {
-            return json_err(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limited",
-                &format!("rate limit exceeded for '{agent}'"),
-            );
-        }
-        Err(e) => {
-            return json_err(StatusCode::FORBIDDEN, "forbidden", &e.to_string());
-        }
-    };
+        Err(PolicyError::Forbidden(msg)) => reject(StatusCode::FORBIDDEN, "forbidden", &msg),
+        Err(PolicyError::RateLimited(agent)) => reject(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            &format!("rate limit exceeded for '{agent}'"),
+        ),
+        Err(e) => reject(StatusCode::FORBIDDEN, "forbidden", &e.to_string()),
+    }
+}
 
-    req.extensions_mut().insert(agent);
-    next.run(req).await
+fn reject<T>(status: StatusCode, code: &str, message: &str) -> Result<T, Box<Response>> {
+    Err(Box::new(json_err(status, code, message)))
 }
 
 fn json_err(status: StatusCode, code: &str, message: &str) -> Response {
