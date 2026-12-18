@@ -1,0 +1,131 @@
+# Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
+providers:
+  - id: paddle
+    display_name: "Paddle Billing"
+    category: payments
+    kind: api_key
+    default_handle: paddle_personal
+    docs_url: "https://developer.paddle.com/api-reference/overview"
+    allowed_domains: ["api.paddle.com"]
+    env_var_names: ["PADDLE_API_KEY"]
+    keywords: ["paddle","billing","payments"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Production only; create a separate sandbox credential locked to sandbox-api.paddle.com."
+
+  - id: lemon_squeezy
+    display_name: "Lemon Squeezy"
+    category: payments
+    kind: api_key
+    default_handle: lemon_squeezy_personal
+    docs_url: "https://docs.lemonsqueezy.com/api"
+    allowed_domains: ["api.lemonsqueezy.com"]
+    env_var_names: ["LEMON_SQUEEZY_API_KEY"]
+    keywords: ["lemon_squeezy","billing","payments"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.lemonsqueezy.com/v1/users/me"
+      expected_status: [200]
+
+  - id: polar
+    display_name: "Polar"
+    category: payments
+    kind: api_key
+    default_handle: polar_personal
+    docs_url: "https://polar.sh/docs/api-reference"
+    allowed_domains: ["api.polar.sh"]
+    env_var_names: ["POLAR_ACCESS_TOKEN"]
+    keywords: ["polar","billing","payments"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Production organization access token; configure the documented sandbox host separately."
+
+  - id: square
+    display_name: "Square Production API"
+    category: payments
+    kind: api_key
+    default_handle: square_personal
+    docs_url: "https://developer.squareup.com/reference/square"
+    allowed_domains: ["connect.squareup.com"]
+    env_var_names: ["SQUARE_ACCESS_TOKEN"]
+    keywords: ["square","payments","commerce"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Production token only; sandbox uses connect.squareupsandbox.com. Supply Square-Version as documented."
+
+  - id: mollie
+    display_name: "Mollie"
+    category: payments
+    kind: api_key
+    default_handle: mollie_personal
+    docs_url: "https://docs.mollie.com/"
+    allowed_domains: ["api.mollie.com"]
+    env_var_names: ["MOLLIE_API_KEY"]
+    keywords: ["mollie","payments","commerce"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: paystack
+    display_name: "Paystack"
+    category: payments
+    kind: api_key
+    default_handle: paystack_personal
+    docs_url: "https://paystack.com/docs/api/"
+    allowed_domains: ["api.paystack.co"]
+    env_var_names: ["PAYSTACK_SECRET_KEY"]
+    keywords: ["paystack","payments","commerce"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: flutterwave
+    display_name: "Flutterwave v3"
+    category: payments
+    kind: api_key
+    default_handle: flutterwave_personal
+    docs_url: "https://developer.flutterwave.com/"
+    allowed_domains: ["api.flutterwave.com"]
+    env_var_names: ["FLW_SECRET_KEY"]
+    keywords: ["flutterwave","payments","commerce"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "For the v3 secret-key API; newer OAuth flows are not managed by this recipe."
+
+  - id: mercado_pago
+    display_name: "Mercado Pago"
+    category: payments
+    kind: api_key
+    default_handle: mercado_pago_personal
+    docs_url: "https://www.mercadopago.com/developers/"
+    allowed_domains: ["api.mercadopago.com"]
+    env_var_names: ["MERCADO_PAGO_ACCESS_TOKEN"]
+    keywords: ["mercado_pago","payments","commerce"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: wise
+    display_name: "Wise Production API"
+    category: payments
+    kind: api_key
+    default_handle: wise_personal
+    docs_url: "https://docs.wise.com/"
+    allowed_domains: ["api.wise.com"]
+    env_var_names: ["WISE_API_TOKEN"]
+    keywords: ["wise","payments","transfers"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: gocardless
+    display_name: "GoCardless"
+    category: payments
+    kind: api_key
+    default_handle: gocardless_personal
+    docs_url: "https://developer.gocardless.com/api-reference/"
+    allowed_domains: ["api.gocardless.com"]
+    env_var_names: ["GOCARDLESS_ACCESS_TOKEN"]
+    keywords: ["gocardless","payments","billing"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Production token; supply GoCardless-Version as documented."
+

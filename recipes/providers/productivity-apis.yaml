@@ -1,0 +1,288 @@
+# Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
+providers:
+  - id: clickup
+    display_name: "ClickUp Personal Token"
+    category: productivity
+    kind: api_key
+    default_handle: clickup_personal
+    docs_url: "https://developer.clickup.com/docs/authentication"
+    allowed_domains: ["api.clickup.com"]
+    env_var_names: ["CLICKUP_API_TOKEN","CLICKUP_API_KEY"]
+    keywords: ["clickup","tasks","project"]
+    inject:
+      - "header:Authorization: {secret}"
+    verify:
+      method: GET
+      url: "https://api.clickup.com/api/v2/user"
+      expected_status: [200]
+
+  - id: asana
+    display_name: "Asana"
+    category: productivity
+    kind: api_key
+    default_handle: asana_personal
+    docs_url: "https://developers.asana.com/docs"
+    allowed_domains: ["app.asana.com"]
+    env_var_names: ["ASANA_ACCESS_TOKEN"]
+    keywords: ["asana","tasks","project"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://app.asana.com/api/1.0/users/me"
+      expected_status: [200]
+
+  - id: monday
+    display_name: "monday.com"
+    category: productivity
+    kind: api_key
+    default_handle: monday_personal
+    docs_url: "https://developer.monday.com/api-reference/docs"
+    allowed_domains: ["api.monday.com"]
+    env_var_names: ["MONDAY_API_TOKEN","MONDAY_API_KEY"]
+    keywords: ["monday","tasks","project"]
+    inject:
+      - "header:Authorization: {secret}"
+
+  - id: todoist
+    display_name: "Todoist"
+    category: productivity
+    kind: api_key
+    default_handle: todoist_personal
+    docs_url: "https://developer.todoist.com/api/v1/"
+    allowed_domains: ["api.todoist.com"]
+    env_var_names: ["TODOIST_API_TOKEN"]
+    keywords: ["todoist","tasks","project"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: box
+    display_name: "Box API"
+    category: productivity
+    kind: api_key
+    default_handle: box_personal
+    docs_url: "https://developer.box.com/"
+    allowed_domains: ["api.box.com","upload.box.com"]
+    env_var_names: ["BOX_ACCESS_TOKEN"]
+    keywords: ["box","storage","files"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Pre-issued access token only; expiration and renewal are not managed."
+
+  - id: calendly
+    display_name: "Calendly"
+    category: productivity
+    kind: api_key
+    default_handle: calendly_personal
+    docs_url: "https://developer.calendly.com/"
+    allowed_domains: ["api.calendly.com"]
+    env_var_names: ["CALENDLY_API_TOKEN"]
+    keywords: ["calendly","calendar","scheduling"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.calendly.com/users/me"
+      expected_status: [200]
+
+  - id: miro
+    display_name: "Miro"
+    category: productivity
+    kind: api_key
+    default_handle: miro_personal
+    docs_url: "https://developers.miro.com/"
+    allowed_domains: ["api.miro.com"]
+    env_var_names: ["MIRO_ACCESS_TOKEN"]
+    keywords: ["miro","whiteboard","design"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Pre-issued token; no automatic OAuth refresh."
+
+  - id: coda
+    display_name: "Coda"
+    category: productivity
+    kind: api_key
+    default_handle: coda_personal
+    docs_url: "https://coda.io/developers/apis/v1"
+    allowed_domains: ["coda.io"]
+    env_var_names: ["CODA_API_TOKEN"]
+    keywords: ["coda","docs","productivity"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://coda.io/apis/v1/whoami"
+      expected_status: [200]
+
+  - id: typeform
+    display_name: "Typeform"
+    category: productivity
+    kind: api_key
+    default_handle: typeform_personal
+    docs_url: "https://www.typeform.com/developers/"
+    allowed_domains: ["api.typeform.com"]
+    env_var_names: ["TYPEFORM_ACCESS_TOKEN"]
+    keywords: ["typeform","forms","survey"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: surveymonkey
+    display_name: "SurveyMonkey"
+    category: productivity
+    kind: api_key
+    default_handle: surveymonkey_personal
+    docs_url: "https://api.surveymonkey.com/v3/docs"
+    allowed_domains: ["api.surveymonkey.com"]
+    env_var_names: ["SURVEYMONKEY_ACCESS_TOKEN"]
+    keywords: ["surveymonkey","forms","survey"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Pre-issued access token; no automatic OAuth refresh."
+
+  - id: gitbook
+    display_name: "GitBook"
+    category: productivity
+    kind: api_key
+    default_handle: gitbook_personal
+    docs_url: "https://gitbook.com/docs/developers/"
+    allowed_domains: ["api.gitbook.com"]
+    env_var_names: ["GITBOOK_TOKEN"]
+    keywords: ["gitbook","docs","knowledge"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: intercom
+    display_name: "Intercom"
+    category: productivity
+    kind: api_key
+    default_handle: intercom_personal
+    docs_url: "https://developers.intercom.com/"
+    allowed_domains: ["api.intercom.io"]
+    env_var_names: ["INTERCOM_ACCESS_TOKEN"]
+    keywords: ["intercom","support","crm"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "US API host; lock a separate exact regional endpoint when necessary."
+    verify:
+      method: GET
+      url: "https://api.intercom.io/me"
+      expected_status: [200]
+
+  - id: attio
+    display_name: "Attio"
+    category: productivity
+    kind: api_key
+    default_handle: attio_personal
+    docs_url: "https://docs.attio.com/"
+    allowed_domains: ["api.attio.com"]
+    env_var_names: ["ATTIO_API_KEY"]
+    keywords: ["attio","crm","sales"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: harvest
+    display_name: "Harvest"
+    category: productivity
+    kind: api_key
+    default_handle: harvest_personal
+    docs_url: "https://help.getharvest.com/api-v2/"
+    allowed_domains: ["api.harvestapp.com"]
+    env_var_names: ["HARVEST_ACCESS_TOKEN"]
+    keywords: ["harvest","time","project"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Supply the non-secret Harvest-Account-Id header separately."
+
+  - id: clockify
+    display_name: "Clockify"
+    category: productivity
+    kind: api_key
+    default_handle: clockify_personal
+    docs_url: "https://docs.clockify.me/"
+    allowed_domains: ["api.clockify.me"]
+    env_var_names: ["CLOCKIFY_API_KEY"]
+    keywords: ["clockify","time","project"]
+    inject:
+      - "header:X-Api-Key: {secret}"
+    verify:
+      method: GET
+      url: "https://api.clockify.me/api/v1/user"
+      expected_status: [200]
+
+  - id: wrike
+    display_name: "Wrike"
+    category: productivity
+    kind: api_key
+    default_handle: wrike_personal
+    docs_url: "https://developers.wrike.com/"
+    allowed_domains: ["www.wrike.com"]
+    env_var_names: ["WRIKE_ACCESS_TOKEN"]
+    keywords: ["wrike","tasks","project"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Use the documented datacenter-specific hostname for other regions."
+
+  - id: make
+    display_name: "Make EU1 API"
+    category: productivity
+    kind: api_key
+    default_handle: make_personal
+    docs_url: "https://developers.make.com/api-documentation/authentication/create-authentication-token"
+    allowed_domains: ["eu1.make.com"]
+    env_var_names: ["MAKE_API_TOKEN"]
+    keywords: ["make","automation","workflow"]
+    inject:
+      - "header:Authorization: Token {secret}"
+    notes: "EU1 zone only; tokens are zone-specific. Set the exact official zone hostname for other zones."
+
+  - id: contentful
+    display_name: "Contentful Management API"
+    category: productivity
+    kind: api_key
+    default_handle: contentful_personal
+    docs_url: "https://www.contentful.com/developers/docs/references/content-management-api/"
+    allowed_domains: ["api.contentful.com"]
+    env_var_names: ["CONTENTFUL_MANAGEMENT_TOKEN"]
+    keywords: ["contentful","cms","content"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Management token only; delivery and preview API tokens have separate hosts."
+
+  - id: webflow
+    display_name: "Webflow"
+    category: productivity
+    kind: api_key
+    default_handle: webflow_personal
+    docs_url: "https://developers.webflow.com/"
+    allowed_domains: ["api.webflow.com"]
+    env_var_names: ["WEBFLOW_API_TOKEN"]
+    keywords: ["webflow","cms","design"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: segment
+    display_name: "Twilio Segment Public API"
+    category: productivity
+    kind: api_key
+    default_handle: segment_personal
+    docs_url: "https://docs.segmentapis.com/"
+    allowed_domains: ["api.segmentapis.com"]
+    env_var_names: ["SEGMENT_PUBLIC_API_TOKEN"]
+    keywords: ["segment","analytics","data"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Public API token, not a source write key."
+
+  - id: x_api
+    display_name: "X API App Bearer Token"
+    category: productivity
+    kind: api_key
+    default_handle: x_api_personal
+    docs_url: "https://docs.x.com/"
+    allowed_domains: ["api.x.com"]
+    env_var_names: ["X_BEARER_TOKEN"]
+    keywords: ["x_api","social","posts"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "App-only bearer token, not OAuth user login; endpoint capabilities depend on access tier."
+

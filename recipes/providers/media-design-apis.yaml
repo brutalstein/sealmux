@@ -1,0 +1,111 @@
+# Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
+providers:
+  - id: unsplash
+    display_name: "Unsplash"
+    category: design
+    kind: api_key
+    default_handle: unsplash_personal
+    docs_url: "https://unsplash.com/documentation"
+    allowed_domains: ["api.unsplash.com"]
+    env_var_names: ["UNSPLASH_ACCESS_KEY"]
+    keywords: ["unsplash","images","photos"]
+    inject:
+      - "header:Authorization: Client-ID {secret}"
+    notes: "Application access key only, not an OAuth client secret."
+
+  - id: pexels
+    display_name: "Pexels"
+    category: design
+    kind: api_key
+    default_handle: pexels_personal
+    docs_url: "https://www.pexels.com/api/documentation/"
+    allowed_domains: ["api.pexels.com"]
+    env_var_names: ["PEXELS_API_KEY"]
+    keywords: ["pexels","images","video"]
+    inject:
+      - "header:Authorization: {secret}"
+
+  - id: vimeo
+    display_name: "Vimeo"
+    category: design
+    kind: api_key
+    default_handle: vimeo_personal
+    docs_url: "https://developer.vimeo.com/api"
+    allowed_domains: ["api.vimeo.com"]
+    env_var_names: ["VIMEO_ACCESS_TOKEN"]
+    keywords: ["vimeo","video","media"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: shotstack
+    display_name: "Shotstack"
+    category: design
+    kind: api_key
+    default_handle: shotstack_personal
+    docs_url: "https://shotstack.io/docs/api/"
+    allowed_domains: ["api.shotstack.io"]
+    env_var_names: ["SHOTSTACK_API_KEY"]
+    keywords: ["shotstack","video","render"]
+    inject:
+      - "header:x-api-key: {secret}"
+
+  - id: creatomate
+    display_name: "Creatomate"
+    category: design
+    kind: api_key
+    default_handle: creatomate_personal
+    docs_url: "https://creatomate.com/docs/api/"
+    allowed_domains: ["api.creatomate.com"]
+    env_var_names: ["CREATOMATE_API_KEY"]
+    keywords: ["creatomate","video","design"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: bannerbear
+    display_name: "Bannerbear"
+    category: design
+    kind: api_key
+    default_handle: bannerbear_personal
+    docs_url: "https://developers.bannerbear.com/"
+    allowed_domains: ["api.bannerbear.com"]
+    env_var_names: ["BANNERBEAR_API_KEY"]
+    keywords: ["bannerbear","image","design"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: cloudconvert
+    display_name: "CloudConvert"
+    category: design
+    kind: api_key
+    default_handle: cloudconvert_personal
+    docs_url: "https://cloudconvert.com/api/v2"
+    allowed_domains: ["api.cloudconvert.com"]
+    env_var_names: ["CLOUDCONVERT_API_KEY"]
+    keywords: ["cloudconvert","files","conversion"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: pdfco
+    display_name: "PDF.co"
+    category: design
+    kind: api_key
+    default_handle: pdfco_personal
+    docs_url: "https://developer.pdf.co/"
+    allowed_domains: ["api.pdf.co"]
+    env_var_names: ["PDFCO_API_KEY"]
+    keywords: ["pdfco","pdf","document"]
+    inject:
+      - "header:x-api-key: {secret}"
+
+  - id: removebg
+    display_name: "remove.bg"
+    category: design
+    kind: api_key
+    default_handle: removebg_personal
+    docs_url: "https://www.remove.bg/api"
+    allowed_domains: ["api.remove.bg"]
+    env_var_names: ["REMOVEBG_API_KEY"]
+    keywords: ["removebg","image","background"]
+    inject:
+      - "header:X-Api-Key: {secret}"
+

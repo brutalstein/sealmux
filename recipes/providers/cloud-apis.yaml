@@ -1,0 +1,266 @@
+# Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
+providers:
+  - id: digitalocean
+    display_name: "DigitalOcean"
+    category: cloud
+    kind: api_key
+    default_handle: digitalocean_personal
+    docs_url: "https://docs.digitalocean.com/reference/api/"
+    allowed_domains: ["api.digitalocean.com"]
+    env_var_names: ["DIGITALOCEAN_ACCESS_TOKEN","DIGITALOCEAN_TOKEN"]
+    keywords: ["digitalocean","cloud","deploy"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.digitalocean.com/v2/account"
+      expected_status: [200]
+
+  - id: hetzner
+    display_name: "Hetzner Cloud"
+    category: cloud
+    kind: api_key
+    default_handle: hetzner_personal
+    docs_url: "https://docs.hetzner.cloud/"
+    allowed_domains: ["api.hetzner.cloud"]
+    env_var_names: ["HCLOUD_TOKEN"]
+    keywords: ["hetzner","cloud","servers"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.hetzner.cloud/v1/servers"
+      expected_status: [200]
+
+  - id: vultr
+    display_name: "Vultr"
+    category: cloud
+    kind: api_key
+    default_handle: vultr_personal
+    docs_url: "https://www.vultr.com/api/"
+    allowed_domains: ["api.vultr.com"]
+    env_var_names: ["VULTR_API_KEY"]
+    keywords: ["vultr","cloud","servers"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.vultr.com/v2/account"
+      expected_status: [200]
+
+  - id: render
+    display_name: "Render"
+    category: cloud
+    kind: api_key
+    default_handle: render_personal
+    docs_url: "https://api-docs.render.com/"
+    allowed_domains: ["api.render.com"]
+    env_var_names: ["RENDER_API_KEY"]
+    keywords: ["render","deployment","cloud"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: railway
+    display_name: "Railway Account API"
+    category: cloud
+    kind: api_key
+    default_handle: railway_personal
+    docs_url: "https://docs.railway.com/integrations/api"
+    allowed_domains: ["backboard.railway.com"]
+    env_var_names: ["RAILWAY_API_TOKEN"]
+    keywords: ["railway","deployment","graphql"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Account or workspace bearer tokens only; project tokens require Project-Access-Token instead."
+
+  - id: linode
+    display_name: "Akamai Cloud (Linode)"
+    category: cloud
+    kind: api_key
+    default_handle: linode_personal
+    docs_url: "https://techdocs.akamai.com/linode-api/reference/api"
+    allowed_domains: ["api.linode.com"]
+    env_var_names: ["LINODE_TOKEN","LINODE_ACCESS_TOKEN"]
+    keywords: ["linode","cloud","servers"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.linode.com/v4/profile"
+      expected_status: [200]
+
+  - id: scaleway
+    display_name: "Scaleway"
+    category: cloud
+    kind: api_key
+    default_handle: scaleway_personal
+    docs_url: "https://www.scaleway.com/en/developers/api/"
+    allowed_domains: ["api.scaleway.com"]
+    env_var_names: ["SCW_SECRET_KEY"]
+    keywords: ["scaleway","cloud","servers"]
+    inject:
+      - "header:X-Auth-Token: {secret}"
+
+  - id: fastly
+    display_name: "Fastly"
+    category: cloud
+    kind: api_key
+    default_handle: fastly_personal
+    docs_url: "https://www.fastly.com/documentation/reference/api/"
+    allowed_domains: ["api.fastly.com"]
+    env_var_names: ["FASTLY_API_TOKEN"]
+    keywords: ["fastly","cdn","edge"]
+    inject:
+      - "header:Fastly-Key: {secret}"
+    verify:
+      method: GET
+      url: "https://api.fastly.com/current_user"
+      expected_status: [200]
+
+  - id: bunny
+    display_name: "Bunny.net Management API"
+    category: cloud
+    kind: api_key
+    default_handle: bunny_personal
+    docs_url: "https://docs.bunny.net/"
+    allowed_domains: ["api.bunny.net"]
+    env_var_names: ["BUNNY_API_KEY"]
+    keywords: ["bunny","cdn","storage"]
+    inject:
+      - "header:AccessKey: {secret}"
+    notes: "Account API key only; storage zone and stream credentials use separate hosts."
+
+  - id: koyeb
+    display_name: "Koyeb"
+    category: cloud
+    kind: api_key
+    default_handle: koyeb_personal
+    docs_url: "https://www.koyeb.com/docs"
+    allowed_domains: ["app.koyeb.com"]
+    env_var_names: ["KOYEB_API_TOKEN"]
+    keywords: ["koyeb","deployment","cloud"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: heroku
+    display_name: "Heroku Platform API"
+    category: cloud
+    kind: api_key
+    default_handle: heroku_personal
+    docs_url: "https://devcenter.heroku.com/articles/platform-api-reference"
+    allowed_domains: ["api.heroku.com"]
+    env_var_names: ["HEROKU_API_KEY"]
+    keywords: ["heroku","deployment","cloud"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Supply Accept: application/vnd.heroku+json; version=3 separately."
+
+  - id: cloudsmith
+    display_name: "Cloudsmith"
+    category: cloud
+    kind: api_key
+    default_handle: cloudsmith_personal
+    docs_url: "https://help.cloudsmith.io/reference"
+    allowed_domains: ["api.cloudsmith.io"]
+    env_var_names: ["CLOUDSMITH_API_KEY"]
+    keywords: ["cloudsmith","packages","registry"]
+    inject:
+      - "header:X-Api-Key: {secret}"
+
+  - id: civo
+    display_name: "Civo"
+    category: cloud
+    kind: api_key
+    default_handle: civo_personal
+    docs_url: "https://www.civo.com/api"
+    allowed_domains: ["api.civo.com"]
+    env_var_names: ["CIVO_TOKEN"]
+    keywords: ["civo","cloud","kubernetes"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: ngrok
+    display_name: "ngrok API"
+    category: cloud
+    kind: api_key
+    default_handle: ngrok_personal
+    docs_url: "https://ngrok.com/docs/api/"
+    allowed_domains: ["api.ngrok.com"]
+    env_var_names: ["NGROK_API_KEY"]
+    keywords: ["ngrok","tunnel","network"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Use the API key, not an agent authtoken; supply Ngrok-Version as documented."
+
+  - id: terraform_cloud
+    display_name: "HCP Terraform"
+    category: cloud
+    kind: api_key
+    default_handle: terraform_cloud_personal
+    docs_url: "https://developer.hashicorp.com/terraform/cloud-docs/api-docs"
+    allowed_domains: ["app.terraform.io"]
+    env_var_names: ["TFE_TOKEN"]
+    keywords: ["terraform_cloud","terraform","infrastructure"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: pulumi
+    display_name: "Pulumi Cloud"
+    category: cloud
+    kind: api_key
+    default_handle: pulumi_personal
+    docs_url: "https://www.pulumi.com/docs/pulumi-cloud/cloud-rest-api/"
+    allowed_domains: ["api.pulumi.com"]
+    env_var_names: ["PULUMI_ACCESS_TOKEN"]
+    keywords: ["pulumi","infrastructure","deployment"]
+    inject:
+      - "header:Authorization: token {secret}"
+
+  - id: buildkite
+    display_name: "Buildkite"
+    category: cloud
+    kind: api_key
+    default_handle: buildkite_personal
+    docs_url: "https://buildkite.com/docs/apis/rest-api"
+    allowed_domains: ["api.buildkite.com"]
+    env_var_names: ["BUILDKITE_API_TOKEN"]
+    keywords: ["buildkite","ci","build"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: circleci
+    display_name: "CircleCI"
+    category: cloud
+    kind: api_key
+    default_handle: circleci_personal
+    docs_url: "https://circleci.com/docs/api/v2/"
+    allowed_domains: ["circleci.com"]
+    env_var_names: ["CIRCLECI_TOKEN"]
+    keywords: ["circleci","ci","build"]
+    inject:
+      - "header:Circle-Token: {secret}"
+
+  - id: sonarcloud
+    display_name: "SonarQube Cloud"
+    category: cloud
+    kind: api_key
+    default_handle: sonarcloud_personal
+    docs_url: "https://docs.sonarsource.com/sonarqube-cloud/"
+    allowed_domains: ["sonarcloud.io"]
+    env_var_names: ["SONAR_TOKEN"]
+    keywords: ["sonarcloud","code","quality"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: npm
+    display_name: "npm Registry"
+    category: cloud
+    kind: api_key
+    default_handle: npm_personal
+    docs_url: "https://docs.npmjs.com/about-access-tokens"
+    allowed_domains: ["registry.npmjs.org"]
+    env_var_names: ["NPM_TOKEN"]
+    keywords: ["npm","packages","registry"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+

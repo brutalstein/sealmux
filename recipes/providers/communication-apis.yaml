@@ -1,0 +1,131 @@
+# Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
+providers:
+  - id: brevo
+    display_name: "Brevo"
+    category: comms
+    kind: api_key
+    default_handle: brevo_personal
+    docs_url: "https://developers.brevo.com/"
+    allowed_domains: ["api.brevo.com"]
+    env_var_names: ["BREVO_API_KEY"]
+    keywords: ["brevo","email","marketing"]
+    inject:
+      - "header:api-key: {secret}"
+    verify:
+      method: GET
+      url: "https://api.brevo.com/v3/account"
+      expected_status: [200]
+
+  - id: postmark
+    display_name: "Postmark Server API"
+    category: comms
+    kind: api_key
+    default_handle: postmark_personal
+    docs_url: "https://postmarkapp.com/developer"
+    allowed_domains: ["api.postmarkapp.com"]
+    env_var_names: ["POSTMARK_SERVER_TOKEN"]
+    keywords: ["postmark","email","transactional"]
+    inject:
+      - "header:X-Postmark-Server-Token: {secret}"
+    verify:
+      method: GET
+      url: "https://api.postmarkapp.com/server"
+      expected_status: [200]
+
+  - id: mailerlite
+    display_name: "MailerLite"
+    category: comms
+    kind: api_key
+    default_handle: mailerlite_personal
+    docs_url: "https://developers.mailerlite.com/"
+    allowed_domains: ["connect.mailerlite.com"]
+    env_var_names: ["MAILERLITE_API_KEY"]
+    keywords: ["mailerlite","email","marketing"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: kit
+    display_name: "Kit API v4"
+    category: comms
+    kind: api_key
+    default_handle: kit_personal
+    docs_url: "https://developers.kit.com/"
+    allowed_domains: ["api.kit.com"]
+    env_var_names: ["KIT_API_KEY"]
+    keywords: ["kit","email","marketing"]
+    inject:
+      - "header:X-Kit-Api-Key: {secret}"
+
+  - id: loops
+    display_name: "Loops"
+    category: comms
+    kind: api_key
+    default_handle: loops_personal
+    docs_url: "https://loops.so/docs/api-reference/"
+    allowed_domains: ["app.loops.so"]
+    env_var_names: ["LOOPS_API_KEY"]
+    keywords: ["loops","email","marketing"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: customerio
+    display_name: "Customer.io App API"
+    category: comms
+    kind: api_key
+    default_handle: customerio_personal
+    docs_url: "https://docs.customer.io/integrations/api/"
+    allowed_domains: ["api.customer.io"]
+    env_var_names: ["CUSTOMERIO_APP_API_KEY"]
+    keywords: ["customerio","email","marketing"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "App API key only; tracking API uses different credentials."
+
+  - id: telnyx
+    display_name: "Telnyx"
+    category: comms
+    kind: api_key
+    default_handle: telnyx_personal
+    docs_url: "https://developers.telnyx.com/"
+    allowed_domains: ["api.telnyx.com"]
+    env_var_names: ["TELNYX_API_KEY"]
+    keywords: ["telnyx","sms","voice"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: knock
+    display_name: "Knock"
+    category: comms
+    kind: api_key
+    default_handle: knock_personal
+    docs_url: "https://docs.knock.app/"
+    allowed_domains: ["api.knock.app"]
+    env_var_names: ["KNOCK_SECRET_API_KEY"]
+    keywords: ["knock","notifications","workflow"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: courier
+    display_name: "Courier"
+    category: comms
+    kind: api_key
+    default_handle: courier_personal
+    docs_url: "https://www.courier.com/docs/"
+    allowed_domains: ["api.courier.com"]
+    env_var_names: ["COURIER_AUTH_TOKEN"]
+    keywords: ["courier","notifications","email"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: novu
+    display_name: "Novu"
+    category: comms
+    kind: api_key
+    default_handle: novu_personal
+    docs_url: "https://docs.novu.co/"
+    allowed_domains: ["api.novu.co"]
+    env_var_names: ["NOVU_SECRET_KEY"]
+    keywords: ["novu","notifications","workflow"]
+    inject:
+      - "header:Authorization: ApiKey {secret}"
+

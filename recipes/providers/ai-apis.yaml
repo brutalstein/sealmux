@@ -1,0 +1,309 @@
+# Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
+providers:
+  - id: cerebras
+    display_name: "Cerebras"
+    category: ai
+    kind: api_key
+    default_handle: cerebras_personal
+    docs_url: "https://inference-docs.cerebras.ai/"
+    allowed_domains: ["api.cerebras.ai"]
+    env_var_names: ["CEREBRAS_API_KEY"]
+    keywords: ["cerebras","models","inference"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.cerebras.ai/v1/models"
+      expected_status: [200]
+
+  - id: fireworks
+    display_name: "Fireworks AI"
+    category: ai
+    kind: api_key
+    default_handle: fireworks_personal
+    docs_url: "https://docs.fireworks.ai/"
+    allowed_domains: ["api.fireworks.ai"]
+    env_var_names: ["FIREWORKS_API_KEY"]
+    keywords: ["fireworks","models","inference"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: deepinfra
+    display_name: "DeepInfra"
+    category: ai
+    kind: api_key
+    default_handle: deepinfra_personal
+    docs_url: "https://deepinfra.com/docs"
+    allowed_domains: ["api.deepinfra.com"]
+    env_var_names: ["DEEPINFRA_API_KEY"]
+    keywords: ["deepinfra","models","inference"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: sambanova
+    display_name: "SambaNova Cloud"
+    category: ai
+    kind: api_key
+    default_handle: sambanova_personal
+    docs_url: "https://docs.sambanova.ai/"
+    allowed_domains: ["api.sambanova.ai"]
+    env_var_names: ["SAMBANOVA_API_KEY"]
+    keywords: ["sambanova","models","inference"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: siliconflow
+    display_name: "SiliconFlow Global"
+    category: ai
+    kind: api_key
+    default_handle: siliconflow_personal
+    docs_url: "https://docs.siliconflow.com/"
+    allowed_domains: ["api.siliconflow.com"]
+    env_var_names: ["SILICONFLOW_API_KEY"]
+    keywords: ["siliconflow","models","inference"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: voyage
+    display_name: "Voyage AI"
+    category: ai
+    kind: api_key
+    default_handle: voyage_personal
+    docs_url: "https://docs.voyageai.com/"
+    allowed_domains: ["api.voyageai.com"]
+    env_var_names: ["VOYAGE_API_KEY"]
+    keywords: ["voyage","embeddings","rerank"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: jina
+    display_name: "Jina AI"
+    category: ai
+    kind: api_key
+    default_handle: jina_personal
+    docs_url: "https://jina.ai/"
+    allowed_domains: ["api.jina.ai"]
+    env_var_names: ["JINA_API_KEY"]
+    keywords: ["jina","embeddings","rerank"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: assemblyai
+    display_name: "AssemblyAI"
+    category: ai
+    kind: api_key
+    default_handle: assemblyai_personal
+    docs_url: "https://www.assemblyai.com/docs"
+    allowed_domains: ["api.assemblyai.com"]
+    env_var_names: ["ASSEMBLYAI_API_KEY"]
+    keywords: ["assemblyai","speech","transcription"]
+    inject:
+      - "header:Authorization: {secret}"
+
+  - id: deepgram
+    display_name: "Deepgram"
+    category: ai
+    kind: api_key
+    default_handle: deepgram_personal
+    docs_url: "https://developers.deepgram.com/"
+    allowed_domains: ["api.deepgram.com"]
+    env_var_names: ["DEEPGRAM_API_KEY"]
+    keywords: ["deepgram","speech","transcription"]
+    inject:
+      - "header:Authorization: Token {secret}"
+
+  - id: ai21
+    display_name: "AI21 Labs"
+    category: ai
+    kind: api_key
+    default_handle: ai21_personal
+    docs_url: "https://docs.ai21.com/"
+    allowed_domains: ["api.ai21.com"]
+    env_var_names: ["AI21_API_KEY"]
+    keywords: ["ai21","models","inference"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: fal
+    display_name: "fal.ai"
+    category: ai
+    kind: api_key
+    default_handle: fal_personal
+    docs_url: "https://fal.ai/docs/api-reference/inference-api"
+    allowed_domains: ["fal.run","queue.fal.run"]
+    env_var_names: ["FAL_KEY"]
+    keywords: ["fal","image","video","inference"]
+    inject:
+      - "header:Authorization: Key {secret}"
+
+  - id: runway
+    display_name: "Runway API"
+    category: ai
+    kind: api_key
+    default_handle: runway_personal
+    docs_url: "https://docs.dev.runwayml.com/"
+    allowed_domains: ["api.dev.runwayml.com"]
+    env_var_names: ["RUNWAYML_API_SECRET"]
+    keywords: ["runway","image","video"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Supply the documented X-Runway-Version header separately."
+
+  - id: luma
+    display_name: "Luma AI"
+    category: ai
+    kind: api_key
+    default_handle: luma_personal
+    docs_url: "https://docs.lumalabs.ai/"
+    allowed_domains: ["api.lumalabs.ai"]
+    env_var_names: ["LUMAAI_API_KEY"]
+    keywords: ["luma","video","image"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: stability
+    display_name: "Stability AI"
+    category: ai
+    kind: api_key
+    default_handle: stability_personal
+    docs_url: "https://platform.stability.ai/docs"
+    allowed_domains: ["api.stability.ai"]
+    env_var_names: ["STABILITY_API_KEY"]
+    keywords: ["stability","image","generation"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: novita
+    display_name: "Novita AI"
+    category: ai
+    kind: api_key
+    default_handle: novita_personal
+    docs_url: "https://novita.ai/docs/"
+    allowed_domains: ["api.novita.ai"]
+    env_var_names: ["NOVITA_API_KEY"]
+    keywords: ["novita","inference","models"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: hyperbolic
+    display_name: "Hyperbolic"
+    category: ai
+    kind: api_key
+    default_handle: hyperbolic_personal
+    docs_url: "https://docs.hyperbolic.xyz/"
+    allowed_domains: ["api.hyperbolic.xyz"]
+    env_var_names: ["HYPERBOLIC_API_KEY"]
+    keywords: ["hyperbolic","inference","models"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: featherless
+    display_name: "Featherless AI"
+    category: ai
+    kind: api_key
+    default_handle: featherless_personal
+    docs_url: "https://featherless.ai/docs"
+    allowed_domains: ["api.featherless.ai"]
+    env_var_names: ["FEATHERLESS_API_KEY"]
+    keywords: ["featherless","inference","models"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: cartesia
+    display_name: "Cartesia"
+    category: ai
+    kind: api_key
+    default_handle: cartesia_personal
+    docs_url: "https://docs.cartesia.ai/"
+    allowed_domains: ["api.cartesia.ai"]
+    env_var_names: ["CARTESIA_API_KEY"]
+    keywords: ["cartesia","speech","tts"]
+    inject:
+      - "header:X-API-Key: {secret}"
+    notes: "Supply the documented Cartesia-Version header separately."
+
+  - id: gladia
+    display_name: "Gladia"
+    category: ai
+    kind: api_key
+    default_handle: gladia_personal
+    docs_url: "https://docs.gladia.io/"
+    allowed_domains: ["api.gladia.io"]
+    env_var_names: ["GLADIA_API_KEY"]
+    keywords: ["gladia","speech","transcription"]
+    inject:
+      - "header:x-gladia-key: {secret}"
+
+  - id: revai
+    display_name: "Rev AI"
+    category: ai
+    kind: api_key
+    default_handle: revai_personal
+    docs_url: "https://docs.rev.ai/"
+    allowed_domains: ["api.rev.ai"]
+    env_var_names: ["REVAI_ACCESS_TOKEN"]
+    keywords: ["revai","speech","transcription"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: heygen
+    display_name: "HeyGen"
+    category: ai
+    kind: api_key
+    default_handle: heygen_personal
+    docs_url: "https://docs.heygen.com/"
+    allowed_domains: ["api.heygen.com"]
+    env_var_names: ["HEYGEN_API_KEY"]
+    keywords: ["heygen","video","avatar"]
+    inject:
+      - "header:X-Api-Key: {secret}"
+
+  - id: synthesia
+    display_name: "Synthesia"
+    category: ai
+    kind: api_key
+    default_handle: synthesia_personal
+    docs_url: "https://docs.synthesia.io/"
+    allowed_domains: ["api.synthesia.io"]
+    env_var_names: ["SYNTHESIA_API_KEY"]
+    keywords: ["synthesia","video","avatar"]
+    inject:
+      - "header:Authorization: {secret}"
+
+  - id: hume
+    display_name: "Hume AI"
+    category: ai
+    kind: api_key
+    default_handle: hume_personal
+    docs_url: "https://dev.hume.ai/"
+    allowed_domains: ["api.hume.ai"]
+    env_var_names: ["HUME_API_KEY"]
+    keywords: ["hume","speech","emotion"]
+    inject:
+      - "header:X-Hume-Api-Key: {secret}"
+
+  - id: langsmith
+    display_name: "LangSmith"
+    category: ai
+    kind: api_key
+    default_handle: langsmith_personal
+    docs_url: "https://docs.langchain.com/langsmith/"
+    allowed_domains: ["api.smith.langchain.com"]
+    env_var_names: ["LANGSMITH_API_KEY"]
+    keywords: ["langsmith","tracing","llm"]
+    inject:
+      - "header:x-api-key: {secret}"
+    notes: "For regional deployments lock the exact regional API hostname."
+
+  - id: llamacloud
+    display_name: "LlamaCloud"
+    category: ai
+    kind: api_key
+    default_handle: llamacloud_personal
+    docs_url: "https://developers.llamaindex.ai/"
+    allowed_domains: ["api.cloud.llamaindex.ai"]
+    env_var_names: ["LLAMA_CLOUD_API_KEY"]
+    keywords: ["llamacloud","rag","parsing"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+

@@ -117,7 +117,7 @@ sealmux ui
 
 ## Ask Your AI
 
-Connect SealMux with `--with-skill` once (`sealmux connect --all --with-skill`). Skills and rules go only into SealMux-owned paths (`~/.claude/skills/sealmux/`, `~/.agents/skills/sealmux/` for Codex, `~/.config/opencode/skills/sealmux/`, `sealmux.mdc` / `sealmux.instructions.md` rule files); your own `CLAUDE.md`, `AGENTS.md` and instruction files are never edited, and every connected session also receives the rules automatically through MCP server instructions. Add `--project` to keep them inside one repository. Any supported assistant (Claude Code, Cursor, Codex CLI, Windsurf, VS Code Copilot, OpenCode, Claude Desktop, or any MCP client) becomes an offline-verified SealMux expert backed by the built-in **53-provider YAML registry**, generated CLI schema, and error catalog.
+Connect SealMux with `--with-skill` once (`sealmux connect --all --with-skill`). Skills and rules go only into SealMux-owned paths (`~/.claude/skills/sealmux/`, `~/.agents/skills/sealmux/` for Codex, `~/.config/opencode/skills/sealmux/`, `sealmux.mdc` / `sealmux.instructions.md` rule files); your own `CLAUDE.md`, `AGENTS.md` and instruction files are never edited, and every connected session also receives the rules automatically through MCP server instructions. Add `--project` to keep them inside one repository. Any supported assistant (Claude Code, Cursor, Codex CLI, Windsurf, VS Code Copilot, OpenCode, Claude Desktop, or any MCP client) becomes an offline-verified SealMux expert backed by the built-in **188-provider YAML registry**, generated CLI schema, and error catalog.
 
 Ask in **English or Turkish**:
 - *"How do I add my Stripe API key on Windows?"*
@@ -354,7 +354,7 @@ SealMux exposes **17 zero-exposure tools**, **6 MCP slash-command prompts** (`se
 | MCP Tool | Purpose | Key Parameters | Security Guard |
 | :--- | :--- | :--- | :--- |
 | `smx_list_handles` | Discover available credentials | `kind?`, `tag?` | Returns metadata & domains only — zero secret bytes |
-| `smx_list_providers` | List known YAML API/OAuth providers (53 built-in + custom) | *(none)* | Non-secret provider catalog, narrow domains & official URLs |
+| `smx_list_providers` | List known YAML API/OAuth providers (188 built-in + custom) | *(none)* | Non-secret provider catalog, narrow domains & official URLs |
 | `smx_get_provider` | Fetch full details, aliases & domain templates for one provider | `provider` | Read-only registry lookup; marks unknown providers unverified |
 | `smx_suggest_setup` | Resolve natural-language setup need into per-shell safe commands | `need`, `shell?` | Deterministic offline matcher; refuses `*`/bypass & never echoes pasted secrets |
 | `smx_get_command_reference` | Return generated CLI command & flag schema | `command?` | Single-source clap schema (`sealmux agent-docs generate --check`) |
@@ -437,7 +437,7 @@ sealmux capture https://portal.example.com/login --handle billing_portal --recip
 | `sealmux test <handle>` / `sealmux status [--json]` | Re-verify stored credential identity or view daemon, vault, agents & handle health |
 | `sealmux approve <request_id> [--decline] [--from-stdin \| --from-clipboard]` | Securely fulfill or decline a pending AI agent credential request |
 | `sealmux list [--json]` / `sealmux rm <handle>` | List non-secret handle metadata or delete a credential |
-| `sealmux providers list \| show <id> \| search <text> [--json]` | Browse and fuzzy-search all 53+ built-in and custom YAML providers |
+| `sealmux providers list \| show <id> \| search <text> [--json]` | Browse and fuzzy-search all 188+ built-in and custom YAML providers |
 | `sealmux howto "<query>" [--shell powershell\|bash\|zsh\|fish] [--json]` | Deterministic EN/TR guide returning narrow domains and per-shell hidden-input commands |
 | `sealmux explain <SMX-E#### \| message> [--json]` / `sealmux schema` | Offline error-code guide and clap-generated CLI JSON schema |
 | `sealmux completions <powershell\|bash\|zsh\|fish\|install>` | Static + dynamic tab completion for live handles and provider IDs |
