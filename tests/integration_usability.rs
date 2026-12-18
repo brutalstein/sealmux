@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -12,7 +12,17 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 
+/// Build once per test process. On macOS every `cargo build` deletes and copies the binary
+/// again, so a parallel test could find it missing.
 fn locate_sealmux_binary() -> anyhow::Result<PathBuf> {
+    static BINARY: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    BINARY
+        .get_or_init(|| build_sealmux_binary().map_err(|e| format!("{e:#}")))
+        .clone()
+        .map_err(anyhow::Error::msg)
+}
+
+fn build_sealmux_binary() -> anyhow::Result<PathBuf> {
     if let Some(p) = std::env::var_os("SEALMUX_BIN") {
         let pb = PathBuf::from(p);
         if pb.is_file() {
