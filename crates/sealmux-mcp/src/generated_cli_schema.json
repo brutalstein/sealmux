@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "binary": "sealmux",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "about": "SealMux — Zero-Exposure AI Credential Broker & Persistent Session Multiplexer",
   "global_flags": [
     {
@@ -647,6 +647,17 @@
           "value_type": "boolean",
           "default_value": null,
           "help": "Explicitly allow binding beyond 127.0.0.1 (requires external TLS/firewall)"
+        },
+        {
+          "id": "background",
+          "long": "background",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Run without a console window (set by the Windows autostart task)"
         },
         {
           "id": "headless",
@@ -1678,41 +1689,7 @@
       "name": "service",
       "full_command": "sealmux service",
       "about": "Manage the native OS autostart background service (Task Scheduler / launchd / systemd --user)",
-      "args": [
-        {
-          "id": "dry_run",
-          "long": "dry-run",
-          "short": null,
-          "positional": false,
-          "required": false,
-          "global": false,
-          "value_type": "boolean",
-          "default_value": null,
-          "help": ""
-        },
-        {
-          "id": "port",
-          "long": "port",
-          "short": null,
-          "positional": false,
-          "required": false,
-          "global": false,
-          "value_type": "port",
-          "default_value": "47821",
-          "help": ""
-        },
-        {
-          "id": "proxy_port",
-          "long": "proxy-port",
-          "short": null,
-          "positional": false,
-          "required": false,
-          "global": false,
-          "value_type": "proxy_port",
-          "default_value": "47822",
-          "help": ""
-        }
-      ],
+      "args": [],
       "subcommands": [
         {
           "name": "install",

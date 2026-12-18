@@ -78,7 +78,7 @@ cd sealmux
 cd web-ui && npm ci && npm run build && cd ..
 
 # Build single release binary
-cargo build --release -p sealmux-cli --bin sealmux
+cargo build --release --locked -p sealmux-cli --bin sealmux
 
 # Option 1 (POSIX): install directly to ~/.local/bin and add to PATH
 ./scripts/install.sh
@@ -87,9 +87,13 @@ cargo build --release -p sealmux-cli --bin sealmux
 # .\scripts\install.ps1
 ```
 
-*(Note: The optional Playwright sidecar in `sidecar-browser/` is only needed for API-less `sealmux capture` web portal automation and is offered on demand on first `capture`.)*
+*(Note: The optional Playwright sidecar is only needed for API-less `sealmux capture` web portal automation. Its source ships inside the binary; the first `capture` offers to build it, which needs Node.js 22+ and downloads Chromium.)*
 
 </details>
+
+### Updating
+
+Run the install command again. It replaces the binary, keeps your vault, and restarts the background service if one is registered.
 
 ### 2. Initialize, Add Keys, Log In, and Inspect
 

@@ -120,6 +120,12 @@ main() {
 
   log "Installed sealmux at ${INSTALL_DIR}/sealmux ($("${INSTALL_DIR}/sealmux" --version))"
 
+  # An update must also reach the background service that is already registered.
+  if [ -f "$HOME/.config/systemd/user/sealmux.service" ] || [ -f "$HOME/Library/LaunchAgents/io.sealmux.daemon.plist" ]; then
+    log "Restarting the background service with the new version..."
+    "${INSTALL_DIR}/sealmux" service restart || log "Could not restart it; run: sealmux service restart"
+  fi
+
   if [ "$RUN_INIT" = "0" ]; then
     if grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then
       log "WSL2 detected; initializing SealMux with --headless fallback..."

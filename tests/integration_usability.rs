@@ -471,6 +471,11 @@ fn guided_init_connects_detected_agent_and_capture_prompts_when_sidecar_missing(
         "unexpected missing-sidecar message:\n{json_cap_err}"
     );
 
+    // Without Node.js on PATH the install stops before it downloads anything.
+    let path_without_node = std::env::join_paths(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|dir| !dir.join("node").exists() && !dir.join("node.exe").exists()),
+    )?;
     let yes_capture_out = Command::new(&isolated_bin)
         .current_dir(tmp.path())
         .env("SEALMUX_HOME", &vault_dir)
@@ -486,13 +491,14 @@ fn guided_init_connects_detected_agent_and_capture_prompts_when_sidecar_missing(
             "test_portal",
             "--yes",
         ])
+        .env("PATH", path_without_node)
         .stdin(Stdio::null())
         .output()?;
     assert!(!yes_capture_out.status.success());
     let yes_cap_err = String::from_utf8_lossy(&yes_capture_out.stderr);
     assert!(
-        yes_cap_err.contains("sidecar-browser/package.json") || yes_cap_err.contains("Node.js"),
-        "expected helpful sidecar-source diagnostic:\n{yes_cap_err}"
+        yes_cap_err.contains("Node.js"),
+        "expected a helpful Node.js diagnostic:\n{yes_cap_err}"
     );
 
     Ok(())
@@ -720,8 +726,8 @@ fn no_arg_rotate_completions_did_you_mean_and_localization_work() -> anyhow::Res
     assert!(
         typo_err.contains("stripe_prod")
             && typo_err.contains("Bunu mu demek istediniz")
-            && typo_err.contains("[SMX-E0006]"),
-        "expected localized Did-you-mean + SMX-E0006: {typo_err}"
+            && typo_err.contains("[SMX-E0003]"),
+        "expected localized Did-you-mean + SMX-E0003: {typo_err}"
     );
 
     let typo_prov_en = Command::new(&bin)

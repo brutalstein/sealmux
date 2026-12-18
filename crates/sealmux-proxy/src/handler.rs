@@ -1018,8 +1018,12 @@ impl HttpHandler for SealMuxProxyHandler {
             .into();
         }
 
-        parts.headers.remove(TRANSFER_ENCODING);
-        if let Ok(len_val) = HeaderValue::from_str(&out_bytes.len().to_string()) {
+        // A bodyless GET stays without a length: some servers reject `Content-Length: 0` on it.
+        let declared_body = parts.headers.remove(TRANSFER_ENCODING).is_some()
+            || parts.headers.contains_key(CONTENT_LENGTH);
+        if (declared_body || !out_bytes.is_empty())
+            && let Ok(len_val) = HeaderValue::from_str(&out_bytes.len().to_string())
+        {
             parts.headers.insert(CONTENT_LENGTH, len_val);
         }
 

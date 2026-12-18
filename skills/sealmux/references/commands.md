@@ -190,6 +190,7 @@ Run the SealMux background daemon (MCP HTTP, Web UI Control Center, Egress Proxy
 | Argument / Flag | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--allow-non-loopback` | no | `-` | Explicitly allow binding beyond 127.0.0.1 (requires external TLS/firewall) |
+| `--background` | no | `-` | Run without a console window (set by the Windows autostart task) |
 | `--headless` | no | `-` |  |
 | `--host` | no | `127.0.0.1` |  |
 | `--port` | no | `47821` |  |
@@ -573,12 +574,6 @@ sealmux schema --json
 ### `sealmux service`
 
 Manage the native OS autostart background service (Task Scheduler / launchd / systemd --user)
-
-| Argument / Flag | Required | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `--dry-run` | no | `-` |  |
-| `--port` | no | `47821` |  |
-| `--proxy-port` | no | `47822` |  |
 
 **Examples:**
 ```bash

@@ -550,7 +550,8 @@ async fn proxy_streams_sse_immediately_and_scrubs_secrets_split_across_chunks() 
     let upstream = MockTlsServer::spawn_raw(move |mut tls| {
         let release = Arc::clone(&upstream_release);
         async move {
-            read_head(&mut tls).await;
+            let head = read_head(&mut tls).await.to_ascii_lowercase();
+            assert!(!head.contains("content-length"), "{head}");
             let (left, right) = STREAM_SECRET.split_at(9);
             let chunk = |data: &str| format!("{:x}\r\n{data}\r\n", data.len());
             tls.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")

@@ -67,6 +67,11 @@ jobs:
           BIN_DIR="target/${{ matrix.target }}/release"
           if [ "${{ matrix.archive }}" = "zip" ]; then
             cp "${BIN_DIR}/sealmux.exe" sealmux.exe
+            ./sealmux.exe --version
+            if grep -qia "vcruntime140" sealmux.exe; then
+              echo "::error::sealmux.exe needs the Visual C++ Redistributable"
+              exit 1
+            fi
             7z a -tzip "dist-artifacts/sealmux-${{ matrix.target }}.zip" sealmux.exe
             rm -f sealmux.exe
           else

@@ -10,7 +10,7 @@
     "sealmux-sidecar-browser": "dist/cli.js"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=22"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",

@@ -52,7 +52,9 @@ pub fn build_windows_task_manifest(
     let exe_clean = exe_path.to_string_lossy();
     let exe_str = exe_clean.strip_prefix(r"\\?\").unwrap_or(&exe_clean);
     let vault_str = vault_dir.to_string_lossy();
-    let args = format!("daemon --vault \"{vault_str}\" --port {port} --proxy-port {proxy_port}");
+    let args = format!(
+        "daemon --background --vault \"{vault_str}\" --port {port} --proxy-port {proxy_port}"
+    );
 
     let content = format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
@@ -139,7 +141,9 @@ pub fn service_manifest_path_and_content(
             &current_windows_user(),
         )
     } else if cfg!(target_os = "macos") {
-        let log_dir = vault_dir.join("logs");
+        let log_dir = xml_escape(&vault_dir.join("logs").to_string_lossy());
+        let exe_str = xml_escape(exe_str);
+        let vault_str = xml_escape(&vault_str);
         let content = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -163,14 +167,12 @@ pub fn service_manifest_path_and_content(
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>{}/daemon.out.log</string>
+  <string>{log_dir}/daemon.out.log</string>
   <key>StandardErrorPath</key>
-  <string>{}/daemon.err.log</string>
+  <string>{log_dir}/daemon.err.log</string>
 </dict>
 </plist>
-"#,
-            log_dir.display(),
-            log_dir.display()
+"#
         );
         ServiceManifest {
             platform: "macos-launchd",
@@ -479,6 +481,7 @@ mod tests {
         );
         assert!(manifest.content.contains("CenkÜsta"));
         assert!(manifest.content.contains("R&amp;D"));
+        assert!(manifest.content.contains("daemon --background"));
 
         let encoded = encode_service_manifest_bytes(&manifest);
         assert!(encoded.len() >= 2);

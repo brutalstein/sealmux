@@ -21,7 +21,7 @@ use crate::error::{LifecycleError, Result};
 use crate::mail::MailEngine;
 use crate::totp::generate_totp_now;
 
-const SIDECAR_INSTALL_HINT: &str = "Optional Playwright browser sidecar is not installed. Run `sealmux capture --yes <url> --handle <handle>` to install it on first use (or build manually: cd sidecar-browser && npm install && npm run build && npx playwright install chromium).";
+const SIDECAR_INSTALL_HINT: &str = "Optional Playwright browser sidecar is not installed. Run `sealmux capture --yes <url> --handle <handle>` to install it on first use (or build manually: cd sidecar-browser && npm ci && npm run build && npx playwright install chromium).";
 
 /// Extensible trait for keeping persistent sessions alive.
 #[async_trait]
@@ -897,6 +897,8 @@ impl AuthHealer for BrowserSidecarCoordinator {
     }
 }
 
+/// The working directory is never searched: a project could plant a script there, and the sidecar
+/// receives login secrets.
 fn discover_sidecar_script_for_vault(vault_dir: Option<&Path>) -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("SEALMUX_SIDECAR_PATH") {
         let p = PathBuf::from(explicit);
@@ -907,10 +909,6 @@ fn discover_sidecar_script_for_vault(vault_dir: Option<&Path>) -> Option<PathBuf
     let mut candidates = Vec::new();
     if let Some(vdir) = vault_dir {
         candidates.push(vdir.join("sidecar-browser/dist/cli.js"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("sidecar-browser/dist/cli.js"));
-        candidates.push(cwd.join("../sidecar-browser/dist/cli.js"));
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -923,9 +921,6 @@ fn discover_sidecar_script_for_vault(vault_dir: Option<&Path>) -> Option<PathBuf
 
 fn discover_recipes_dir() -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("recipes/web-healers"));
-    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {

@@ -272,8 +272,8 @@ pub async fn run_doctor_with_options(
     if let Ok(svc_status) =
         handle_service_command(ServiceAction::Status, vault_dir, port, proxy_port, false)
     {
-        let installed = !svc_status.contains("not installed");
-        if fix && !installed && !should_use_headless(false, vault_dir) {
+        let installed = !svc_status.contains("(exists=false)");
+        if fix && !no_daemon && !installed && !should_use_headless(false, vault_dir) {
             match handle_service_command(
                 ServiceAction::Install,
                 vault_dir,
@@ -426,6 +426,19 @@ fn try_spawn_daemon(vault_dir: &Path, port: u16, proxy_port: u16) -> Option<u32>
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+
+    // The daemon must outlive the terminal that ran `doctor --fix`.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 
     cmd.spawn().ok().map(|child| child.id())
 }

@@ -110,17 +110,20 @@ enum Commands {
         allow_non_loopback: bool,
         #[arg(long)]
         headless: bool,
+        /// Run without a console window (set by the Windows autostart task).
+        #[arg(long)]
+        background: bool,
     },
 
     /// Manage the native OS autostart background service (Task Scheduler / launchd / systemd --user).
     Service {
         #[command(subcommand)]
         action: ServiceAction,
-        #[arg(long, default_value_t = DEFAULT_DAEMON_PORT)]
+        #[arg(long, global = true, default_value_t = DEFAULT_DAEMON_PORT)]
         port: u16,
-        #[arg(long, default_value_t = DEFAULT_PROXY_PORT)]
+        #[arg(long, global = true, default_value_t = DEFAULT_PROXY_PORT)]
         proxy_port: u16,
-        #[arg(long)]
+        #[arg(long, global = true)]
         dry_run: bool,
     },
 
@@ -592,6 +595,17 @@ fn run_cli_main_worker() -> ExitCode {
         })
     );
 
+    #[cfg(windows)]
+    if matches!(
+        cli.command,
+        Some(Commands::Daemon {
+            background: true,
+            ..
+        })
+    ) {
+        release_console();
+    }
+
     // Only the long-running daemon logs at info; interactive commands (and `run`, whose stderr
     // is shared with the child) stay quiet unless RUST_LOG asks for more.
     init_tracing(matches!(cli.command, Some(Commands::Daemon { .. })));
@@ -617,6 +631,25 @@ fn run_cli_main_worker() -> ExitCode {
             }
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Leave the console window Task Scheduler opens: closing that window would kill the daemon.
+#[cfg(windows)]
+fn release_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FreeConsole() -> i32;
+        fn SetStdHandle(std_handle: u32, handle: *mut std::ffi::c_void) -> i32;
+    }
+    const STD_HANDLES: [u32; 3] = [-10_i32 as u32, -11_i32 as u32, -12_i32 as u32];
+    // SAFETY: plain Win32 calls without borrowed memory, made before any thread uses stdio. The
+    // handles are cleared because Windows may reuse their closed values for files opened later.
+    unsafe {
+        for std_handle in STD_HANDLES {
+            SetStdHandle(std_handle, std::ptr::null_mut());
+        }
+        FreeConsole();
     }
 }
 
@@ -668,6 +701,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             proxy_port,
             allow_non_loopback,
             headless,
+            background: _,
         } => {
             Box::pin(run_daemon(
                 vault_dir,
@@ -1548,11 +1582,11 @@ async fn cmd_test(
         if let Some(suggestion) = suggest_closest(handle, &refs) {
             let loc = Localizer::load(Some(vault_dir));
             bail!(
-                "handle '{handle}' not found. {}: `{suggestion}` (`sealmux test {suggestion}`). [SMX-E0006]",
+                "handle '{handle}' not found. {}: `{suggestion}` (`sealmux test {suggestion}`). [SMX-E0003]",
                 loc.t("error.did_you_mean")
             );
         }
-        bail!("handle '{handle}' not found [SMX-E0006]");
+        bail!("handle '{handle}' not found [SMX-E0003]");
     }
     let registry = load_provider_registry(vault_dir);
     let dlp = DlpEngine::new();
@@ -1626,11 +1660,11 @@ fn cmd_rm(vault_dir: &Path, handle: &str, json_mode: bool) -> Result<ExitCode> {
         if let Some(suggestion) = suggest_closest(handle, &refs) {
             let loc = Localizer::load(Some(vault_dir));
             bail!(
-                "handle '{handle}' not found. {}: `{suggestion}` (`sealmux rm {suggestion}`). [SMX-E0006]",
+                "handle '{handle}' not found. {}: `{suggestion}` (`sealmux rm {suggestion}`). [SMX-E0003]",
                 loc.t("error.did_you_mean")
             );
         }
-        bail!("handle '{handle}' not found [SMX-E0006]");
+        bail!("handle '{handle}' not found [SMX-E0003]");
     }
     let _ = vault.append_audit(NewAuditEvent {
         agent_name: "cli".to_string(),
@@ -1681,6 +1715,9 @@ fn cmd_import(
                 item.kind.as_str(),
                 item.allowed_domains
             );
+        }
+        for warning in &report.warnings {
+            println!("  ! {warning}");
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -2095,33 +2132,60 @@ fn prompt_plain_line(prompt: &str) -> Result<String> {
     Ok(line.trim().to_string())
 }
 
-fn find_sidecar_source_dir(vault_dir: &Path) -> Option<PathBuf> {
+macro_rules! sidecar_sources {
+    ($($path:literal),+ $(,)?) => {
+        &[$(($path, include_str!(concat!("../../../sidecar-browser/", $path)))),+]
+    };
+}
+
+/// Sidecar source shipped inside the binary, so a prebuilt install needs no repository checkout.
+const SIDECAR_SOURCES: &[(&str, &str)] = sidecar_sources![
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "scripts/clean.mjs",
+    "src/cli.ts",
+    "src/domain.ts",
+    "src/engine.ts",
+    "src/fingerprint.ts",
+    "src/index.ts",
+    "src/protocol.ts",
+    "src/recipe.ts",
+    "src/secrets.ts",
+];
+
+/// Directory to build the sidecar in: an explicit override, the checkout this binary was built
+/// from, or the bundled source written to the vault directory. The working directory is never
+/// consulted, because a project could plant code there that would receive login secrets.
+fn prepare_sidecar_source_dir(vault_dir: &Path) -> Result<PathBuf> {
     if let Ok(explicit) = std::env::var("SEALMUX_SIDECAR_SOURCE_DIR") {
         let p = PathBuf::from(explicit);
         if p.join("package.json").is_file() {
-            return Some(p);
+            return Ok(p);
         }
-    }
-    let mut candidates = vec![vault_dir.join("sidecar-browser")];
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("sidecar-browser"));
-        candidates.push(cwd.join("../sidecar-browser"));
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        candidates.push(dir.join("sidecar-browser"));
-        candidates.push(dir.join("../../sidecar-browser"));
+        let checkout = dir.join("../../sidecar-browser");
+        if checkout.join("package.json").is_file() {
+            return Ok(checkout);
+        }
     }
-    candidates
-        .into_iter()
-        .find(|p| p.join("package.json").is_file())
+    let target = vault_dir.join("sidecar-browser");
+    for (path, content) in SIDECAR_SOURCES {
+        let file = target.join(path);
+        std::fs::create_dir_all(file.parent().unwrap_or(&target))?;
+        std::fs::write(&file, content)
+            .with_context(|| format!("failed to write {}", file.display()))?;
+    }
+    Ok(target)
 }
 
 fn ensure_playwright_sidecar_installed(vault_dir: &Path, yes: bool, json_mode: bool) -> Result<()> {
     if json_mode || (!io::stdin().is_terminal() && !yes) {
         bail!(
-            "Optional Playwright browser sidecar is not installed. Run `sealmux capture --yes <url> --handle <handle>` to install it on demand, or run `cd sidecar-browser && npm install && npm run build && npx playwright install chromium`."
+            "Optional Playwright browser sidecar is not installed. Run `sealmux capture --yes <url> --handle <handle>` to install it on demand, or run `cd sidecar-browser && npm ci && npm run build && npx playwright install chromium`."
         );
     }
 
@@ -2139,7 +2203,7 @@ fn ensure_playwright_sidecar_installed(vault_dir: &Path, yes: bool, json_mode: b
 
     let _node = which::which("node").map_err(|_| {
         anyhow::anyhow!(
-            "Node.js (`node`) was not found on PATH. Install Node.js 20+ first, then re-run `sealmux capture`."
+            "Node.js (`node`) was not found on PATH. Install Node.js 22+ first, then re-run `sealmux capture`."
         )
     })?;
     let npm = which::which("npm").map_err(|_| {
@@ -2153,25 +2217,19 @@ fn ensure_playwright_sidecar_installed(vault_dir: &Path, yes: bool, json_mode: b
         )
     })?;
 
-    let sidecar_dir = find_sidecar_source_dir(vault_dir).ok_or_else(|| {
-        anyhow::anyhow!(
-            "Could not locate `sidecar-browser/package.json` in this workspace or '{}'. Clone the SealMux `sidecar-browser` directory into '{}' and re-run `sealmux capture --yes`.",
-            vault_dir.join("sidecar-browser").display(),
-            vault_dir.join("sidecar-browser").display()
-        )
-    })?;
+    let sidecar_dir = prepare_sidecar_source_dir(vault_dir)?;
 
     eprintln!(
         "Installing optional Playwright browser sidecar in {}...",
         sidecar_dir.display()
     );
     let st_install = StdCommand::new(&npm)
-        .arg("install")
+        .arg("ci")
         .current_dir(&sidecar_dir)
         .status()
-        .context("failed to run `npm install` for sidecar-browser")?;
+        .context("failed to run `npm ci` for sidecar-browser")?;
     if !st_install.success() {
-        bail!("`npm install` failed inside {}", sidecar_dir.display());
+        bail!("`npm ci` failed inside {}", sidecar_dir.display());
     }
 
     let st_build = StdCommand::new(&npm)
@@ -2397,7 +2455,7 @@ async fn cmd_run(vault_dir: &Path, args: RunArgs) -> Result<ExitCode> {
     let proxy_state = Arc::new(ProxyState {
         vault: Arc::clone(&vault),
         dlp,
-        kill_switch: KillSwitch::new(vault.get_kill_switch().unwrap_or(false)),
+        kill_switch: KillSwitch::load_from_vault(vault.as_ref())?,
         rate_limiter: AgentRateLimiter::new(),
         policy: DomainPolicy::strict(),
         require_agent_auth: true,
@@ -2466,7 +2524,7 @@ async fn cmd_mcp_stdio(
 
     let dlp = DlpEngine::new();
     dlp.rebuild_from_vault(vault.as_ref())?;
-    let kill_switch = KillSwitch::new(vault.get_kill_switch().unwrap_or(false));
+    let kill_switch = KillSwitch::load_from_vault(vault.as_ref())?;
     let policy = DomainPolicy::with_loopback_for_tests(allow_loopback_for_tests);
     let oauth = Arc::new(OAuthRefresher::new(
         Arc::clone(&vault),
@@ -2905,11 +2963,11 @@ async fn cmd_rotate(
             if let Some(suggestion) = suggest_closest(handle, &refs) {
                 let loc = Localizer::load(Some(vault_dir));
                 bail!(
-                    "handle '{handle}' not found. {}: `{suggestion}` (`sealmux rotate {suggestion}`). [SMX-E0006]",
+                    "handle '{handle}' not found. {}: `{suggestion}` (`sealmux rotate {suggestion}`). [SMX-E0003]",
                     loc.t("error.did_you_mean")
                 );
             }
-            bail!("handle '{handle}' not found [SMX-E0006]");
+            bail!("handle '{handle}' not found [SMX-E0003]");
         }
     };
 
@@ -3112,8 +3170,9 @@ fn read_secret_line(prompt: &str) -> Result<String> {
 fn open_browser_url(url: &str) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
-        StdCommand::new("cmd")
-            .args(["/C", "start", "", url])
+        // Not `cmd /C start`: cmd cuts an unquoted URL at the first `&` and runs the rest.
+        StdCommand::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
             .spawn()?;
     }
     #[cfg(target_os = "macos")]
@@ -3125,4 +3184,21 @@ fn open_browser_url(url: &str) -> Result<()> {
         StdCommand::new("xdg-open").arg(url).spawn()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_sidecar_contains_every_source_file() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sidecar-browser/src");
+        for entry in fs::read_dir(src).unwrap() {
+            let name = format!("src/{}", entry.unwrap().file_name().to_string_lossy());
+            assert!(
+                SIDECAR_SOURCES.iter().any(|(path, _)| *path == name),
+                "{name} is missing from SIDECAR_SOURCES"
+            );
+        }
+    }
 }

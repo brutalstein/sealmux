@@ -107,6 +107,14 @@ pub async fn run_add(vault_dir: &Path, args: AddCommandArgs) -> Result<i32> {
         );
     }
 
+    if let Some(id) = args.provider.as_deref()
+        && registry.get(id).is_none()
+    {
+        bail!(
+            "Unknown provider `{id}`. Find its ID with `sealmux providers search {id}`, or leave out --provider and pass --domains. [SMX-E0019]"
+        );
+    }
+
     let provider_shortcut = args.target.as_deref().and_then(|t| registry.get(t));
 
     // Preserve 100% backward-compatible direct CLI behavior when explicit handle + flags are supplied.
