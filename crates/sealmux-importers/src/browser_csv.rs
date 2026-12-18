@@ -22,7 +22,7 @@ impl CredentialImporter for BrowserCsvImporter {
         let overrides = normalize_domain_overrides(domain_override);
         let mut reader = ReaderBuilder::new()
             .flexible(true)
-            .trim(csv::Trim::All)
+            .trim(csv::Trim::Headers)
             .from_reader(content.as_bytes());
 
         let headers = reader
@@ -57,7 +57,11 @@ impl CredentialImporter for BrowserCsvImporter {
             let name = get_field(name_col);
             let url = get_field(url_col);
             let username = get_field(user_col);
-            let password = get_field(pass_col);
+            // Never trimmed: surrounding spaces can be part of the password.
+            let password = pass_col
+                .and_then(|c| record.get(c))
+                .unwrap_or_default()
+                .to_string();
 
             if username.is_empty() && password.is_empty() {
                 plan.warnings.push(format!(

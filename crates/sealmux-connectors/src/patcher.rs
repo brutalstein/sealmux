@@ -79,6 +79,34 @@ pub fn validate_syntax(format: ConfigFormat, content: &str) -> Result<()> {
     }
 }
 
+/// Follow a symlinked config (dotfile managers) so the rename replaces the real file, not the link.
+fn resolve_symlink(target: &Path) -> PathBuf {
+    if target.is_symlink() {
+        fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf())
+    } else {
+        target.to_path_buf()
+    }
+}
+
+/// Persist `content` through a temp file next to the real `target`, so readers never see a partial file.
+fn persist_atomically(target: &Path, content: &[u8]) -> Result<()> {
+    let real = resolve_symlink(target);
+    let parent = real.parent().ok_or_else(|| {
+        ConnectorError::Validation(format!(
+            "config path '{}' has no parent directory",
+            real.display()
+        ))
+    })?;
+    fs::create_dir_all(parent)?;
+    let mut tmp = NamedTempFile::new_in(parent)?;
+    tmp.write_all(content)?;
+    tmp.flush()?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&real)
+        .map_err(|e| ConnectorError::Io(e.error))?;
+    Ok(())
+}
+
 /// Write `content` to `target` atomically after syntax verification and initial backup creation.
 ///
 /// The `.sealmux.bak` backup is only written if `target` already exists AND no `.sealmux.bak` is
@@ -116,14 +144,7 @@ pub fn atomic_write_verified(
         restrict_owner_only(&created_marker);
     }
 
-    let mut tmp = NamedTempFile::new_in(parent)?;
-    tmp.write_all(content.as_bytes())?;
-    tmp.flush()?;
-    tmp.as_file().sync_all()?;
-    let persisted = tmp
-        .persist(target)
-        .map_err(|e| ConnectorError::Io(e.error))?;
-    drop(persisted);
+    persist_atomically(target, content.as_bytes())?;
     restrict_owner_only(target);
 
     Ok(AtomicWriteOutcome {
@@ -135,20 +156,7 @@ pub fn atomic_write_verified(
 pub fn restore_from_backup(target: &Path) -> Result<(bool, Option<PathBuf>)> {
     let backup = backup_path_for(target);
     if backup.exists() {
-        let original = fs::read(&backup)?;
-        let parent = target.parent().ok_or_else(|| {
-            ConnectorError::Validation(format!(
-                "config path '{}' has no parent directory",
-                target.display()
-            ))
-        })?;
-        fs::create_dir_all(parent)?;
-        let mut tmp = NamedTempFile::new_in(parent)?;
-        tmp.write_all(&original)?;
-        tmp.flush()?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(target)
-            .map_err(|e| ConnectorError::Io(e.error))?;
+        persist_atomically(target, &fs::read(&backup)?)?;
         let _ = fs::remove_file(&backup);
         return Ok((true, Some(backup)));
     }
@@ -166,6 +174,16 @@ pub fn restore_from_backup(target: &Path) -> Result<(bool, Option<PathBuf>)> {
     }
 
     Ok((false, None))
+}
+
+/// Drop rollback files left by an earlier connection, so the next write backs up the current file.
+pub(crate) fn forget_rollback_state(target: &Path) -> Result<()> {
+    for stale in [backup_path_for(target), created_marker_path_for(target)] {
+        if stale.exists() {
+            fs::remove_file(stale)?;
+        }
+    }
+    Ok(())
 }
 
 /// Convert a `serde_json::Value` into a `jsonc_parser::cst::CstInputValue`.
@@ -456,6 +474,19 @@ fn restrict_owner_only(path: &Path) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_go_through_a_symlinked_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("dotfiles.json");
+        let link = tmp.path().join("config.json");
+        fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        atomic_write_verified(&link, ConfigFormat::Json, "{\"a\":1}").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(fs::read_to_string(&real).unwrap(), "{\"a\":1}");
+    }
 
     #[test]
     fn jsonc_patcher_preserves_comments_and_unpatches() {

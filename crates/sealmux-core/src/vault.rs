@@ -846,6 +846,7 @@ impl VaultRepository for SqliteVault {
 
     fn append_audit(&self, event: NewAuditEvent) -> Result<AuditEntry> {
         let timestamp = now_rfc3339();
+        let action = event.action.clone();
         self.with_connection(|conn| {
             let tx = conn.transaction()?;
 
@@ -909,6 +910,8 @@ impl VaultRepository for SqliteVault {
                 entry_hash,
             })
         })
+        // Callers finish their operation regardless, so a lost entry must at least be visible.
+        .inspect_err(|e| tracing::error!(%action, error = %e, "audit entry was not recorded"))
     }
 
     fn query_audit(&self, query: &AuditQuery) -> Result<(Vec<AuditEntry>, usize)> {

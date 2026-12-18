@@ -11,9 +11,9 @@ use toml_edit::{Array, Item, Table};
 
 use crate::error::{ConnectorError, Result};
 use crate::patcher::{
-    ConfigFormat, atomic_write_verified, backup_path_for, patch_json_text, patch_jsonc_text,
-    patch_toml_mcp_server, read_json_or_jsonc_entry, read_toml_entry, restore_from_backup,
-    unpatch_json_text, unpatch_jsonc_text, unpatch_toml_mcp_server,
+    ConfigFormat, atomic_write_verified, backup_path_for, forget_rollback_state, patch_json_text,
+    patch_jsonc_text, patch_toml_mcp_server, read_json_or_jsonc_entry, read_toml_entry,
+    restore_from_backup, unpatch_json_text, unpatch_jsonc_text, unpatch_toml_mcp_server,
 };
 use crate::skills::{install_skill_for_agent, remove_skill_for_agent};
 use crate::wsl::windows_path_to_wsl;
@@ -259,7 +259,8 @@ pub trait AgentConnector: Send + Sync {
         opts: &ConnectOptions,
     ) -> Result<ConnectOutcome>;
 
-    /// Remove SealMux entry (or restore byte-for-byte from `.sealmux.bak`) and revoke tokens.
+    /// Remove the SealMux entry and revoke tokens. With `restore`, a config that nothing else has
+    /// edited since `connect` goes back to `.sealmux.bak` byte for byte; later edits are kept.
     fn disconnect(
         &self,
         ctx: &DiscoveryContext,
@@ -541,6 +542,25 @@ impl BuiltinConnector {
         }
     }
 
+    /// Whether the config still equals its pre-SealMux state plus the SealMux entry. Assistants
+    /// and users keep editing these files, so a full rollback is only safe when nothing else moved.
+    fn only_sealmux_changed(&self, path: &Path, ctx: &DiscoveryContext) -> bool {
+        if self.kind == AgentKind::Generic {
+            return true;
+        }
+        let Ok(current) = fs::read_to_string(path) else {
+            return true;
+        };
+        let before = fs::read_to_string(backup_path_for(path)).ok();
+        let expected = self
+            .render_patched_content(before.as_deref(), ctx, "token", false, false)
+            .and_then(|patched| unpatch_text(self.kind, &patched));
+        match (expected, unpatch_text(self.kind, &current)) {
+            (Ok((expected, _)), Ok((current, _))) => expected == current,
+            _ => false,
+        }
+    }
+
     fn format_str_for_snippet(&self) -> &'static str {
         match self.kind {
             AgentKind::Codex => "toml",
@@ -735,6 +755,9 @@ impl AgentConnector for BuiltinConnector {
         } else {
             self.kind.format()
         };
+        if existing_raw.is_some() && self.read_existing_entry(&path).is_none() {
+            forget_rollback_state(&path)?;
+        }
         let outcome = atomic_write_verified(&path, write_fmt, &content)?;
         let skill_paths = if opts.with_skill {
             install_skill_for_agent(self.kind, ctx, false)?
@@ -785,7 +808,7 @@ impl AgentConnector for BuiltinConnector {
         let revoked_count = vault.revoke_agent_tokens_for_agent(self.kind.as_str())?;
         let skill_changed = remove_skill_for_agent(self.kind, ctx)?;
 
-        let (cfg_changed, restored_from) = if restore {
+        let (cfg_changed, restored_from) = if restore && self.only_sealmux_changed(&path, ctx) {
             let (restored, src) = restore_from_backup(&path)?;
             if !restored && path.exists() {
                 unpatch_file_in_place(self.kind, &path)?
@@ -891,16 +914,20 @@ fn unpatch_file_in_place(kind: AgentKind, path: &Path) -> Result<(bool, Option<S
     }
 
     let raw = fs::read_to_string(path)?;
-    let (new_raw, changed) = match kind {
-        AgentKind::OpenCode => unpatch_jsonc_text(&raw, "mcp", "sealmux")?,
-        AgentKind::Codex => unpatch_toml_mcp_server(&raw, "mcp_servers", "sealmux")?,
-        AgentKind::VsCode => unpatch_json_text(&raw, "servers", "sealmux")?,
-        _ => unpatch_json_text(&raw, "mcpServers", "sealmux")?,
-    };
+    let (new_raw, changed) = unpatch_text(kind, &raw)?;
     if changed {
         atomic_write_verified(path, kind.format(), &new_raw)?;
     }
     Ok((changed, None))
+}
+
+fn unpatch_text(kind: AgentKind, raw: &str) -> Result<(String, bool)> {
+    match kind {
+        AgentKind::OpenCode => unpatch_jsonc_text(raw, "mcp", "sealmux"),
+        AgentKind::Codex => unpatch_toml_mcp_server(raw, "mcp_servers", "sealmux"),
+        AgentKind::VsCode => unpatch_json_text(raw, "servers", "sealmux"),
+        _ => unpatch_json_text(raw, "mcpServers", "sealmux"),
+    }
 }
 
 fn extract_stdio_token_from_args(args: &[String]) -> Option<String> {
