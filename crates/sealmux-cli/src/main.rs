@@ -300,7 +300,7 @@ enum Commands {
         wsl_bridge: bool,
         #[arg(long)]
         rotate: bool,
-        /// Also install SealMux Agent Skill / assistant rule files (backed up with `.sealmux.bak`).
+        /// Also install the SealMux Agent Skill or rule file in SealMux-owned paths (never edits CLAUDE.md / AGENTS.md).
         #[arg(long)]
         with_skill: bool,
         #[arg(long)]
@@ -578,7 +578,9 @@ fn run_cli_main_worker() -> ExitCode {
         })
     );
 
-    init_tracing(is_mcp_stdio);
+    // Only the long-running daemon logs at info; interactive commands (and `run`, whose stderr
+    // is shared with the child) stay quiet unless RUST_LOG asks for more.
+    init_tracing(matches!(cli.command, Some(Commands::Daemon { .. })));
 
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -604,9 +606,9 @@ fn run_cli_main_worker() -> ExitCode {
     }
 }
 
-fn init_tracing(is_mcp_stdio: bool) {
+fn init_tracing(verbose: bool) {
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(if is_mcp_stdio { "warn" } else { "info" }));
+        .unwrap_or_else(|_| EnvFilter::new(if verbose { "info" } else { "warn" }));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(io::stderr)

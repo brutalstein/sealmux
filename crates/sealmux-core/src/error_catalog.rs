@@ -48,6 +48,7 @@ static CATALOG: &[ErrorCatalogEntry] = &[
             "OS keyring entry (`sealmux.vault.v1`) is locked or absent",
             "Headless environment switched away from `--headless` machine keyfile",
             "Vault directory was copied from another machine without restoring a Recovery Kit",
+            "The stored key does not match this vault (decryption failed)",
         ],
         fix_command: "sealmux recovery restore <file>  # or: sealmux init --headless",
         match_patterns: &[
@@ -56,6 +57,7 @@ static CATALOG: &[ErrorCatalogEntry] = &[
             "vault key missing",
             "master.keyfile",
             "keyring",
+            "aead tag",
         ],
     },
     ErrorCatalogEntry {

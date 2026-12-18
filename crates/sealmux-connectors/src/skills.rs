@@ -17,129 +17,96 @@ const REF_SECURITY_MD: &str = include_str!("../../../skills/sealmux/references/s
 const REF_TROUBLESHOOT_MD: &str =
     include_str!("../../../skills/sealmux/references/troubleshooting.md");
 const AGENTS_MD: &str = include_str!("../../../AGENTS.md");
-const CLAUDE_SNIPPET_MD: &str = include_str!("../../../docs/snippets/CLAUDE.md");
 const CURSOR_MDC: &str = include_str!("../../../.cursor/rules/sealmux.mdc");
 const WINDSURF_MD: &str = include_str!("../../../.windsurf/rules/sealmux.md");
 const COPILOT_MD: &str = include_str!("../../../.github/copilot-instructions.md");
 
-const MANAGED_START: &str = "<!-- sealmux:start -->";
-const MANAGED_END: &str = "<!-- sealmux:end -->";
-
+/// One file SealMux owns outright. Shared instruction files the user writes themselves
+/// (`CLAUDE.md`, `AGENTS.md`, `copilot-instructions.md`) are never edited: assistants pick
+/// SealMux up from its own skill folder or rule file, and from the MCP server instructions
+/// every connected session receives automatically.
 #[derive(Debug, Clone)]
 struct SkillAssetTarget {
     path: PathBuf,
-    content: &'static str,
-    managed_block: bool,
+    content: String,
+}
+
+/// Full Agent Skill folder (`SKILL.md` + `references/`), loaded on demand by skill-aware agents.
+fn skill_bundle(root: PathBuf) -> Vec<SkillAssetTarget> {
+    let refs = root.join("references");
+    [
+        (root.join("SKILL.md"), SKILL_MD),
+        (refs.join("providers.md"), REF_PROVIDERS_MD),
+        (refs.join("commands.md"), REF_COMMANDS_MD),
+        (refs.join("errors.md"), REF_ERRORS_MD),
+        (refs.join("workflows.md"), REF_WORKFLOWS_MD),
+        (refs.join("security-rules.md"), REF_SECURITY_MD),
+        (refs.join("troubleshooting.md"), REF_TROUBLESHOOT_MD),
+    ]
+    .into_iter()
+    .map(|(path, content)| SkillAssetTarget {
+        path,
+        content: content.to_string(),
+    })
+    .collect()
+}
+
+fn single(path: PathBuf, content: &str) -> Vec<SkillAssetTarget> {
+    vec![SkillAssetTarget {
+        path,
+        content: content.to_string(),
+    }]
 }
 
 fn skill_targets_for_agent(kind: AgentKind, ctx: &DiscoveryContext) -> Vec<SkillAssetTarget> {
+    let proj = ctx.project_dir.as_ref();
+    let home = &ctx.home_dir;
     match kind {
-        AgentKind::ClaudeCode => {
-            let skill_root = ctx.home_dir.join(".claude").join("skills").join("sealmux");
-            let claude_md = match &ctx.project_dir {
-                Some(proj) => proj.join("CLAUDE.md"),
-                None => ctx.home_dir.join(".claude").join("CLAUDE.md"),
-            };
-            vec![
-                SkillAssetTarget {
-                    path: skill_root.join("SKILL.md"),
-                    content: SKILL_MD,
-                    managed_block: false,
-                },
-                SkillAssetTarget {
-                    path: skill_root.join("references").join("providers.md"),
-                    content: REF_PROVIDERS_MD,
-                    managed_block: false,
-                },
-                SkillAssetTarget {
-                    path: skill_root.join("references").join("commands.md"),
-                    content: REF_COMMANDS_MD,
-                    managed_block: false,
-                },
-                SkillAssetTarget {
-                    path: skill_root.join("references").join("errors.md"),
-                    content: REF_ERRORS_MD,
-                    managed_block: false,
-                },
-                SkillAssetTarget {
-                    path: skill_root.join("references").join("workflows.md"),
-                    content: REF_WORKFLOWS_MD,
-                    managed_block: false,
-                },
-                SkillAssetTarget {
-                    path: skill_root.join("references").join("security-rules.md"),
-                    content: REF_SECURITY_MD,
-                    managed_block: false,
-                },
-                SkillAssetTarget {
-                    path: skill_root.join("references").join("troubleshooting.md"),
-                    content: REF_TROUBLESHOOT_MD,
-                    managed_block: false,
-                },
-                SkillAssetTarget {
-                    path: claude_md,
-                    content: CLAUDE_SNIPPET_MD,
-                    managed_block: true,
-                },
-            ]
-        }
-        AgentKind::Cursor => {
-            let base = ctx
-                .project_dir
-                .as_ref()
-                .cloned()
-                .unwrap_or_else(|| ctx.home_dir.clone());
-            vec![SkillAssetTarget {
-                path: base.join(".cursor").join("rules").join("sealmux.mdc"),
-                content: CURSOR_MDC,
-                managed_block: false,
-            }]
-        }
-        AgentKind::Windsurf => {
-            let path = match &ctx.project_dir {
-                Some(proj) => proj.join(".windsurf").join("rules").join("sealmux.md"),
-                None => ctx
-                    .home_dir
+        AgentKind::ClaudeCode => skill_bundle(
+            proj.unwrap_or(home)
+                .join(".claude")
+                .join("skills")
+                .join("sealmux"),
+        ),
+        // Codex scans `.agents/skills` (repo) and `~/.agents/skills` (user).
+        AgentKind::Codex => skill_bundle(
+            proj.unwrap_or(home)
+                .join(".agents")
+                .join("skills")
+                .join("sealmux"),
+        ),
+        AgentKind::OpenCode => skill_bundle(match proj {
+            Some(p) => p.join(".opencode").join("skills").join("sealmux"),
+            None => home
+                .join(".config")
+                .join("opencode")
+                .join("skills")
+                .join("sealmux"),
+        }),
+        AgentKind::Cursor => single(
+            proj.unwrap_or(home)
+                .join(".cursor")
+                .join("rules")
+                .join("sealmux.mdc"),
+            CURSOR_MDC,
+        ),
+        AgentKind::Windsurf => single(
+            match proj {
+                Some(p) => p.join(".windsurf").join("rules").join("sealmux.md"),
+                None => home
                     .join(".codeium")
                     .join("windsurf")
                     .join("memories")
                     .join("sealmux.md"),
-            };
-            vec![SkillAssetTarget {
-                path,
-                content: WINDSURF_MD,
-                managed_block: false,
-            }]
-        }
-        AgentKind::Codex => {
-            let path = match &ctx.project_dir {
-                Some(proj) => proj.join("AGENTS.md"),
-                None => ctx.home_dir.join(".codex").join("AGENTS.md"),
-            };
-            vec![SkillAssetTarget {
-                path,
-                content: AGENTS_MD,
-                managed_block: true,
-            }]
-        }
-        AgentKind::OpenCode => {
-            let path = match &ctx.project_dir {
-                Some(proj) => proj.join("AGENTS.md"),
-                None => ctx
-                    .home_dir
-                    .join(".config")
-                    .join("opencode")
-                    .join("AGENTS.md"),
-            };
-            vec![SkillAssetTarget {
-                path,
-                content: AGENTS_MD,
-                managed_block: true,
-            }]
-        }
+            },
+            WINDSURF_MD,
+        ),
         AgentKind::VsCode => {
-            let path = match &ctx.project_dir {
-                Some(proj) => proj.join(".github").join("copilot-instructions.md"),
+            let path = match proj {
+                Some(p) => p
+                    .join(".github")
+                    .join("instructions")
+                    .join("sealmux.instructions.md"),
                 None => ctx
                     .roaming_or_config_dir()
                     .join("Code")
@@ -147,26 +114,17 @@ fn skill_targets_for_agent(kind: AgentKind, ctx: &DiscoveryContext) -> Vec<Skill
                     .join("prompts")
                     .join("sealmux.instructions.md"),
             };
-            vec![SkillAssetTarget {
-                path,
-                content: COPILOT_MD,
-                managed_block: true,
-            }]
+            // `applyTo` makes Copilot attach the instructions to every request automatically.
+            single(path, &format!("---\napplyTo: \"**\"\n---\n\n{COPILOT_MD}"))
         }
-        AgentKind::ClaudeDesktop => vec![SkillAssetTarget {
-            path: ctx
-                .roaming_or_config_dir()
+        AgentKind::ClaudeDesktop => single(
+            ctx.roaming_or_config_dir()
                 .join("Claude")
                 .join("sealmux-skill")
                 .join("SKILL.md"),
-            content: SKILL_MD,
-            managed_block: false,
-        }],
-        AgentKind::Generic => vec![SkillAssetTarget {
-            path: ctx.home_dir.join(".sealmux").join("AGENTS.md"),
-            content: AGENTS_MD,
-            managed_block: true,
-        }],
+            SKILL_MD,
+        ),
+        AgentKind::Generic => single(home.join(".sealmux").join("AGENTS.md"), AGENTS_MD),
     }
 }
 
@@ -181,17 +139,7 @@ pub fn install_skill_for_agent(
 
     for target in targets {
         if !dry_run {
-            let final_content = if target.managed_block {
-                let existing = if target.path.exists() {
-                    Some(fs::read_to_string(&target.path)?)
-                } else {
-                    None
-                };
-                upsert_managed_markdown_block(existing.as_deref(), target.content)
-            } else {
-                target.content.to_string()
-            };
-            let _ = atomic_write_verified(&target.path, ConfigFormat::Env, &final_content)?;
+            let _ = atomic_write_verified(&target.path, ConfigFormat::Env, &target.content)?;
         }
         paths.push(target.path);
     }
@@ -199,94 +147,26 @@ pub fn install_skill_for_agent(
     Ok(paths)
 }
 
-/// Remove or restore skill / rule files for `kind`.
-/// When `restore == true`, restores `.sealmux.bak` byte-for-byte and deletes newly created files.
-pub fn remove_skill_for_agent(
-    kind: AgentKind,
-    ctx: &DiscoveryContext,
-    restore: bool,
-) -> Result<bool> {
+/// Remove skill / rule files for `kind`: restores a pre-existing file from `.sealmux.bak`
+/// byte-for-byte, deletes files SealMux created, then drops now-empty skill folders.
+pub fn remove_skill_for_agent(kind: AgentKind, ctx: &DiscoveryContext) -> Result<bool> {
     let targets = skill_targets_for_agent(kind, ctx);
     let mut any_changed = false;
+    for target in &targets {
+        let (changed, _) = restore_from_backup(&target.path)?;
+        any_changed |= changed;
+    }
 
-    for target in targets {
-        if restore {
-            let (changed, _) = restore_from_backup(&target.path)?;
-            if changed {
-                any_changed = true;
-            }
-        } else if target.path.exists() {
-            if target.managed_block {
-                let raw = fs::read_to_string(&target.path)?;
-                if let Some(stripped) = strip_managed_markdown_block(&raw) {
-                    if stripped.trim().is_empty() {
-                        fs::remove_file(&target.path)?;
-                    } else {
-                        fs::write(&target.path, stripped)?;
-                    }
-                    any_changed = true;
-                }
-            } else {
-                let (changed, _) = restore_from_backup(&target.path)?;
-                if changed {
-                    any_changed = true;
-                }
-            }
-        }
+    // Deepest folders first (`sealmux/references` before `sealmux`); non-empty ones stay.
+    let mut dirs: Vec<PathBuf> = targets
+        .iter()
+        .filter_map(|t| t.path.parent().map(PathBuf::from))
+        .collect();
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    dirs.dedup();
+    for dir in dirs {
+        let _ = fs::remove_dir(&dir);
     }
 
     Ok(any_changed)
-}
-
-fn upsert_managed_markdown_block(existing: Option<&str>, snippet: &str) -> String {
-    let block = format!("{MANAGED_START}\n{}\n{MANAGED_END}\n", snippet.trim_end());
-    match existing {
-        None => block,
-        Some(raw) if raw.trim().is_empty() => block,
-        Some(raw) => {
-            if let (Some(start), Some(end)) = (raw.find(MANAGED_START), raw.find(MANAGED_END))
-                && start < end
-            {
-                let after = end + MANAGED_END.len();
-                let mut out = String::new();
-                out.push_str(&raw[..start]);
-                out.push_str(&block);
-                let tail = raw[after..].trim_start_matches('\n');
-                if !tail.is_empty() {
-                    out.push('\n');
-                    out.push_str(tail);
-                }
-                return out;
-            }
-            let mut out = raw.to_string();
-            if !out.ends_with('\n') {
-                out.push('\n');
-            }
-            out.push('\n');
-            out.push_str(&block);
-            out
-        }
-    }
-}
-
-fn strip_managed_markdown_block(raw: &str) -> Option<String> {
-    let start = raw.find(MANAGED_START)?;
-    let end = raw.find(MANAGED_END)?;
-    if start >= end {
-        return None;
-    }
-    let after = end + MANAGED_END.len();
-    let mut out = String::new();
-    out.push_str(raw[..start].trim_end_matches('\n'));
-    let tail = raw[after..].trim_start_matches('\n');
-    if !tail.is_empty() {
-        if !out.is_empty() {
-            out.push_str("\n\n");
-        }
-        out.push_str(tail);
-    }
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    Some(out)
 }

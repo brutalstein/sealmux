@@ -174,6 +174,30 @@ fn e2e_compiled_binary_lifecycle_smoke_test() -> anyhow::Result<()> {
         Some(secret_str),
     )?;
 
+    // 3b. `sealmux run` gives the child placeholders plus proxy settings real clients honour
+    let printenv: &[&str] = if cfg!(windows) {
+        &["cmd", "/c", "set"]
+    } else {
+        &["env"]
+    };
+    let mut run_args = vec!["run", "--env", "OPENAI_API_KEY=smx:openai_smoke", "--"];
+    run_args.extend_from_slice(printenv);
+    let child_env = run_cli(&bin, &vault_dir, &home, &app_data, &run_args, None)?;
+    assert!(child_env.contains("OPENAI_API_KEY=__smx_ref_openai_smoke__"));
+    assert!(
+        !child_env.contains(secret_str),
+        "child env leaked the secret"
+    );
+    assert!(
+        child_env.contains("NODE_USE_ENV_PROXY=1"),
+        "Node fetch would bypass the proxy"
+    );
+    if cfg!(windows) {
+        let curlrc = fs::read_to_string(vault_dir.join("ca").join("curl").join(".curlrc"))?;
+        assert!(child_env.contains("CURL_HOME="));
+        assert!(curlrc.contains("cacert = ") && curlrc.contains("ssl-revoke-best-effort"));
+    }
+
     // 4. Import .env file
     let env_file = tmp.path().join(".env");
     fs::write(

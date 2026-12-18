@@ -530,7 +530,8 @@ impl BuiltinConnector {
                         "HTTPS_PROXY": format!("http://sealmux:{token}@{}", ctx.proxy_url.trim_start_matches("http://")),
                         "SSL_CERT_FILE": ca,
                         "NODE_EXTRA_CA_CERTS": ctx.effective_ca_string(wsl_bridge),
-                        "REQUESTS_CA_BUNDLE": ctx.effective_ca_string(wsl_bridge)
+                        "REQUESTS_CA_BUNDLE": ctx.effective_ca_string(wsl_bridge),
+                        "NODE_USE_ENV_PROXY": "1"
                     }
                 });
                 let mut out = serde_json::to_string_pretty(&val)?;
@@ -782,7 +783,7 @@ impl AgentConnector for BuiltinConnector {
     ) -> Result<DisconnectOutcome> {
         let path = self.config_path(ctx);
         let revoked_count = vault.revoke_agent_tokens_for_agent(self.kind.as_str())?;
-        let skill_changed = remove_skill_for_agent(self.kind, ctx, restore)?;
+        let skill_changed = remove_skill_for_agent(self.kind, ctx)?;
 
         let (cfg_changed, restored_from) = if restore {
             let (restored, src) = restore_from_backup(&path)?;
@@ -852,6 +853,7 @@ export ALL_PROXY=\"http://sealmux:{tok}@{proxy_addr}\"\n\
 export SSL_CERT_FILE=\"{ca}\"\n\
 export NODE_EXTRA_CA_CERTS=\"{ca}\"\n\
 export REQUESTS_CA_BUNDLE=\"{ca}\"\n\
+export NODE_USE_ENV_PROXY=\"1\"\n\
 # curl verification:\n\
 # curl -sS -X POST \"{mcp_url}\" -H \"Authorization: Bearer $SEALMUX_MCP_TOKEN\" -H \"Content-Type: application/json\" -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}'\n",
                 prefix = minted.record.token_prefix,

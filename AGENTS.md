@@ -22,5 +22,5 @@ When helping a user configure, add, rotate, debug, or use credentials in this pr
 
 ## OpenAI Codex CLI Section
 
-- Connect Codex with `sealmux connect --agent codex --with-skill` (configures `~/.codex/config.toml` and `~/.codex/AGENTS.md` with `.sealmux.bak` backups).
+- Connect Codex with `sealmux connect --agent codex --with-skill` (configures `~/.codex/config.toml` with a `.sealmux.bak` backup and installs the skill in `~/.agents/skills/sealmux/`; your own `AGENTS.md` is never edited).
 - Never run shell commands that print `~/.sealmux/vault.db`, `master.keyfile`, or secret env vars; always wrap SDK scripts with `sealmux run`.

@@ -49,6 +49,7 @@ SealMux could not unseal the encryption key from the OS credential store or mach
 - OS keyring entry (`sealmux.vault.v1`) is locked or absent
 - Headless environment switched away from `--headless` machine keyfile
 - Vault directory was copied from another machine without restoring a Recovery Kit
+- The stored key does not match this vault (decryption failed)
 
 **Fix:** `sealmux recovery restore <file>  # or: sealmux init --headless`
 
