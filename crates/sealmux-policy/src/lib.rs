@@ -7,6 +7,7 @@ pub mod error;
 pub mod howto;
 pub mod killswitch;
 pub mod placeholder;
+pub mod proposals;
 pub mod provider_validation;
 pub mod providers;
 pub mod token;
@@ -26,6 +27,10 @@ pub use killswitch::{KillSwitch, sync_external_vault_changes};
 pub use placeholder::{
     PlaceholderLocation, PlaceholderRef, extract_placeholders, extract_url_placeholder_locations,
     substitute_placeholders, validate_placeholder_location,
+};
+pub use proposals::{
+    MAX_PROPOSAL_BYTES, ProposalReport, approve_pending, list_pending, reject_pending,
+    stage_proposal, validate_proposal,
 };
 pub use provider_validation::{
     PROVIDER_CATEGORIES, RecipeIssue, RecipeOrigin, Severity, validate_provider_spec,
