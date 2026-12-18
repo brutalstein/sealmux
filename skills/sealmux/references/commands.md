@@ -399,6 +399,19 @@ List, inspect, or fuzzy-search built-in and custom YAML API/OAuth providers
 sealmux providers
 ```
 
+### `sealmux providers approve`
+
+Review and activate one pending recipe in an interactive terminal
+
+| Argument / Flag | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `<id>` | yes | `-` | Pending provider ID |
+
+**Examples:**
+```bash
+sealmux providers approve
+```
+
 ### `sealmux providers list`
 
 List all known built-in and `~/.sealmux/providers/` entries
@@ -406,6 +419,28 @@ List all known built-in and `~/.sealmux/providers/` entries
 **Examples:**
 ```bash
 sealmux providers list --json
+```
+
+### `sealmux providers pending`
+
+List provider proposals awaiting review
+
+**Examples:**
+```bash
+sealmux providers pending
+```
+
+### `sealmux providers reject`
+
+Discard a pending provider proposal
+
+| Argument / Flag | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `<id>` | yes | `-` | Pending provider ID |
+
+**Examples:**
+```bash
+sealmux providers reject
 ```
 
 ### `sealmux providers search`

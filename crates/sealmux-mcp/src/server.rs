@@ -1,4 +1,6 @@
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,11 +24,11 @@ use sealmux_lifecycle::{
     BrowserActionParams, BrowserSidecarCoordinator, MailEngine, OAuthRefresher,
 };
 use sealmux_policy::{
-    AuthenticatedAgent, DlpEngine, DlpScrubber, DomainPolicy, KillSwitch, PlaceholderLocation,
-    PolicyError, ProviderRegistry, ShellKind, extract_placeholders,
+    AuthenticatedAgent, DlpEngine, DlpScrubber, DomainPolicy, KillSwitch, MAX_PROPOSAL_BYTES,
+    PlaceholderLocation, PolicyError, ProviderRegistry, ShellKind, extract_placeholders,
     extract_url_placeholder_locations, propose_handle, render_mcp_server_instructions,
-    resolve_howto, ssrf_block_reason, substitute_placeholders, validate_domain_pattern,
-    validate_placeholder_location,
+    resolve_howto, ssrf_block_reason, stage_proposal, substitute_placeholders,
+    validate_domain_pattern, validate_placeholder_location, validate_proposal,
 };
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -76,6 +78,8 @@ use crate::error::McpServerError;
 
 /// Shared services backing [`SealMuxMcpServer`].
 pub struct McpAppContext {
+    /// Local active recipes and the separate inactive proposal queue.
+    pub providers_dir: PathBuf,
     /// Encrypted vault backend.
     pub vault: Arc<dyn VaultRepository>,
     /// Multi-encoding DLP response scrubber.
@@ -276,6 +280,15 @@ pub struct SuggestSetupParams {
 pub struct GetProviderParams {
     /// Provider ID, alias, or search phrase (e.g. `stripe`, `gemini`, `jira`).
     pub id_or_query: String,
+}
+
+/// One non-secret provider recipe researched from official documentation.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderProposalParams {
+    /// One YAML recipe containing provider identity, exact hosts or templates, explicit header
+    /// rules, and verification status and sources. Never include keys, tokens, or passwords.
+    pub yaml: String,
 }
 
 /// Parameters for `smx_get_command_reference`.
@@ -1424,7 +1437,15 @@ impl SealMuxMcpServer {
         Ok(self.scrubbed_json_result(json!({ "sessions": out })))
     }
 
-    /// List built-in supported service providers and their non-secret defaults.
+    fn provider_registry(&self) -> Cow<'static, ProviderRegistry> {
+        if self.ctx.providers_dir.is_dir() {
+            Cow::Owned(ProviderRegistry::load(Some(&self.ctx.providers_dir)))
+        } else {
+            Cow::Borrowed(ProviderRegistry::builtin())
+        }
+    }
+
+    /// List bundled and active local provider metadata.
     #[tool(
         description = "List supported providers with IDs, display names, default domains, docs URLs, and scope presets (never exposes secrets)"
     )]
@@ -1434,7 +1455,7 @@ impl SealMuxMcpServer {
         Parameters(_params): Parameters<ListProvidersParams>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
         let agent = self.authorize_tool(&req_ctx, "smx_list_providers", None)?;
-        let reg = ProviderRegistry::builtin();
+        let reg = self.provider_registry();
         let providers: Vec<Value> = reg
             .list()
             .map(|p| {
@@ -1446,6 +1467,8 @@ impl SealMuxMcpServer {
                     "docs_url": p.docs_url,
                     "has_verify": p.verify.is_some(),
                     "scope_presets": p.scope_presets,
+                    "support": p.support,
+                    "domain_templates": p.domain_templates,
                 })
             })
             .collect();
@@ -1477,7 +1500,7 @@ impl SealMuxMcpServer {
             }
             _ => ShellKind::detect_default(),
         };
-        let reg = ProviderRegistry::builtin();
+        let reg = self.provider_registry();
         let existing_handles: Vec<String> = self
             .ctx
             .vault
@@ -1488,36 +1511,41 @@ impl SealMuxMcpServer {
             .collect();
         let existing_refs: Vec<&str> = existing_handles.iter().map(String::as_str).collect();
 
-        let howto = resolve_howto(reg, &params.need, shell, &existing_refs);
-        let suggestions: Vec<Value> =
-            if matches!(howto.kind, "security_refusal" | "secret_exposure_recovery") {
-                Vec::new()
-            } else {
-                reg.suggest_by_text(&params.need)
-                    .into_iter()
-                    .take(5)
-                    .map(|p| {
-                        let rec_handle = propose_handle(&p.base_handle(), &existing_refs);
-                        let cli_command = if p.kind == sealmux_core::CredentialKind::Oauth2 {
-                            format!("sealmux login {} --handle {}", p.id, rec_handle)
-                        } else {
-                            format!("sealmux add {} --handle {}", p.id, rec_handle)
-                        };
-                        json!({
-                            "provider_id": p.id,
-                            "display_name": p.display_name,
-                            "kind": p.kind.as_str(),
-                            "recommended_handle": rec_handle,
-                            "allowed_domains": p.allowed_domains,
-                            "domain_templates": p.domain_templates,
-                            "create_key_url": p.effective_create_key_url(),
-                            "docs_url": p.docs_url,
-                            "scope_presets": p.scope_presets,
-                            "cli_command": cli_command,
-                        })
+        let howto = resolve_howto(&reg, &params.need, shell, &existing_refs);
+        let suggestions: Vec<Value> = if matches!(
+            howto.kind,
+            "security_refusal" | "secret_exposure_recovery" | "unsupported_provider"
+        ) {
+            Vec::new()
+        } else {
+            reg.suggest_by_text(&params.need)
+                .into_iter()
+                .filter(|p| p.support != sealmux_policy::SupportLevel::Unsupported)
+                .take(5)
+                .map(|p| {
+                    let rec_handle = propose_handle(&p.base_handle(), &existing_refs);
+                    let cli_command = if p.kind == sealmux_core::CredentialKind::Oauth2 {
+                        format!("sealmux login {} --handle {}", p.id, rec_handle)
+                    } else {
+                        format!("sealmux add {} --handle {}", p.id, rec_handle)
+                    };
+                    json!({
+                        "provider_id": p.id,
+                        "display_name": p.display_name,
+                        "kind": p.kind.as_str(),
+                        "recommended_handle": rec_handle,
+                        "allowed_domains": p.allowed_domains,
+                        "domain_templates": p.domain_templates,
+                        "create_key_url": p.effective_create_key_url(),
+                        "docs_url": p.docs_url,
+                        "scope_presets": p.scope_presets,
+                        "support": p.support,
+                        "verification": p.verification,
+                        "cli_command": cli_command,
                     })
-                    .collect()
-            };
+                })
+                .collect()
+        };
 
         let mut payload = serde_json::to_value(&howto)
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
@@ -1550,21 +1578,21 @@ impl SealMuxMcpServer {
         Parameters(params): Parameters<GetProviderParams>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
         let agent = self.authorize_tool(&req_ctx, "smx_get_provider", None)?;
-        let reg = ProviderRegistry::builtin();
-        let spec = reg
-            .resolve_id_or_alias(&params.id_or_query)
-            .or_else(|| reg.search(&params.id_or_query).into_iter().next());
+        let reg = self.provider_registry();
+        let exact = reg.resolve_id_or_alias(&params.id_or_query);
+        let spec = exact.or_else(|| reg.search(&params.id_or_query).into_iter().next());
 
         let result = if let Some(p) = spec {
             json!({
                 "found": true,
+                "exact_match": exact.is_some(),
                 "provider": p,
             })
         } else {
             json!({
                 "found": false,
                 "query": params.id_or_query,
-                "hint": "Not in built-in registry. Ask user for the official API hostname and run `sealmux add --domains <official-host>` (unverified).",
+                "hint": "Research the official API hostname and authentication and submit a non-secret recipe to smx_validate_provider_proposal.",
             })
         };
 
@@ -1574,9 +1602,99 @@ impl SealMuxMcpServer {
             None,
             None,
             AuditDecision::Allow,
-            format!("looked up provider query `{}`", params.id_or_query),
+            "looked up provider metadata",
         );
         Ok(self.scrubbed_json_result(result))
+    }
+
+    #[tool(
+        description = "Validate one non-secret YAML provider proposal offline. Returns findings and approval requirements without saving the proposal."
+    )]
+    pub async fn smx_validate_provider_proposal(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<ProviderProposalParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_validate_provider_proposal", None)?;
+        self.check_proposal_input(&params.yaml)?;
+        let (report, _) = validate_proposal(&params.yaml, &self.provider_registry());
+        self.audit(
+            &agent.record.agent_name,
+            "smx_validate_provider_proposal",
+            None,
+            None,
+            AuditDecision::Allow,
+            "validated provider proposal offline",
+        );
+        Ok(self.scrubbed_json_result(json!(report)))
+    }
+
+    #[tool(
+        description = "Validate and stage one non-secret YAML provider proposal. Only a human can activate it using sealmux providers approve in their terminal."
+    )]
+    pub async fn smx_stage_provider_proposal(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<ProviderProposalParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_stage_provider_proposal", None)?;
+        self.check_proposal_input(&params.yaml)?;
+        let dir = self.ctx.providers_dir.clone();
+        let dlp = self.ctx.dlp.clone();
+        let yaml = params.yaml;
+        let (report, path) = tokio::task::spawn_blocking(move || {
+            let reg = ProviderRegistry::load(Some(&dir));
+            stage_proposal(&dir, &yaml, &reg, &dlp)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("provider proposal task failed", None))?
+        .map_err(|err| {
+            let message = match err.kind() {
+                std::io::ErrorKind::AlreadyExists => "this provider already has a pending proposal",
+                std::io::ErrorKind::PermissionDenied => {
+                    "the proposal could not be saved or contains a stored secret"
+                }
+                std::io::ErrorKind::InvalidInput => {
+                    "the proposal could not be staged in canonical form"
+                }
+                _ => "the proposal queue is full or unavailable",
+            };
+            ErrorData::invalid_request(message, None)
+        })?;
+        let staged = path.is_some();
+        self.audit(
+            &agent.record.agent_name,
+            "smx_stage_provider_proposal",
+            None,
+            None,
+            if staged {
+                AuditDecision::Allow
+            } else {
+                AuditDecision::Deny
+            },
+            if staged {
+                "queued for human review"
+            } else {
+                "proposal validation failed"
+            },
+        );
+        Ok(self.scrubbed_json_result(json!({ "staged": staged, "report": report })))
+    }
+
+    fn check_proposal_input(&self, yaml: &str) -> std::result::Result<(), ErrorData> {
+        if yaml.len() > MAX_PROPOSAL_BYTES {
+            return Err(ErrorData::invalid_params(
+                "provider proposal exceeds 64 KiB",
+                None,
+            ));
+        }
+        if self.ctx.dlp.scrub_text(yaml).1.was_scrubbed() {
+            return Err(ErrorData::invalid_params(
+                "provider proposals must contain only non-secret metadata",
+                None,
+            ));
+        }
+        Ok(())
     }
 
     /// Return generated clap CLI command, flag, type, and example metadata (full or filtered).
@@ -1780,7 +1898,7 @@ impl SealMuxMcpServer {
             return Err(ErrorData::invalid_params(err.to_string(), None));
         }
 
-        let reg = ProviderRegistry::builtin();
+        let reg = self.provider_registry();
         let spec_opt = reg.get(&params.provider);
 
         let mut normalized_domains = Vec::new();

@@ -1,0 +1,69 @@
+schema_version: 2
+providers:
+  - id: razorpay
+    display_name: "Razorpay"
+    category: payments
+    kind: login_password
+    default_handle: razorpay_personal
+    docs_url: "https://razorpay.com/docs/api/authentication/"
+    allowed_domains: ["api.razorpay.com"]
+    keywords: ["razorpay", "payments", "india"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "Key ID"
+      password_label: "Key Secret"
+    support: full
+    limitations:
+      - "Test and live key pairs are separate."
+    verification:
+      status: documented
+      sources:
+        - "https://razorpay.com/docs/api/authentication/"
+        - "https://razorpay.com/docs/api/"
+      reviewed: "2026-12-18"
+    notes: "Docs encode KEY_ID:KEY_SECRET as the Basic token; gateway URL is https://api.razorpay.com/v1."
+
+  - id: bigcommerce
+    display_name: "BigCommerce"
+    category: commerce
+    kind: api_key
+    default_handle: bigcommerce_personal
+    docs_url: "https://docs.bigcommerce.com/docs/start/authentication/api-accounts"
+    allowed_domains: ["api.bigcommerce.com"]
+    keywords: ["bigcommerce", "ecommerce", "store", "catalog"]
+    inject:
+      - "header:X-Auth-Token"
+    support: partial
+    limitations:
+      - "Store hash goes in the request path (/stores/<hash>/...); it is not a secret."
+      - "B2B (api-b2b.bigcommerce.com) and Payments (payments.bigcommerce.com) APIs use other hosts and are not covered."
+      - "The API account token needs the OAuth scope each endpoint requires."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.bigcommerce.com/docs/start/authentication/api-accounts"
+      reviewed: "2026-12-18"
+    notes: "Send the API account access token in the X-Auth-Token header."
+
+  - id: fastspring
+    display_name: "FastSpring"
+    category: payments
+    kind: login_password
+    default_handle: fastspring_personal
+    docs_url: "https://developer.fastspring.com/reference/getting-started-with-your-api"
+    allowed_domains: ["api.fastspring.com"]
+    keywords: ["fastspring", "payments", "subscriptions", "merchant of record"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "API username"
+      password_label: "API password"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developer.fastspring.com/reference/getting-started-with-your-api"
+      reviewed: "2026-12-18"
+    notes: "Docs say to Base64-encode username and password in the Authorization header."

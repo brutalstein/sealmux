@@ -199,18 +199,27 @@ pub fn validate_placeholder_location(
     provider_spec: Option<&ProviderSpec>,
     policy: &InjectionPolicy,
 ) -> Result<()> {
+    if let Some(spec) = provider_spec.filter(|spec| spec.support == SupportLevel::Unsupported) {
+        return Err(PolicyError::PolicyDenied(format!(
+            "handle '{handle}' (provider '{}') uses an authentication scheme SealMux cannot broker: {}",
+            spec.id,
+            spec.limitations.join(" ")
+        )));
+    }
     match location {
         PlaceholderLocation::Header { name } => {
+            if let Some(headers) = &policy.allowed_headers
+                && !headers
+                    .iter()
+                    .any(|header| header.eq_ignore_ascii_case(name))
+            {
+                return Err(PolicyError::PolicyDenied(format!(
+                    "handle '{handle}' may not be injected into header '{name}' under its enrolled policy"
+                )));
+            }
             let Some(spec) = provider_spec else {
                 return Ok(());
             };
-            if spec.support == SupportLevel::Unsupported {
-                return Err(PolicyError::PolicyDenied(format!(
-                    "handle '{handle}' (provider '{}') uses an authentication scheme SealMux cannot broker: {}",
-                    spec.id,
-                    spec.limitations.join(" ")
-                )));
-            }
             if spec.inject.is_empty() {
                 return Ok(());
             }

@@ -65,20 +65,19 @@ pub struct AddCommandArgs {
     pub allow_loopback_for_tests: bool,
 }
 
-/// Load `ProviderRegistry` merging built-in YAMLs with `<vault_dir>/providers/` and
-/// `~/.sealmux/providers/` + optional `SEALMUX_PROVIDER_DIR`.
-pub fn load_provider_registry(vault_dir: &Path) -> ProviderRegistry {
+/// Locate the active provider directory for CLI and MCP sessions.
+pub fn provider_dir(vault_dir: &Path) -> std::path::PathBuf {
     if let Ok(override_dir) = std::env::var("SEALMUX_PROVIDER_DIR")
         && !override_dir.trim().is_empty()
     {
-        let (reg, warnings) =
-            ProviderRegistry::load_with_diagnostics(Some(Path::new(override_dir.trim())));
-        emit_registry_warnings(&warnings);
-        return reg;
+        return override_dir.trim().into();
     }
+    vault_dir.join("providers")
+}
 
-    let user_providers_dir = vault_dir.join("providers");
-    let (reg, warnings) = ProviderRegistry::load_with_diagnostics(Some(&user_providers_dir));
+/// Load the bundled registry and the active local recipes.
+pub fn load_provider_registry(vault_dir: &Path) -> ProviderRegistry {
+    let (reg, warnings) = ProviderRegistry::load_with_diagnostics(Some(&provider_dir(vault_dir)));
     emit_registry_warnings(&warnings);
     reg
 }
@@ -294,6 +293,10 @@ async fn run_explicit_add(
         allowed_domains: normalized_domains,
         injection_policy: InjectionPolicy {
             allow_body_injection: args.allow_body_injection,
+            allowed_headers: detected_provider
+                .as_deref()
+                .and_then(|id| registry.get(id))
+                .and_then(ProviderSpec::enrollment_headers),
             ..Default::default()
         },
         tags: args.tags.clone(),
@@ -708,6 +711,9 @@ pub async fn run_add_wizard_with_io(
             allowed_domains: final_domains,
             injection_policy: InjectionPolicy {
                 allow_body_injection: args.allow_body_injection,
+                allowed_headers: chosen_provider
+                    .as_ref()
+                    .and_then(ProviderSpec::enrollment_headers),
                 ..Default::default()
             },
             tags: args.tags.clone(),

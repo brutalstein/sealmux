@@ -168,6 +168,7 @@ fn setup_test_ctx(
     )?;
 
     let ctx = Arc::new(McpAppContext {
+        providers_dir: tmp.path().join("providers"),
         vault: vault_dyn,
         dlp,
         kill_switch: KillSwitch::new(false),
@@ -195,7 +196,7 @@ fn call_result_json(res: &rmcp::model::CallToolResult) -> anyhow::Result<Value> 
 
 #[tokio::test]
 async fn mcp_stdio_transport_enforces_pure_jsonrpc_and_zero_exposure() -> anyhow::Result<()> {
-    let (_tmp, ctx, vault, token) = setup_test_ctx(vec![])?;
+    let (tmp, ctx, vault, token) = setup_test_ctx(vec![])?;
     let agent_rec = vault
         .find_agent_token_by_hash(&sealmux_core::crypto::sha256_hex(token.as_bytes()))?
         .expect("token persisted");
@@ -215,12 +216,14 @@ async fn mcp_stdio_transport_enforces_pure_jsonrpc_and_zero_exposure() -> anyhow
 
     let tools = client.list_all_tools().await?;
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-    assert_eq!(names.len(), 17);
+    assert_eq!(names.len(), 19);
     for expected in [
         "smx_list_handles",
         "smx_list_providers",
         "smx_get_provider",
         "smx_suggest_setup",
+        "smx_validate_provider_proposal",
+        "smx_stage_provider_proposal",
         "smx_get_command_reference",
         "smx_explain_error",
         "smx_diagnose",
@@ -237,6 +240,55 @@ async fn mcp_stdio_transport_enforces_pure_jsonrpc_and_zero_exposure() -> anyhow
     ] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
+
+    let proposal = r#"
+id: fixture_billing
+display_name: Fixture Billing
+category: payments
+kind: api_key
+allowed_domains: [billing.example.com]
+inject: ["header:X-Fixture-Key"]
+verification:
+  status: experimental
+  sources: [https://docs.example.com/billing]
+"#;
+    let proposal_args = json!({ "yaml": proposal }).as_object().unwrap().clone();
+    let validated = client
+        .call_tool(
+            CallToolRequestParams::new("smx_validate_provider_proposal")
+                .with_arguments(proposal_args.clone()),
+        )
+        .await?;
+    assert_eq!(call_result_json(&validated)?["valid"], true);
+    let dir = tmp.path().join("providers");
+    assert!(sealmux_policy::list_pending(&dir).is_empty());
+    let staged = client
+        .call_tool(
+            CallToolRequestParams::new("smx_stage_provider_proposal").with_arguments(proposal_args),
+        )
+        .await?;
+    let staged = call_result_json(&staged)?;
+    assert_eq!(staged["staged"], true);
+    assert_eq!(staged["report"]["approval_required"], true);
+    assert!(
+        vault
+            .list_credentials()?
+            .iter()
+            .all(|meta| meta.provider_id.as_deref() != Some("fixture_billing"))
+    );
+    let lookup = CallToolRequestParams::new("smx_get_provider").with_arguments(
+        json!({ "id_or_query": "fixture_billing" })
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    let before = call_result_json(&client.call_tool(lookup.clone()).await?)?;
+    assert_ne!(before["provider"]["id"], "fixture_billing");
+    let reviewed = sealmux_policy::read_pending(&dir, "fixture_billing").unwrap();
+    sealmux_policy::approve_pending(&dir, "fixture_billing", &reviewed).unwrap();
+    let after = call_result_json(&client.call_tool(lookup).await?)?;
+    assert_eq!(after["exact_match"], true);
+    assert_eq!(after["provider"]["id"], "fixture_billing");
 
     let handles_res = client
         .call_tool(CallToolRequestParams::new("smx_list_handles"))
@@ -328,7 +380,7 @@ async fn mcp_streamable_http_injects_secrets_and_scrubs_responses() -> anyhow::R
     let client = rmcp::serve_client((), transport).await?;
 
     let tools = client.list_all_tools().await?;
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 19);
 
     // 1. smx_http_request: injects API key and scrubs response echo.
     let http_args = json!({
@@ -537,6 +589,7 @@ async fn mcp_agent_credential_request_and_cli_approve_workflow() -> anyhow::Resu
     let agent = sealmux_policy::AuthenticatedAgent { record: agent_rec };
 
     let ctx = Arc::new(McpAppContext {
+        providers_dir: tmp.path().join("providers"),
         vault: vault_dyn,
         dlp,
         kill_switch: KillSwitch::new(false),

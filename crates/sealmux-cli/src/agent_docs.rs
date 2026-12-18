@@ -188,6 +188,7 @@ tokens, OAuth logins, mail credentials, web sessions, or secrets in a project us
 ## Standard Assistant Workflow\n\n\
 1. **Inspect existing handles first**: call MCP `smx_list_handles` (or advise `sealmux status`).\n\
 2. **Resolve provider & exact per-shell commands**: call `smx_suggest_setup {{ need, shell }}` or `smx_get_provider {{ id_or_query }}` (offline CLI equivalent: `sealmux howto \"<question>\" --shell <powershell|bash|zsh|fish> --json`).\n\
+   For an unfamiliar service, use official vendor docs to draft a YAML recipe with metadata only. Call `smx_validate_provider_proposal` and `smx_stage_provider_proposal`. Activation requires the user to review and run `sealmux providers approve <id>` in their terminal.\n\
 3. **Request missing credentials safely**: when an agent needs a credential not yet in the vault, call `smx_request_credential` and poll `smx_request_status`. The human approves via `sealmux approve <request_id>` or `sealmux ui` without the secret ever entering chat.\n\
 4. **Use handles only**: send `{{{{smx:<handle>}}}}` in allowed HTTP headers via `smx_http_request` / `smx_oauth_request`, or wrap CLIs with `sealmux run --env VAR=smx:<handle> -- <command>`.\n\
 5. **Troubleshoot cleanly**: call `smx_diagnose` and `smx_explain_error {{ code_or_message }}` (or advise `sealmux doctor --fix` / `sealmux explain SMX-E####`).\n\n\
@@ -203,36 +204,51 @@ tokens, OAuth logins, mail credentials, web sessions, or secrets in a project us
 }
 
 fn render_providers_md(reg: &ProviderRegistry) -> String {
+    let mut items: Vec<_> = reg.list().collect();
+    let supported = items
+        .iter()
+        .filter(|p| p.support != sealmux_policy::SupportLevel::Unsupported)
+        .count();
+    let mut categories = BTreeMap::new();
+    for provider in &items {
+        *categories.entry(provider.category.as_str()).or_insert(0) += 1;
+    }
     let mut out = String::from(
         "# SealMux Provider Registry (Generated from `recipes/providers/*.yaml`)\n\n\
-         > Auto-generated from built-in YAML recipes. Users can extend or override any entry under `~/.sealmux/providers/*.yaml` without recompiling.\n\n\
-         | ID | Name | Category | Kind | Narrow Domains / Templates | Create Key URL |\n\
-         | :--- | :--- | :--- | :--- | :--- | :--- |\n",
+         > Auto-generated from the bundled recipes. Local recipes and approved proposals are available without recompiling.\n\n",
     );
-    let mut items: Vec<_> = reg.list().collect();
+    out.push_str(&format!(
+        "{} entries, including {supported} with full or partial support.\n\n",
+        items.len()
+    ));
+    out.push_str("| Category | Entries |\n| :--- | ---: |\n");
+    for (name, count) in categories {
+        out.push_str(&format!("| {name} | {count} |\n"));
+    }
+    out.push_str(
+        "\n| ID | Name | Category | Kind | Narrow Domains / Templates | Support | Evidence | Key or Docs |\n\
+         | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n",
+    );
     items.sort_by(|a, b| a.id.cmp(&b.id));
     for p in items {
-        let doms = if !p.domain_templates.is_empty() {
-            p.domain_templates
-                .iter()
-                .map(|t| format!("`{}`", t.template))
-                .collect::<Vec<_>>()
-                .join(", ")
-        } else {
-            p.allowed_domains
-                .iter()
-                .map(|d| format!("`{d}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let doms = p
+            .allowed_domains
+            .iter()
+            .map(String::as_str)
+            .chain(p.domain_templates.iter().map(|t| t.template.as_str()))
+            .map(|domain| format!("`{domain}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let url = p.effective_create_key_url().unwrap_or("-");
         out.push_str(&format!(
-            "| `{}` | {} | {} | `{}` | {} | {} |\n",
+            "| `{}` | {} | {} | `{}` | {} | {} | {} | {} |\n",
             p.id,
             p.display_name,
             p.category,
             p.kind.as_str(),
             doms,
+            p.support.as_str(),
+            p.verification.status.as_str(),
             url
         ));
     }
@@ -416,6 +432,7 @@ fn render_agents_md() -> String {
          {SHARED_CORE_RULES}\n\n\
          ## Preferred MCP Tools & Prompts\n\n\
          - Discovery: `smx_list_handles`, `smx_list_providers`, `smx_get_provider`, `smx_suggest_setup`\n\
+         - Provider proposals: `smx_validate_provider_proposal`, `smx_stage_provider_proposal`; only the user runs `sealmux providers approve <id>` in their terminal. Proposals contain public API metadata only.\n\
          - Schema & Errors: `smx_get_command_reference`, `smx_explain_error`, `smx_diagnose`\n\
          - Missing Credential Request: `smx_request_credential` -> human runs `sealmux approve <request_id>` -> poll `smx_request_status`\n\
          - MCP Resources: `sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`\n\n\

@@ -11,6 +11,8 @@ SealMux guarantees **zero plaintext secret exposure**: you will never see, recei
 2. **Discover supported providers or match a user need:**
    - Call `smx_list_providers` to list known providers, default domains, and docs links.
    - Call `smx_suggest_setup` with a short description (e.g., `"I need to open GitHub pull requests"`) to get recommended handles, domains, and OAuth/API key instructions.
+   - Check `exact_match` on `smx_get_provider` before relying on the result. A fuzzy match is a suggestion.
+   - For an unfamiliar service, research the official host and documented authentication. Send a non-secret YAML recipe to `smx_validate_provider_proposal`, then use `smx_stage_provider_proposal` after addressing blocking findings. Ask the user to review it in their terminal with `sealmux providers approve <id>`. Credential enrollment remains a separate approval.
 
 3. **Request a missing credential safely (NEVER ask the user to paste a secret into chat):**
    - Call `smx_request_credential` with `provider`, `purpose`, optional suggested `handle`, `domains`, and `scopes`.
@@ -19,4 +21,4 @@ SealMux guarantees **zero plaintext secret exposure**: you will never see, recei
 
 4. **Execute requests cleanly:**
    - Pass `{{smx:<handle>}}` in provider-declared HTTP headers via `smx_http_request` (or use `smx_oauth_request`, `smx_mail_*`, `smx_browser_action`).
-   - Placeholders default to HTTP headers only; placing secrets in URL paths or request bodies is blocked unless explicitly enabled on that credential.
+   - Placeholders default to HTTP headers. URL path substitution is blocked. Request bodies require explicit credential-level opt-in.

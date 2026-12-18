@@ -26,7 +26,7 @@ Or implement `AgentConnector` on an external struct and register it dynamically.
 
 ## Adding Custom Provider Specs (`~/.sealmux/providers/*.yaml`)
 
-Drop a YAML file in `~/.sealmux/providers/<id>.yaml` to extend or override built-in definitions in `recipes/providers/*.yaml` without recompiling. Invalid YAML prints a warning with file and line number without crashing the daemon:
+Local recipes are read from the vault's `providers/` directory or the path set by `SEALMUX_PROVIDER_DIR`. Set `override_builtin: true` in a local file to replace bundled metadata for the same ID. An override does not change the saved Domain-Lock of an enrolled credential. The loader reports invalid files with their path and line number when available.
 
 ```yaml
 id: acme_cloud
@@ -56,7 +56,20 @@ verify:
     - account_id
 ```
 
-Note on `inject`: SealMux defaults to header-only substitution. If an API genuinely requires a query parameter (such as `query:key`), declare it explicitly under `inject:`. Body substitution is blocked unless `allow_body_injection` is explicitly enabled on the credential.
+### Proposing a provider through MCP
+
+1. Look up the service using `smx_get_provider` and check `exact_match`.
+2. Read the vendor's official API and authentication docs. Submit one YAML recipe with exact API hosts, explicit headers and `verification: { status: experimental, sources: [...] }` to `smx_validate_provider_proposal`. Change the status to `documented` once the cited material confirms the recipe.
+3. Use `smx_stage_provider_proposal` after addressing errors. The recipe goes to `providers/pending/`. A user can inspect pending IDs with `sealmux providers pending`, review the full recipe and type its ID in `sealmux providers approve <id>`, or discard it with `sealmux providers reject <id>`.
+4. Enroll a credential separately with `sealmux add <id>`. If the recipe declares a read-only verification endpoint, run `sealmux test <handle>`. Use the resulting handle in the header declared by the recipe.
+
+The queue accepts public metadata only, up to 64 KiB per recipe. Staging checks the schema offline and never creates a credential. A proposal can describe authentication that SealMux cannot broker by declaring `support: unsupported` and spelling out the limitations. Automatic verification in a proposal uses HTTPS GET or HEAD on an exact recipe host.
+
+### Contributing a bundled recipe
+
+Add a recipe to a `schema_version: 2` bundle under `recipes/providers/`. Build-time discovery loads these files in sorted path order. Use exact documented hosts and the narrowest supported authentication header. For tenant APIs, add a template such as `<project>.api.example.com`. Enrollment fills each variable as a DNS label and stores the resulting exact host. Independent credential handles can keep production and sandbox domains separate.
+
+Current provenance levels are `unreviewed`, `experimental`, and `documented`. Run `cargo test -p sealmux-policy --locked` for schema and catalog checks, then `sealmux agent-docs generate` from the repository root. The [generated provider catalog](../skills/sealmux/references/providers.md) shows counts, support levels and evidence for each entry. Live verification requires an authorized vendor credential through hidden input and is recorded separately from recipe provenance.
 
 ## Adding Custom OAuth 2.0 / 2.1 Provider Recipes
 

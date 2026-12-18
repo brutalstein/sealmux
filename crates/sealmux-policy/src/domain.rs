@@ -86,8 +86,18 @@ pub fn normalize_host(raw: &str) -> Result<String> {
 
     let ascii = domain_to_ascii_cow(without_trailing_dots.as_bytes(), AsciiDenyList::URL)
         .map_err(|_| PolicyError::Validation(format!("invalid IDNA host '{raw}'")))?;
-    let normalized = ascii.to_ascii_lowercase();
-    if normalized.is_empty() || normalized.starts_with('.') || normalized.contains("..") {
+    let normalized = ascii.trim_end_matches('.').to_ascii_lowercase();
+    if normalized.len() > 253
+        || normalized.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
         return Err(PolicyError::Validation(format!("malformed host '{raw}'")));
     }
     Ok(normalized)
@@ -255,6 +265,14 @@ pub fn resolved_ip_ssrf_reason(ip: IpAddr, allow_loopback_for_tests: bool) -> Op
             if v6.is_multicast() {
                 return Some("IPv6 multicast blocked by SSRF guard");
             }
+            let [first, second, ..] = v6.segments();
+            if first & 0xe000 != 0x2000
+                || (first == 0x2001 && matches!(second, 0x0000..=0x01ff | 0x0db8))
+                || first == 0x2002
+                || (first == 0x3fff && second < 0x1000)
+            {
+                return Some("IPv6 special-purpose address blocked by SSRF guard");
+            }
             None
         }
     }
@@ -284,6 +302,17 @@ fn resolved_v4_ssrf_reason(v4: Ipv4Addr, allow_loopback_for_tests: bool) -> Opti
     }
     if v4.is_multicast() || v4.is_broadcast() {
         return Some("multicast/broadcast IPv4 blocked by SSRF guard");
+    }
+    if matches!(
+        octets,
+        [192, 0, 0 | 2, _]
+            | [192, 88, 99, _]
+            | [198, 18 | 19, _, _]
+            | [198, 51, 100, _]
+            | [203, 0, 113, _]
+            | [240..=255, _, _, _]
+    ) {
+        return Some("IPv4 special-purpose address blocked by SSRF guard");
     }
     None
 }
@@ -510,6 +539,8 @@ mod tests {
         );
         assert_eq!(normalize_host("[::1]:8443").unwrap(), "::1");
         assert_eq!(normalize_host("münchen.de").unwrap(), "xn--mnchen-3ya.de");
+        assert_eq!(normalize_host("example.com。").unwrap(), "example.com");
+        assert!(normalize_host("-label.example").is_err());
     }
 
     #[test]
@@ -622,11 +653,13 @@ mod tests {
             "172.16.0.1",
             "192.168.1.1",
             "100.64.0.1",
+            "192.0.2.1",
             "0.0.0.0",
             "::1",
             "::ffff:169.254.169.254",
             "fc00::1",
             "fe80::1",
+            "2001:db8::1",
         ];
         for ip_str in blocked {
             let ip: IpAddr = ip_str.parse().unwrap();

@@ -21,7 +21,9 @@ use sealmux_cli::paths::{
 };
 use sealmux_cli::service::{ServiceAction, handle_service_command};
 use sealmux_cli::verify::verify_saved_handle;
-use sealmux_cli::wizard::{AddCommandArgs, load_provider_registry, run_add, run_status};
+use sealmux_cli::wizard::{
+    AddCommandArgs, load_provider_registry, provider_dir, run_add, run_status,
+};
 use sealmux_connectors::{AgentKind, ConnectOptions, ConnectorRegistry, DiscoveryContext};
 use sealmux_core::crypto::sha256_hex;
 use sealmux_core::unsealer::default_unsealer_for_dir;
@@ -489,6 +491,18 @@ enum ProvidersCommands {
     Search {
         /// Search text.
         text: String,
+    },
+    /// List provider proposals awaiting review.
+    Pending,
+    /// Review and activate one pending recipe in an interactive terminal.
+    Approve {
+        /// Pending provider ID.
+        id: String,
+    },
+    /// Discard a pending provider proposal.
+    Reject {
+        /// Pending provider ID.
+        id: String,
     },
 }
 
@@ -1071,6 +1085,7 @@ fn cmd_agent_docs_generate(check: bool, root: Option<&Path>, json_mode: bool) ->
 }
 
 fn cmd_providers(vault_dir: &Path, action: ProvidersCommands, json_mode: bool) -> Result<ExitCode> {
+    let dir = provider_dir(vault_dir);
     let reg = load_provider_registry(vault_dir);
     match action {
         ProvidersCommands::List => {
@@ -1126,6 +1141,11 @@ fn cmd_providers(vault_dir: &Path, action: ProvidersCommands, json_mode: bool) -
                 println!("Provider    : {} ({})", spec.display_name, spec.id);
                 println!("Category    : {}", spec.category);
                 println!("Kind        : {}", spec.kind.as_str());
+                println!("Support     : {}", spec.support.as_str());
+                println!("Evidence    : {}", spec.verification.status.as_str());
+                for limitation in &spec.limitations {
+                    println!("Limitation  : {limitation}");
+                }
                 if let Some(url) = spec.effective_create_key_url() {
                     println!("Create key  : {url}");
                 }
@@ -1168,6 +1188,53 @@ fn cmd_providers(vault_dir: &Path, action: ProvidersCommands, json_mode: bool) -
                         p.allowed_domains.join(", ")
                     );
                 }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ProvidersCommands::Pending => {
+            let ids = sealmux_policy::list_pending(&dir);
+            if json_mode {
+                println!("{}", json!({ "pending": ids }));
+            } else if ids.is_empty() {
+                println!("No provider proposals are pending.");
+            } else {
+                for id in ids {
+                    println!("{id}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ProvidersCommands::Approve { id } => {
+            if json_mode || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+                bail!("Provider approval requires your interactive terminal.");
+            }
+            let yaml = sealmux_policy::read_pending(&dir, &id).map_err(anyhow::Error::msg)?;
+            let (report, spec) = sealmux_policy::validate_proposal(&yaml, &reg);
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            let Some(spec) = spec.filter(|spec| report.valid && spec.id == id) else {
+                bail!("The pending recipe failed validation.");
+            };
+            println!("{}", serde_json::to_string_pretty(&spec)?);
+            println!(
+                "Confirm the exact destination hosts and authentication against the official documentation."
+            );
+            if prompt_plain_line(&format!("Type the provider ID ({id}) to activate it: "))? != id {
+                bail!("Provider approval cancelled.");
+            }
+            let (_, path) =
+                sealmux_policy::approve_pending(&dir, &id, &yaml).map_err(anyhow::Error::msg)?;
+            println!(
+                "Provider {id} is available at {}. Enroll credentials separately.",
+                path.display()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        ProvidersCommands::Reject { id } => {
+            sealmux_policy::reject_pending(&dir, &id).map_err(anyhow::Error::msg)?;
+            if json_mode {
+                println!("{}", json!({ "rejected": id }));
+            } else {
+                println!("Rejected provider proposal {id}.");
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -2422,6 +2489,7 @@ async fn cmd_mcp_stdio(
     let http =
         McpAppContext::build_direct_http_client(Vec::new(), policy.allow_loopback_for_tests)?;
     let ctx = Arc::new(McpAppContext {
+        providers_dir: provider_dir(vault_dir),
         vault,
         dlp,
         kill_switch,
@@ -2653,7 +2721,12 @@ fn cmd_approve(
     let meta = vault.upsert_credential(NewCredential {
         handle: final_handle.clone(),
         allowed_domains: normalized_domains,
-        injection_policy: InjectionPolicy::default(),
+        injection_policy: InjectionPolicy {
+            allowed_headers: reg
+                .get(&pending.provider)
+                .and_then(sealmux_policy::ProviderSpec::enrollment_headers),
+            ..Default::default()
+        },
         tags: vec![format!("agent_request:{}", pending.agent_name)],
         provider_id,
         account_label: None,

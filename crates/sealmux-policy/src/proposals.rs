@@ -5,20 +5,25 @@
 //! `<providers_dir>/pending/` (which the registry never loads), and only becomes active when
 //! a human approves it from an interactive terminal (`sealmux providers approve <id>`).
 
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use sealmux_core::CredentialKind;
 use serde::Serialize;
 
+use crate::dlp::DlpScrubber;
 use crate::provider_validation::{
     RecipeIssue, RecipeOrigin, Severity, is_valid_provider_id, validate_provider_spec,
     validate_registry_collisions,
 };
-use crate::providers::{InjectRule, ProviderRegistry, ProviderSpec, SupportLevel};
+use crate::providers::{Confidence, ProviderRegistry, ProviderSpec, SupportLevel};
 
 /// Largest accepted proposal document.
 pub const MAX_PROPOSAL_BYTES: usize = 64 * 1024;
 /// Directory (inside the user providers dir) holding staged, inactive proposals.
 pub const PENDING_DIR: &str = "pending";
+const MAX_PENDING_PROPOSALS: usize = 64;
 
 /// Deterministic validation report returned to the assistant and shown to the human.
 #[derive(Debug, Clone, Serialize)]
@@ -35,6 +40,8 @@ pub struct ProposalReport {
     pub unsupported_capabilities: Vec<String>,
     /// Evidence a reviewer should still check.
     pub missing_evidence: Vec<String>,
+    /// Self-reported confidence, for the reviewer only.
+    pub reported_confidence: Option<Confidence>,
     /// Always required: staged proposals stay inactive until a human approves them.
     pub approval_required: bool,
     /// Next step for the human (never something the assistant can run for them).
@@ -68,6 +75,7 @@ pub fn validate_proposal(
         warnings: Vec::new(),
         unsupported_capabilities: Vec::new(),
         missing_evidence: Vec::new(),
+        reported_confidence: None,
         approval_required: true,
         next_step: String::new(),
     };
@@ -94,6 +102,10 @@ pub fn validate_proposal(
     };
     spec.id = spec.id.trim().to_ascii_lowercase();
     report.provider_id = Some(spec.id.clone());
+    report.reported_confidence = spec.verification.confidence;
+    report
+        .missing_evidence
+        .clone_from(&spec.verification.uncertainties);
 
     for found in validate_provider_spec(&spec, RecipeOrigin::Proposal) {
         match found.severity {
@@ -103,33 +115,31 @@ pub fn validate_proposal(
     }
 
     // A proposal may only add a new provider; it can never replace or shadow one.
-    if let Some(existing) = registry.resolve_id_or_alias(&spec.id) {
+    for (field, name) in [("id", &spec.id), ("display_name", &spec.display_name)]
+        .into_iter()
+        .chain(spec.aliases.iter().map(|alias| ("aliases", alias)))
+    {
+        if let Some(existing) = registry.resolve_id_or_alias(name) {
+            report.errors.push(issue(
+                &spec.id,
+                Severity::Error,
+                field,
+                format!("name already resolves to provider `{}`", existing.id),
+            ));
+        }
+    }
+    if pending_path(Path::new(""), &spec.id).is_none() {
         report.errors.push(issue(
             &spec.id,
             Severity::Error,
             "id",
-            format!(
-                "`{}` already resolves to provider `{}`; proposals cannot replace existing providers",
-                spec.id, existing.id
-            ),
+            "invalid proposal file name",
         ));
     }
-    for alias in &spec.aliases {
-        if let Some(existing) = registry.resolve_id_or_alias(alias) {
-            report.errors.push(issue(
-                &spec.id,
-                Severity::Error,
-                "aliases",
-                format!(
-                    "alias `{alias}` already resolves to provider `{}`",
-                    existing.id
-                ),
-            ));
-        }
-    }
-    for found in validate_registry_collisions(registry.list().chain(std::iter::once(&spec))) {
+    for mut found in validate_registry_collisions(registry.list().chain(std::iter::once(&spec))) {
         if found.provider == spec.id && found.field == "env_var_names" {
-            report.warnings.push(found);
+            found.severity = Severity::Error;
+            report.errors.push(found);
         }
     }
 
@@ -141,15 +151,40 @@ pub fn validate_proposal(
             .unsupported_capabilities
             .extend(spec.limitations.iter().cloned());
     }
-    if spec
-        .parsed_inject_rules()
-        .iter()
-        .any(|r| matches!(r, InjectRule::Query { .. }))
+    if spec.support != SupportLevel::Unsupported
+        && (spec.inject.is_empty() || !spec.inject.iter().all(|rule| rule.starts_with("header:")))
     {
-        report.unsupported_capabilities.push(
-            "secret travels in a URL query parameter (keep only if the vendor documents no header)"
-                .to_string(),
-        );
+        report.errors.push(issue(
+            &spec.id,
+            Severity::Error,
+            "inject",
+            "proposals for supported providers require explicit header injection rules",
+        ));
+    }
+    if spec.oauth_preset.is_some()
+        || (spec.support != SupportLevel::Unsupported
+            && !matches!(
+                spec.kind,
+                CredentialKind::ApiKey | CredentialKind::LoginPassword
+            ))
+    {
+        report.errors.push(issue(
+            &spec.id,
+            Severity::Error,
+            "kind",
+            "proposals can configure only API key or HTTP Basic authentication",
+        ));
+    }
+    if spec.kind == CredentialKind::LoginPassword
+        && spec.support != SupportLevel::Unsupported
+        && spec.basic_auth.is_none()
+    {
+        report.errors.push(issue(
+            &spec.id,
+            Severity::Error,
+            "basic_auth",
+            "login_password proposals need a documented HTTP Basic rule and basic_auth labels",
+        ));
     }
     if spec.verification.sources.is_empty() {
         report
@@ -189,7 +224,32 @@ pub fn validate_proposal(
 
 /// Path of the pending (inactive) proposal for `id`.
 pub fn pending_path(providers_dir: &Path, id: &str) -> Option<PathBuf> {
-    is_valid_provider_id(id).then(|| providers_dir.join(PENDING_DIR).join(format!("{id}.yaml")))
+    let reserved = matches!(id, "con" | "prn" | "aux" | "nul")
+        || (id.len() == 4
+            && (id.starts_with("com") || id.starts_with("lpt"))
+            && matches!(id.as_bytes()[3], b'1'..=b'9'));
+    (is_valid_provider_id(id) && !reserved)
+        .then(|| providers_dir.join(PENDING_DIR).join(format!("{id}.yaml")))
+}
+
+fn lock_pending(providers_dir: &Path) -> io::Result<File> {
+    let dir = providers_dir.join(PENDING_DIR);
+    fs::create_dir_all(&dir)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn publish_recipe(path: &Path, yaml: &str) -> io::Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().expect("recipe has a parent"))?;
+    tmp.write_all(yaml.as_bytes())?;
+    tmp.persist_noclobber(path).map_err(|err| err.error)?;
+    Ok(())
 }
 
 /// Validate and, when valid, write the canonical re-serialized recipe to
@@ -198,21 +258,34 @@ pub fn stage_proposal(
     providers_dir: &Path,
     yaml: &str,
     registry: &ProviderRegistry,
+    dlp: &dyn DlpScrubber,
 ) -> std::io::Result<(ProposalReport, Option<PathBuf>)> {
     let (report, spec) = validate_proposal(yaml, registry);
     let (true, Some(spec)) = (report.valid, spec) else {
         return Ok((report, None));
     };
-    let Some(path) = pending_path(providers_dir, &spec.id) else {
-        return Ok((report, None));
-    };
-    let canonical = serde_norway::to_string(&spec).map_err(std::io::Error::other)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    let path = pending_path(providers_dir, &spec.id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid proposal file name"))?;
+    let canonical = serde_norway::to_string(&spec).map_err(io::Error::other)?;
+    if dlp.scrub_text(&canonical).1.was_scrubbed() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "proposal contains a stored secret",
+        ));
     }
-    let tmp = path.with_extension("yaml.tmp");
-    std::fs::write(&tmp, canonical)?;
-    std::fs::rename(&tmp, &path)?;
+    if canonical.len() > MAX_PROPOSAL_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "canonical proposal is too large",
+        ));
+    }
+    let _lock = lock_pending(providers_dir)?;
+    if list_pending(providers_dir).len() >= MAX_PENDING_PROPOSALS {
+        return Err(io::Error::other(
+            "the proposal queue is full; review pending proposals",
+        ));
+    }
+    publish_recipe(&path, &canonical)?;
     Ok((report, Some(path)))
 }
 
@@ -234,18 +307,35 @@ pub fn list_pending(providers_dir: &Path) -> Vec<String> {
     ids
 }
 
-/// Re-validate a staged proposal against the current registry and activate it by moving it
-/// to `<providers_dir>/<id>.yaml`. Callers must only invoke this for a human at a terminal.
+/// Read a bounded snapshot of the staged proposal for human review.
+pub fn read_pending(providers_dir: &Path, id: &str) -> Result<String, String> {
+    let path = pending_path(providers_dir, id).ok_or("invalid provider id")?;
+    let mut yaml = String::new();
+    File::open(path)
+        .and_then(|file| {
+            file.take(MAX_PROPOSAL_BYTES as u64 + 1)
+                .read_to_string(&mut yaml)
+        })
+        .map_err(|err| format!("cannot read proposal `{id}`: {err}"))?;
+    if yaml.len() > MAX_PROPOSAL_BYTES {
+        return Err("pending proposal is too large".to_string());
+    }
+    Ok(yaml)
+}
+
+/// Activate the exact snapshot reviewed by a human after checking the current registry.
 pub fn approve_pending(
     providers_dir: &Path,
     id: &str,
-    registry: &ProviderRegistry,
+    reviewed_yaml: &str,
 ) -> Result<(ProposalReport, PathBuf), String> {
-    let path =
-        pending_path(providers_dir, id).ok_or_else(|| format!("invalid provider id `{id}`"))?;
-    let yaml = std::fs::read_to_string(&path)
-        .map_err(|e| format!("no pending proposal `{id}` ({}): {e}", path.display()))?;
-    let (report, _) = validate_proposal(&yaml, registry);
+    let path = pending_path(providers_dir, id).ok_or("invalid provider id")?;
+    let _lock = lock_pending(providers_dir).map_err(|err| err.to_string())?;
+    if read_pending(providers_dir, id)? != reviewed_yaml {
+        return Err("the pending proposal changed; review it again".to_string());
+    }
+    let registry = ProviderRegistry::load(Some(providers_dir));
+    let (report, _) = validate_proposal(reviewed_yaml, &registry);
     if !report.valid {
         return Err(format!(
             "proposal `{id}` no longer validates: {}",
@@ -257,14 +347,17 @@ pub fn approve_pending(
                 .join("; ")
         ));
     }
-    let target = providers_dir.join(format!("{id}.yaml"));
-    if target.exists() {
-        return Err(format!(
-            "{} already exists; remove it first if you really want to replace it",
-            target.display()
-        ));
+    if report.provider_id.as_deref() != Some(id) {
+        return Err("proposal id does not match its file name".to_string());
     }
-    std::fs::rename(&path, &target).map_err(|e| format!("failed to activate proposal: {e}"))?;
+    let target = providers_dir.join(format!("{id}.yaml"));
+    publish_recipe(&target, reviewed_yaml)
+        .map_err(|e| format!("failed to activate proposal: {e}"))?;
+    if let Err(err) = fs::remove_file(path) {
+        tracing::warn!(
+            "approved proposal is active but its pending file could not be removed: {err}"
+        );
+    }
     Ok((report, target))
 }
 
@@ -272,7 +365,8 @@ pub fn approve_pending(
 pub fn reject_pending(providers_dir: &Path, id: &str) -> Result<(), String> {
     let path =
         pending_path(providers_dir, id).ok_or_else(|| format!("invalid provider id `{id}`"))?;
-    std::fs::remove_file(&path).map_err(|e| format!("no pending proposal `{id}`: {e}"))
+    let _lock = lock_pending(providers_dir).map_err(|err| err.to_string())?;
+    fs::remove_file(&path).map_err(|e| format!("no pending proposal `{id}`: {e}"))
 }
 
 #[cfg(test)]
@@ -297,7 +391,8 @@ verification:
     fn valid_proposal_is_staged_inactive_and_needs_human_approval() {
         let dir = tempfile::tempdir().unwrap();
         let reg = ProviderRegistry::builtin();
-        let (report, path) = stage_proposal(dir.path(), GOOD, reg).unwrap();
+        let dlp = crate::DlpEngine::new();
+        let (report, path) = stage_proposal(dir.path(), GOOD, reg, &dlp).unwrap();
         assert!(report.valid, "{report:?}");
         assert!(report.approval_required);
         let path = path.expect("staged");
@@ -307,7 +402,10 @@ verification:
         assert!(loaded.get("acme_api").is_none());
         assert_eq!(list_pending(dir.path()), vec!["acme_api".to_string()]);
 
-        let (_, active) = approve_pending(dir.path(), "acme_api", reg).unwrap();
+        let reviewed = read_pending(dir.path(), "acme_api").unwrap();
+        assert!(stage_proposal(dir.path(), GOOD, reg, &dlp).is_err());
+        assert!(approve_pending(dir.path(), "acme_api", GOOD).is_err());
+        let (_, active) = approve_pending(dir.path(), "acme_api", &reviewed).unwrap();
         assert!(active.exists());
         let (loaded, warnings) = ProviderRegistry::load_with_diagnostics(Some(dir.path()));
         assert!(loaded.get("acme_api").is_some(), "{warnings:?}");

@@ -4,21 +4,23 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn collect_yaml(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+fn collect_yaml(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
-            collect_yaml(&path, out);
-        } else if matches!(
-            path.extension().and_then(|e| e.to_str()),
-            Some("yaml" | "yml")
-        ) {
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            collect_yaml(&path, out)?;
+        } else if ty.is_file()
+            && matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("yaml" | "yml")
+            )
+        {
             out.push(path);
         }
     }
+    Ok(())
 }
 
 fn main() {
@@ -27,7 +29,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", recipes_dir.display());
 
     let mut files = Vec::new();
-    collect_yaml(&recipes_dir, &mut files);
+    collect_yaml(&recipes_dir, &mut files).expect("read bundled provider recipes");
     // Deterministic load order: sorted relative path.
     let mut rel: Vec<(String, PathBuf)> = files
         .into_iter()

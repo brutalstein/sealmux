@@ -1,0 +1,196 @@
+schema_version: 2
+providers:
+  - id: e2b
+    display_name: "E2B"
+    category: ai_tooling
+    kind: api_key
+    default_handle: e2b_personal
+    docs_url: "https://docs.e2b.dev/api-reference"
+    allowed_domains: ["api.e2b.app"]
+    env_var_names: ["E2B_API_KEY"]
+    keywords: ["e2b", "sandbox", "code interpreter", "agents"]
+    inject:
+      - "header:X-API-Key"
+    support: partial
+    limitations:
+      - "Only the platform API host is covered; in-sandbox (envd) endpoints use a separate host and are not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.e2b.dev/api-reference"
+        - "https://docs.e2b.dev/docs/api-key"
+      reviewed: "2026-12-18"
+    notes: "Platform API key goes in the X-API-Key header."
+
+  - id: mem0
+    display_name: "Mem0"
+    category: ai_tooling
+    kind: api_key
+    default_handle: mem0_personal
+    docs_url: "https://docs.mem0.ai/api-reference/memory/add-memories"
+    allowed_domains: ["api.mem0.ai"]
+    keywords: ["mem0", "memory", "agents", "llm"]
+    inject:
+      - "header:Authorization: Token {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.mem0.ai/api-reference/memory/add-memories"
+        - "https://docs.mem0.ai/api-reference"
+      reviewed: "2026-12-18"
+    notes: "Auth prefix is the literal word Token, not Bearer."
+
+  - id: vapi
+    display_name: "Vapi"
+    category: ai_tooling
+    kind: api_key
+    default_handle: vapi_personal
+    docs_url: "https://docs.vapi.ai/api-reference/calls/list"
+    allowed_domains: ["api.vapi.ai"]
+    keywords: ["vapi", "voice", "assistant", "calls"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.vapi.ai/api-reference/calls/list"
+      reviewed: "2026-12-18"
+    notes: "Use the private API key server-side; never the public key."
+
+  - id: zep
+    display_name: "Zep"
+    category: ai_tooling
+    kind: api_key
+    default_handle: zep_personal
+    docs_url: "https://help.getzep.com/sdk-reference/thread/create"
+    allowed_domains: ["api.getzep.com"]
+    keywords: ["zep", "memory", "knowledge graph", "agents"]
+    inject:
+      - "header:Authorization: Api-Key {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://help.getzep.com/sdk-reference/thread/create"
+      reviewed: "2026-12-18"
+    notes: "Project API key with the Api-Key prefix."
+
+  - id: retell_ai
+    display_name: "Retell AI"
+    category: ai_tooling
+    kind: api_key
+    default_handle: retell_ai_personal
+    docs_url: "https://docs.retellai.com/api-references/list-calls"
+    allowed_domains: ["api.retellai.com"]
+    keywords: ["retell", "voice agent", "calls"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.retellai.com/api-references/list-calls"
+      reviewed: "2026-12-18"
+
+  - id: letta
+    display_name: "Letta"
+    category: ai_tooling
+    kind: api_key
+    default_handle: letta_personal
+    docs_url: "https://docs.letta.com/api-reference/overview"
+    allowed_domains: ["api.letta.com"]
+    keywords: ["letta", "memgpt", "stateful agents", "memory"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Covers Letta Cloud only; self-hosted servers are not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.letta.com/api-reference/overview"
+      reviewed: "2026-12-18"
+
+  - id: agentops
+    display_name: "AgentOps"
+    category: ai_tooling
+    kind: api_key
+    default_handle: agentops_personal
+    docs_url: "https://docs.agentops.ai/v2/usage/public-api"
+    allowed_domains: ["api.agentops.ai"]
+    keywords: ["agentops", "agents", "observability"]
+    inject: []
+    support: unsupported
+    limitations:
+      - "The API key must first be exchanged for a 30-day bearer token via POST /public/v1/auth/access_token; token exchange is not supported."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.agentops.ai/v2/usage/public-api"
+      reviewed: "2026-12-18"
+
+  - id: black_forest_labs
+    display_name: "Black Forest Labs"
+    category: ai
+    kind: api_key
+    default_handle: black_forest_labs_personal
+    docs_url: "https://docs.bfl.ai/quick_start/generating_images"
+    allowed_domains: ["api.bfl.ai", "api.eu.bfl.ai", "api.us.bfl.ai"]
+    env_var_names: ["BFL_API_KEY"]
+    aliases: ["bfl", "flux"]
+    keywords: ["flux", "image generation", "black forest labs"]
+    inject:
+      - "header:x-key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.bfl.ai/quick_start/generating_images"
+      reviewed: "2026-12-18"
+    notes: "api.bfl.ai is the global host; EU and US multi-cluster hosts are also documented."
+
+  - id: recraft
+    display_name: "Recraft"
+    category: ai
+    kind: api_key
+    default_handle: recraft_personal
+    docs_url: "https://www.recraft.ai/docs/api-reference/getting-started"
+    allowed_domains: ["external.api.recraft.ai"]
+    env_var_names: ["RECRAFT_API_TOKEN"]
+    keywords: ["recraft", "image generation", "vector"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.recraft.ai/docs/api-reference/getting-started"
+      reviewed: "2026-12-18"
+
+  - id: wandb
+    display_name: "Weights & Biases (Weave)"
+    category: ai_tooling
+    kind: api_key
+    default_handle: wandb_personal
+    docs_url: "https://docs.coreweave.com/products/wandb/weave/reference/service-api"
+    allowed_domains: ["trace.wandb.ai"]
+    aliases: ["weave", "weights-and-biases"]
+    keywords: ["wandb", "weave", "tracing", "llm", "evals"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Covers Bearer authentication for the Weave Service API on trace.wandb.ai. OpenTelemetry ingestion has separate authentication, and self-managed instances use a different host."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.coreweave.com/products/wandb/weave/reference/service-api"
+      reviewed: "2026-12-18"

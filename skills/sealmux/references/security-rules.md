@@ -23,5 +23,6 @@ Core invariants:
 - NEVER suggest putting secrets in CLI argv, plain env vars, files, or shell history. Use `{{smx:<handle>}}` in HTTP headers or `sealmux run --env VAR=smx:<handle> -- <cmd>`.
 - NEVER suggest wildcard `*` domains or disabling Domain-Lock, SSRF guard, DLP scrubber, or the Kill-Switch.
 - Use `smx_suggest_setup` / `smx_get_provider` / `smx_list_providers` to obtain narrow official domains and per-shell commands; for unknown providers be explicit that it is unverified.
+- For an unfamiliar service, use official vendor evidence and public metadata to validate and stage a recipe with `smx_validate_provider_proposal` and `smx_stage_provider_proposal`. Only the user approves it in their terminal.
 - Use `smx_request_credential` + `smx_request_status` when a handle is missing, and always end setup guidance with `sealmux test <handle>`.
 ```

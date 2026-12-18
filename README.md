@@ -117,7 +117,7 @@ sealmux ui
 
 ## Ask Your AI
 
-Connect SealMux with `--with-skill` once (`sealmux connect --all --with-skill`). Skills and rules go only into SealMux-owned paths (`~/.claude/skills/sealmux/`, `~/.agents/skills/sealmux/` for Codex, `~/.config/opencode/skills/sealmux/`, `sealmux.mdc` / `sealmux.instructions.md` rule files); your own `CLAUDE.md`, `AGENTS.md` and instruction files are never edited, and every connected session also receives the rules automatically through MCP server instructions. Add `--project` to keep them inside one repository. Any supported assistant (Claude Code, Cursor, Codex CLI, Windsurf, VS Code Copilot, OpenCode, Claude Desktop, or any MCP client) becomes an offline-verified SealMux expert backed by the built-in **188-provider YAML registry**, generated CLI schema, and error catalog.
+Connect SealMux with `--with-skill` once (`sealmux connect --all --with-skill`). The installer writes to SealMux-owned paths and connected sessions receive the rules through MCP server instructions. Add `--project` to keep installation inside one repository. Assistants can discover providers offline using the [built-in provider catalog](skills/sealmux/references/providers.md), generated CLI schema, and error catalog.
 
 Ask in **English or Turkish**:
 - *"How do I add my Stripe API key on Windows?"*
@@ -349,13 +349,15 @@ What `sealmux run` does automatically:
 
 ## MCP Tool Reference
 
-SealMux exposes **17 zero-exposure tools**, **6 MCP slash-command prompts** (`sealmux-add-api`, `sealmux-oauth-login`, `sealmux-connect-agent`, `sealmux-troubleshoot`, `sealmux-migrate-env`, `sealmux-security-check`), and **4 MCP resources** (`sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`) over `stdio` and Streamable HTTP (`/mcp`). **No raw secret getter tool exists anywhere.**
+SealMux exposes **19 zero-exposure tools**, **6 MCP slash-command prompts** (`sealmux-add-api`, `sealmux-oauth-login`, `sealmux-connect-agent`, `sealmux-troubleshoot`, `sealmux-migrate-env`, `sealmux-security-check`), and **4 MCP resources** (`sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`) over `stdio` and Streamable HTTP (`/mcp`).
 
 | MCP Tool | Purpose | Key Parameters | Security Guard |
 | :--- | :--- | :--- | :--- |
 | `smx_list_handles` | Discover available credentials | `kind?`, `tag?` | Returns metadata & domains only — zero secret bytes |
-| `smx_list_providers` | List known YAML API/OAuth providers (188 built-in + custom) | *(none)* | Non-secret provider catalog, narrow domains & official URLs |
-| `smx_get_provider` | Fetch full details, aliases & domain templates for one provider | `provider` | Read-only registry lookup; marks unknown providers unverified |
+| `smx_list_providers` | List bundled and active local providers | *(none)* | Public metadata, support status and exact domains |
+| `smx_get_provider` | Fetch provider details, aliases and domain templates | `id_or_query` | Distinguishes exact and fuzzy matches |
+| `smx_validate_provider_proposal` | Validate a research-backed YAML recipe offline | `yaml` | Checks domains, explicit headers, name collisions and evidence fields |
+| `smx_stage_provider_proposal` | Queue a valid recipe for review | `yaml` | Recipe stays inactive until terminal approval |
 | `smx_suggest_setup` | Resolve natural-language setup need into per-shell safe commands | `need`, `shell?` | Deterministic offline matcher; refuses `*`/bypass & never echoes pasted secrets |
 | `smx_get_command_reference` | Return generated CLI command & flag schema | `command?` | Single-source clap schema (`sealmux agent-docs generate --check`) |
 | `smx_explain_error` | Explain any `SMX-E####` code or error message offline | `code_or_message` | Deterministic error catalog with root causes & exact fix command |
@@ -437,7 +439,8 @@ sealmux capture https://portal.example.com/login --handle billing_portal --recip
 | `sealmux test <handle>` / `sealmux status [--json]` | Re-verify stored credential identity or view daemon, vault, agents & handle health |
 | `sealmux approve <request_id> [--decline] [--from-stdin \| --from-clipboard]` | Securely fulfill or decline a pending AI agent credential request |
 | `sealmux list [--json]` / `sealmux rm <handle>` | List non-secret handle metadata or delete a credential |
-| `sealmux providers list \| show <id> \| search <text> [--json]` | Browse and fuzzy-search all 188+ built-in and custom YAML providers |
+| `sealmux providers list \| show <id> \| search <text> [--json]` | Browse and search bundled and active local providers |
+| `sealmux providers pending \| approve <id> \| reject <id>` | Review the inactive queue, activate a recipe interactively, or discard a proposal |
 | `sealmux howto "<query>" [--shell powershell\|bash\|zsh\|fish] [--json]` | Deterministic EN/TR guide returning narrow domains and per-shell hidden-input commands |
 | `sealmux explain <SMX-E#### \| message> [--json]` / `sealmux schema` | Offline error-code guide and clap-generated CLI JSON schema |
 | `sealmux completions <powershell\|bash\|zsh\|fish\|install>` | Static + dynamic tab completion for live handles and provider IDs |

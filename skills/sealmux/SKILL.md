@@ -22,6 +22,7 @@ description: 'Use whenever a user asks how to add, store, connect, use, rotate, 
 
 1. **Inspect existing handles first**: call MCP `smx_list_handles` (or advise `sealmux status`).
 2. **Resolve provider & exact per-shell commands**: call `smx_suggest_setup { need, shell }` or `smx_get_provider { id_or_query }` (offline CLI equivalent: `sealmux howto "<question>" --shell <powershell|bash|zsh|fish> --json`).
+For an unfamiliar service, use official vendor docs to draft a YAML recipe with metadata only. Call `smx_validate_provider_proposal` and `smx_stage_provider_proposal`. Activation requires the user to review and run `sealmux providers approve <id>` in their terminal.
 3. **Request missing credentials safely**: when an agent needs a credential not yet in the vault, call `smx_request_credential` and poll `smx_request_status`. The human approves via `sealmux approve <request_id>` or `sealmux ui` without the secret ever entering chat.
 4. **Use handles only**: send `{{smx:<handle>}}` in allowed HTTP headers via `smx_http_request` / `smx_oauth_request`, or wrap CLIs with `sealmux run --env VAR=smx:<handle> -- <command>`.
 5. **Troubleshoot cleanly**: call `smx_diagnose` and `smx_explain_error { code_or_message }` (or advise `sealmux doctor --fix` / `sealmux explain SMX-E####`).

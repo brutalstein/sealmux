@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use sealmux_core::CredentialKind;
 
-use crate::providers::{DomainTemplate, ProviderRegistry, ProviderSpec, propose_handle};
+use crate::providers::{
+    DomainTemplate, ProviderRegistry, ProviderSpec, SupportLevel, propose_handle,
+};
 
 /// Target user shell for rendered CLI examples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +145,7 @@ pub fn render_mcp_server_instructions() -> String {
         "- NEVER suggest putting secrets in CLI argv, plain env vars, files, or shell history. Use `{{smx:<handle>}}` in HTTP headers or `sealmux run --env VAR=smx:<handle> -- <cmd>`.",
         "- NEVER suggest wildcard `*` domains or disabling Domain-Lock, SSRF guard, DLP scrubber, or the Kill-Switch.",
         "- Use `smx_suggest_setup` / `smx_get_provider` / `smx_list_providers` to obtain narrow official domains and per-shell commands; for unknown providers be explicit that it is unverified.",
+        "- For an unfamiliar service, use official vendor evidence and public metadata to validate and stage a recipe with `smx_validate_provider_proposal` and `smx_stage_provider_proposal`. Only the user approves it in their terminal.",
         "- Use `smx_request_credential` + `smx_request_status` when a handle is missing, and always end setup guidance with `sealmux test <handle>`.",
     ]
     .join("\n")
@@ -923,6 +926,35 @@ fn build_provider_response(
     let narrow_domains = spec.allowed_domains.clone();
     let domain_templates = spec.domain_templates.clone();
 
+    if spec.support == SupportLevel::Unsupported {
+        return HowtoResponse {
+            schema_version: "1",
+            kind: "unsupported_provider",
+            confidence,
+            verified: false,
+            language: lang,
+            shell,
+            provider_id: Some(spec.id.clone()),
+            display_name: Some(spec.display_name.clone()),
+            credential_kind: None,
+            create_key_url: create_url,
+            recommended_handle: None,
+            allowed_domains: narrow_domains,
+            domain_templates,
+            steps: vec![if tr {
+                "Bu sağlayıcının kimlik doğrulaması SealMux tarafından desteklenmiyor.".to_string()
+            } else {
+                "SealMux cannot broker the authentication required by this provider.".to_string()
+            }],
+            commands: Vec::new(),
+            verify_command: None,
+            usage_example: None,
+            warnings: spec.limitations.clone(),
+            closest_options: Vec::new(),
+            starter_provider_yaml: None,
+        };
+    }
+
     let is_oauth_flow =
         spec.kind == CredentialKind::Oauth2 || (wants_oauth && spec.oauth_preset.is_some());
 
@@ -1014,20 +1046,7 @@ fn build_provider_response(
         };
     }
 
-    let first_domain_hint = domain_templates
-        .first()
-        .map(|t| t.example.clone())
-        .or_else(|| narrow_domains.first().cloned())
-        .unwrap_or_else(|| "<official-api-host>".to_string());
-
-    let primary_add_cmd = if domain_templates.is_empty() {
-        format!("sealmux add {} --handle {handle}", spec.id)
-    } else {
-        format!(
-            "sealmux add {} --handle {handle} --domain {first_domain_hint}",
-            spec.id
-        )
-    };
+    let primary_add_cmd = format!("sealmux add {} --handle {handle}", spec.id);
     let clipboard_add_cmd = format!("sealmux add {} --handle {handle} --from-clipboard", spec.id);
     let run_example = format_run_example(&spec.primary_env_var(), &handle);
 
@@ -1082,10 +1101,24 @@ fn build_provider_response(
         steps.push(format!("Verify with `sealmux test {handle}`, then use `{{{{smx:{handle}}}}}` in MCP headers or `{run_example}`."));
     }
 
-    let mut warnings = Vec::new();
+    let mut warnings = spec.limitations.clone();
     if let Some(note) = &spec.notes {
         warnings.push(note.clone());
     }
+
+    let headers = spec
+        .parsed_inject_rules()
+        .iter()
+        .filter_map(|rule| {
+            let (name, value) = rule.render_header_value(&handle)?;
+            Some(format!("`{name}: {value}`"))
+        })
+        .collect::<Vec<_>>();
+    let usage_example = if headers.is_empty() {
+        format!("Script: `{run_example}`")
+    } else {
+        format!("Headers: {} | Script: `{run_example}`", headers.join(", "))
+    };
 
     HowtoResponse {
         schema_version: "1",
@@ -1132,9 +1165,7 @@ fn build_provider_response(
             },
         ],
         verify_command: Some(format!("sealmux test {handle}")),
-        usage_example: Some(format!(
-            "Header: Authorization / API header with `{{{{smx:{handle}}}}}` | Script: `{run_example}`"
-        )),
+        usage_example: Some(usage_example),
         warnings,
         closest_options: Vec::new(),
         starter_provider_yaml: None,
@@ -1512,6 +1543,17 @@ mod tests {
         let typo = resolve_howto(reg, "add supabse project key", ShellKind::Zsh, &[]);
         assert_eq!(typo.provider_id.as_deref(), Some("supabase"));
         assert!(!typo.domain_templates.is_empty());
+        assert_eq!(
+            typo.commands[0].command,
+            "sealmux add supabase --handle supabase_personal"
+        );
+
+        let basic = resolve_howto(reg, "add my Razorpay key", ShellKind::PowerShell, &[]);
+        assert!(basic.usage_example.as_deref().unwrap().contains(".basic}}"));
+
+        let telegram = resolve_howto(reg, "telegram", ShellKind::PowerShell, &[]);
+        assert_eq!(telegram.kind, "unsupported_provider");
+        assert!(telegram.commands.is_empty());
 
         let google_oauth =
             resolve_howto(reg, "google gmail access with oauth", ShellKind::Bash, &[]);

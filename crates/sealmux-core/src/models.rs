@@ -102,6 +102,9 @@ pub struct InjectionPolicy {
     /// Explicitly allowlisted URL query parameter names where this credential may be injected.
     #[serde(default)]
     pub allowed_query_params: Vec<String>,
+    /// Header allowlist saved when enrolling a credential with an explicit provider recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_headers: Option<Vec<String>>,
 }
 
 /// Encrypted secret payload stored inside `credentials.encrypted_payload`.

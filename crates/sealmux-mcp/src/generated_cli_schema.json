@@ -1322,6 +1322,28 @@
       "args": [],
       "subcommands": [
         {
+          "name": "approve",
+          "full_command": "sealmux providers approve",
+          "about": "Review and activate one pending recipe in an interactive terminal",
+          "args": [
+            {
+              "id": "id",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "id",
+              "default_value": null,
+              "help": "Pending provider ID"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux providers approve"
+          ]
+        },
+        {
           "name": "list",
           "full_command": "sealmux providers list",
           "about": "List all known built-in and `~/.sealmux/providers/` entries",
@@ -1329,6 +1351,38 @@
           "subcommands": [],
           "examples": [
             "sealmux providers list --json"
+          ]
+        },
+        {
+          "name": "pending",
+          "full_command": "sealmux providers pending",
+          "about": "List provider proposals awaiting review",
+          "args": [],
+          "subcommands": [],
+          "examples": [
+            "sealmux providers pending"
+          ]
+        },
+        {
+          "name": "reject",
+          "full_command": "sealmux providers reject",
+          "about": "Discard a pending provider proposal",
+          "args": [
+            {
+              "id": "id",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "id",
+              "default_value": null,
+              "help": "Pending provider ID"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux providers reject"
           ]
         },
         {

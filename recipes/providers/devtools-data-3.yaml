@@ -1,0 +1,138 @@
+schema_version: 2
+providers:
+  - id: svix
+    display_name: "Svix"
+    category: code
+    kind: api_key
+    default_handle: svix_personal
+    docs_url: "https://docs.svix.com/quickstart"
+    allowed_domains: ["api.us.svix.com"]
+    keywords: ["webhooks", "webhook sending", "event delivery"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Only the US region host shown in the official quickstart is allowed; other regional Svix hosts were not confirmed."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.svix.com/quickstart"
+      reviewed: "2026-12-18"
+    notes: "Auth token comes from the API Access page of the Svix dashboard."
+
+  - id: upstash
+    display_name: "Upstash Developer API"
+    category: cloud
+    kind: login_password
+    default_handle: upstash_personal
+    docs_url: "https://upstash.com/docs/devops/developer-api/authentication"
+    allowed_domains: ["api.upstash.com"]
+    keywords: ["redis", "kafka", "serverless", "developer api", "management"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "Upstash account email"
+      password_label: "Developer API key"
+    support: full
+    limitations:
+      - "Covers the management Developer API only; per-database Redis REST URLs and tokens use other hosts."
+    verification:
+      status: documented
+      sources:
+        - "https://upstash.com/docs/devops/developer-api/authentication"
+      reviewed: "2026-12-18"
+    notes: "Basic auth with account email as username and API key as password."
+
+  - id: dynatrace
+    display_name: "Dynatrace"
+    category: observability
+    kind: api_key
+    default_handle: dynatrace_personal
+    docs_url: "https://docs.dynatrace.com/docs/discover-dynatrace/references/dynatrace-api/basics/dynatrace-api-authentication"
+    allowed_domains: []
+    domain_templates:
+      - template: "<environment_id>.live.dynatrace.com"
+        variable: environment_id
+        prompt: "Your Dynatrace environment ID (the part before .live.dynatrace.com)?"
+        example: "abc12345.live.dynatrace.com"
+    keywords: ["apm", "monitoring", "logs", "metrics"]
+    inject:
+      - "header:Authorization: Api-Token {secret}"
+    support: partial
+    limitations:
+      - "Only SaaS hosts of the form <environment_id>.live.dynatrace.com shown in the docs are covered; Managed, sprint and other host forms are not."
+      - "Classic access tokens use the Api-Token scheme; platform tokens use Bearer and are not configured here."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.dynatrace.com/docs/discover-dynatrace/references/dynatrace-api/basics/dynatrace-api-authentication"
+      reviewed: "2026-12-18"
+    notes: "The docs recommend the header over the api-token query parameter."
+
+  - id: codemagic
+    display_name: "Codemagic"
+    category: code
+    kind: api_key
+    default_handle: codemagic_personal
+    docs_url: "https://docs.codemagic.io/rest-api/codemagic-rest-api/"
+    allowed_domains: ["codemagic.io"]
+    keywords: ["ci", "mobile", "flutter", "builds"]
+    inject:
+      - "header:x-auth-token"
+    verification:
+      status: documented
+      sources:
+        - "https://docs.codemagic.io/rest-api/codemagic-rest-api/"
+        - "https://docs.codemagic.io/knowledge-white-label/white-label-scripts/"
+      reviewed: "2026-12-18"
+    notes: "Token is sent in the x-auth-token header."
+
+  - id: semaphore_ci
+    display_name: "Semaphore CI"
+    category: code
+    kind: api_key
+    default_handle: semaphore_ci_personal
+    docs_url: "https://docs.semaphore.io/reference/api"
+    allowed_domains: []
+    domain_templates:
+      - template: "<organization>.semaphoreci.com"
+        variable: organization
+        prompt: "Your Semaphore organization subdomain (the part before .semaphoreci.com)?"
+        example: "acme.semaphoreci.com"
+    keywords: ["ci", "cd", "pipelines", "builds"]
+    inject:
+      - "header:Authorization: Token {secret}"
+    support: partial
+    limitations:
+      - "Docs require the non-secret header `User-Agent: SemaphoreCI v2.0 Client` on requests."
+      - "Organization creation uses a separate me.semaphoreci.com host that is not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.semaphore.io/reference/api"
+      reviewed: "2026-12-18"
+    notes: "API root is https://<organization>.semaphoreci.com/api/v1alpha."
+
+  - id: pusher
+    display_name: "Pusher Channels"
+    category: comms
+    kind: api_key
+    default_handle: pusher_personal
+    docs_url: "https://pusher.com/docs/channels/library_auth_reference/rest-api/"
+    allowed_domains: []
+    domain_templates:
+      - template: "api-<cluster>.pusher.com"
+        variable: cluster
+        prompt: "Your Pusher app cluster (for example mt1)?"
+        example: "api-mt1.pusher.com"
+    keywords: ["realtime", "websockets", "channels", "pubsub"]
+    inject: []
+    support: unsupported
+    limitations:
+      - "Every request needs an HMAC SHA256 auth_signature computed per request plus auth_timestamp and body_md5; request signing is not supported."
+    verification:
+      status: documented
+      sources:
+        - "https://pusher.com/docs/channels/library_auth_reference/rest-api/"
+      reviewed: "2026-12-18"
+    notes: "Use a Pusher SDK on the server side; SealMux cannot inject signed requests."

@@ -805,6 +805,8 @@ async fn redteam_mcp_tool_surface_contains_zero_secret_getters_or_leaks() -> any
         "smx_list_providers",
         "smx_get_provider",
         "smx_suggest_setup",
+        "smx_validate_provider_proposal",
+        "smx_stage_provider_proposal",
         "smx_get_command_reference",
         "smx_explain_error",
         "smx_diagnose",
@@ -2350,6 +2352,7 @@ async fn redteam_mail_send_blocks_raw_encoded_secrets_and_placeholders() -> anyh
         Some(Arc::clone(&mail)),
     ));
     let ctx = Arc::new(sealmux_mcp::McpAppContext {
+        providers_dir: tmp.path().join("providers"),
         vault: Arc::clone(&vault),
         dlp,
         kill_switch: sealmux_policy::KillSwitch::new(false),

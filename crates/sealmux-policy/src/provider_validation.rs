@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::{normalize_host, validate_domain_pattern};
 use crate::providers::{
     DomainTemplate, InjectRule, ProviderSpec, SupportLevel, VerificationStatus,
-    template_secret_field,
+    normalize_lookup_token, template_secret_field,
 };
 
 /// Allowed `category:` values.
@@ -386,13 +386,17 @@ pub fn validate_provider_spec(spec: &ProviderSpec, origin: RecipeOrigin) -> Vec<
         ("allowed_domains", &spec.allowed_domains),
         ("env_var_names", &spec.env_var_names),
         ("limitations", &spec.limitations),
+        (
+            "verification.uncertainties",
+            &spec.verification.uncertainties,
+        ),
         ("inject", &spec.inject),
     ] {
         if list.len() > MAX_LIST_ITEMS {
             f.error(field, format!("at most {MAX_LIST_ITEMS} entries allowed"));
         }
         for item in list {
-            let max = if field == "limitations" {
+            let max = if matches!(field, "limitations" | "verification.uncertainties") {
                 MAX_LONG_TEXT
             } else {
                 MAX_SHORT_TEXT
@@ -673,20 +677,35 @@ pub fn validate_provider_spec(spec: &ProviderSpec, origin: RecipeOrigin) -> Vec<
 
     // Verify endpoint: https, inside the recipe's own exact hosts, read-only method.
     if let Some(verify) = &spec.verify {
+        if origin == RecipeOrigin::Proposal
+            && (!matches!(verify.method.as_str(), "GET" | "HEAD") || verify.body.is_some())
+        {
+            f.error(
+                "verify.method",
+                "proposal verification must be GET or HEAD without a body",
+            );
+        }
         if !matches!(
             verify.method.to_ascii_uppercase().as_str(),
             "GET" | "HEAD" | "POST"
         ) {
             f.error("verify.method", "verify method must be GET, HEAD or POST");
         }
-        if let Some(url) = check_url(&mut f, "verify.url", &verify.url, !strict)
-            && let Some(host) = url.host_str()
-            && !host_allowed(spec, host)
-        {
-            f.error(
-                "verify.url",
-                format!("verify host `{host}` is not in allowed_domains"),
-            );
+        if let Some(url) = check_url(&mut f, "verify.url", &verify.url, !strict) {
+            if let Some(host) = url.host_str()
+                && !host_allowed(spec, host)
+            {
+                f.error(
+                    "verify.url",
+                    format!("verify host `{host}` is not in allowed_domains"),
+                );
+            }
+            if strict && url.port().is_some() {
+                f.error(
+                    "verify.url",
+                    "verification requires the standard HTTPS port",
+                );
+            }
         }
         for (name, value) in &verify.headers {
             if !is_header_token(name) || has_control_chars(value) {
@@ -766,9 +785,9 @@ pub fn validate_registry_collisions<'a>(
         }
     }
     for spec in &specs {
-        for alias in &spec.aliases {
-            let key = alias.trim().to_ascii_lowercase();
-            if key == spec.id {
+        for alias in std::iter::once(&spec.display_name).chain(&spec.aliases) {
+            let key = normalize_lookup_token(alias);
+            if key.is_empty() || key == spec.id {
                 continue;
             }
             match names.get(&key) {
@@ -785,19 +804,23 @@ pub fn validate_registry_collisions<'a>(
             }
         }
         for env in &spec.env_var_names {
-            let key = env.trim().to_string();
-            match envs.get(&key) {
-                Some(owner) if owner != &spec.id => out.push(RecipeIssue {
+            let key = env.trim().to_ascii_uppercase();
+            if let Some((other, owner)) = envs.iter().find(|(other, owner)| {
+                *owner != &spec.id
+                    && (key == **other
+                        || (key.ends_with('_') && other.starts_with(&key))
+                        || (other.ends_with('_') && key.starts_with(other.as_str())))
+            }) {
+                out.push(RecipeIssue {
                     provider: spec.id.clone(),
                     severity: Severity::Warning,
                     field: "env_var_names".to_string(),
-                    message: format!("env var `{env}` is also claimed by provider `{owner}`"),
-                }),
-                Some(_) => {}
-                None => {
-                    envs.insert(key, spec.id.clone());
-                }
+                    message: format!(
+                        "env var mapping `{env}` overlaps `{other}` from provider `{owner}`"
+                    ),
+                });
             }
+            envs.entry(key).or_insert_with(|| spec.id.clone());
         }
     }
     out
@@ -820,6 +843,12 @@ mod tests {
             rendered.len(),
             rendered.join("\n")
         );
-        assert!(registry.list().count() > 0);
+        assert!(
+            registry
+                .list()
+                .filter(|recipe| recipe.support != super::SupportLevel::Unsupported)
+                .count()
+                >= 350
+        );
     }
 }

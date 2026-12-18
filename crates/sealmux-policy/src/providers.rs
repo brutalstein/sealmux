@@ -2,6 +2,7 @@
 //! injection rules, verification endpoints, and OAuth setup metadata.
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -330,6 +331,12 @@ pub struct VerificationInfo {
     /// Date of the last documentation review (`YYYY-MM-DD`).
     #[serde(default)]
     pub reviewed: Option<String>,
+    /// Optional confidence stated by the recipe author. It is never used as validation evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    /// Facts the recipe author could not confirm.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncertainties: Vec<String>,
 }
 
 /// HTTP Basic (RFC 7617) prompts for `kind: login_password` recipes using `{secret.basic}`.
@@ -433,6 +440,22 @@ fn default_provider_category() -> String {
 }
 
 impl ProviderSpec {
+    /// Header names to pin on a newly enrolled credential.
+    pub fn enrollment_headers(&self) -> Option<Vec<String>> {
+        if self.support != SupportLevel::Unsupported && self.inject.is_empty() {
+            return None;
+        }
+        Some(
+            self.parsed_inject_rules()
+                .into_iter()
+                .filter_map(|rule| match rule {
+                    InjectRule::Header { name, .. } => Some(name),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
     /// Parse `inject:` rules into strongly-typed `InjectRule` values.
     /// If `inject` is empty, defaults to `Authorization: Bearer {secret}`.
     /// `support: unsupported` recipes never yield rules (fail closed).
@@ -547,6 +570,7 @@ include!(concat!(env!("OUT_DIR"), "/builtin_providers.rs"));
 pub struct ProviderRegistry {
     providers: Vec<CompiledProvider>,
     index_by_id: BTreeMap<String, usize>,
+    index_by_name: BTreeMap<String, usize>,
 }
 
 impl ProviderRegistry {
@@ -612,17 +636,18 @@ impl ProviderRegistry {
 
             let mut user_ids: HashSet<String> = HashSet::new();
             for path in yaml_paths {
-                let content = match std::fs::read_to_string(&path) {
-                    Ok(content) => content,
-                    Err(err) => {
-                        warnings.push(ProviderLoadWarning {
-                            file: path,
-                            line: None,
-                            message: format!("failed to read provider YAML: {err}"),
-                        });
-                        continue;
-                    }
-                };
+                let mut content = String::new();
+                if let Err(err) = std::fs::File::open(&path).and_then(|file| {
+                    file.take(MAX_RECIPE_FILE_BYTES as u64 + 1)
+                        .read_to_string(&mut content)
+                }) {
+                    warnings.push(ProviderLoadWarning {
+                        file: path,
+                        line: None,
+                        message: format!("failed to read provider YAML: {err}"),
+                    });
+                    continue;
+                }
                 for spec in parse_recipe_file(&path, &content, &mut warnings) {
                     if !user_ids.insert(spec.id.clone()) {
                         warnings.push(ProviderLoadWarning {
@@ -670,6 +695,7 @@ impl ProviderRegistry {
 
         let mut providers = Vec::with_capacity(ordered_ids.len());
         let mut index_by_id = BTreeMap::new();
+        let mut index_by_name = BTreeMap::new();
 
         for id in ordered_ids {
             let Some(spec) = specs_by_id.remove(&id) else {
@@ -678,6 +704,15 @@ impl ProviderRegistry {
             let patterns = compile_patterns(&spec, &mut warnings);
             let idx = providers.len();
             index_by_id.insert(spec.id.to_ascii_lowercase(), idx);
+            for name in [&spec.id, &spec.display_name]
+                .into_iter()
+                .chain(&spec.aliases)
+            {
+                let key = normalize_lookup_token(name);
+                if !key.is_empty() {
+                    index_by_name.entry(key).or_insert(idx);
+                }
+            }
             providers.push(CompiledProvider { spec, patterns });
         }
 
@@ -685,6 +720,7 @@ impl ProviderRegistry {
             Self {
                 providers,
                 index_by_id,
+                index_by_name,
             },
             warnings,
         )
@@ -810,24 +846,9 @@ impl ProviderRegistry {
         if let Some(exact) = self.get(query) {
             return Some(exact);
         }
-        let norm = normalize_lookup_token(query);
-        if norm.is_empty() {
-            return None;
-        }
-        self.providers.iter().find_map(|entry| {
-            let spec = &entry.spec;
-            if normalize_lookup_token(&spec.id) == norm
-                || normalize_lookup_token(&spec.display_name) == norm
-                || spec
-                    .aliases
-                    .iter()
-                    .any(|a| normalize_lookup_token(a) == norm)
-            {
-                Some(spec)
-            } else {
-                None
-            }
-        })
+        self.index_by_name
+            .get(&normalize_lookup_token(query))
+            .map(|&idx| &self.providers[idx].spec)
     }
 
     /// Score matching providers with numeric relevance weights (used by `howto` and `search`).
@@ -954,7 +975,7 @@ fn fold_turkish_lower(raw: &str) -> String {
         .collect()
 }
 
-fn normalize_lookup_token(raw: &str) -> String {
+pub(crate) fn normalize_lookup_token(raw: &str) -> String {
     fold_turkish_lower(raw)
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')

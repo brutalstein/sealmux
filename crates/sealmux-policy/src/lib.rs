@@ -29,8 +29,8 @@ pub use placeholder::{
     substitute_placeholders, validate_placeholder_location,
 };
 pub use proposals::{
-    MAX_PROPOSAL_BYTES, ProposalReport, approve_pending, list_pending, reject_pending,
-    stage_proposal, validate_proposal,
+    MAX_PROPOSAL_BYTES, ProposalReport, approve_pending, list_pending, read_pending,
+    reject_pending, stage_proposal, validate_proposal,
 };
 pub use provider_validation::{
     PROVIDER_CATEGORIES, RecipeIssue, RecipeOrigin, Severity, validate_provider_spec,

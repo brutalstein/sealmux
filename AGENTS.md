@@ -16,6 +16,7 @@ When helping a user configure, add, rotate, debug, or use credentials in this pr
 ## Preferred MCP Tools & Prompts
 
 - Discovery: `smx_list_handles`, `smx_list_providers`, `smx_get_provider`, `smx_suggest_setup`
+- Provider proposals: `smx_validate_provider_proposal`, `smx_stage_provider_proposal`; only the user runs `sealmux providers approve <id>` in their terminal. Proposals contain public API metadata only.
 - Schema & Errors: `smx_get_command_reference`, `smx_explain_error`, `smx_diagnose`
 - Missing Credential Request: `smx_request_credential` -> human runs `sealmux approve <request_id>` -> poll `smx_request_status`
 - MCP Resources: `sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`

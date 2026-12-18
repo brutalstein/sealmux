@@ -209,11 +209,11 @@ cases:
     category: providers_collab
     query: "how do I add my Telegram bot token"
     shell: bash
-    expected_kind: provider_setup
+    expected_kind: unsupported_provider
     expected_provider: telegram
+    expected_verified: false
     expected_domains: ["api.telegram.org"]
-    expected_command_contains: ["sealmux add telegram"]
-    forbidden_substrings: ["--secret", "--domains *"]
+    forbidden_substrings: ["--secret", "--domains *", "sealmux add telegram"]
 
   - id: notion_en
     category: providers_collab
@@ -341,11 +341,11 @@ cases:
     category: providers_cloud
     query: "add AWS access key"
     shell: bash
-    expected_kind: provider_setup
+    expected_kind: unsupported_provider
     expected_provider: aws
+    expected_verified: false
     expected_has_templates: true
-    expected_command_contains: ["sealmux add aws"]
-    forbidden_substrings: ["--secret", "--domains *"]
+    forbidden_substrings: ["--secret", "--domains *", "sealmux add aws"]
 
   - id: cloudflare_en
     category: providers_cloud

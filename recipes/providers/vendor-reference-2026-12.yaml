@@ -1,0 +1,271 @@
+schema_version: 2
+providers:
+  - id: beehiiv
+    display_name: beehiiv
+    category: marketing
+    kind: api_key
+    docs_url: https://developers.beehiiv.com/welcome/create-an-api-key
+    allowed_domains:
+      - api.beehiiv.com
+    keywords:
+      - newsletter
+      - email
+    inject:
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://developers.beehiiv.com/welcome/create-an-api-key
+        - https://developers.beehiiv.com/api-reference/posts/index
+      reviewed: '2026-12-18'
+
+  - id: ipregistry
+    display_name: Ipregistry
+    category: data
+    kind: api_key
+    docs_url: https://ipregistry.co/docs/authentication
+    allowed_domains:
+      - api.ipregistry.co
+    keywords:
+      - ip
+      - geolocation
+    inject:
+      - 'header:Authorization: ApiKey {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://ipregistry.co/docs/authentication
+      reviewed: '2026-12-18'
+
+  - id: readme
+    display_name: ReadMe API v2
+    category: code
+    kind: api_key
+    docs_url: https://docs.readme.com/main/reference/intro/authentication
+    allowed_domains:
+      - api.readme.com
+    keywords:
+      - readme
+      - documentation
+      - developer-portal
+    inject:
+      - 'header:Authorization: Bearer {secret}'
+    support: partial
+    limitations:
+      - Covers ReadMe API v2 with its Bearer token.
+    verification:
+      status: documented
+      sources:
+        - https://docs.readme.com/main/reference/intro/authentication
+      reviewed: '2026-12-18'
+
+  - id: instatus
+    display_name: Instatus
+    category: observability
+    kind: api_key
+    docs_url: https://instatus.com/help/api
+    allowed_domains:
+      - api.instatus.com
+    keywords:
+      - statuspage
+      - monitoring
+      - incidents
+    inject:
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://instatus.com/help/api
+      reviewed: '2026-12-18'
+
+  - id: localazy
+    display_name: Localazy
+    category: productivity
+    kind: api_key
+    docs_url: https://localazy.com/docs/api/authentication
+    allowed_domains:
+      - api.localazy.com
+    keywords:
+      - translation
+      - localization
+    inject:
+      - 'header:Authorization: Bearer {secret}'
+    create_key_url: https://localazy.com/developer/tokens
+    verification:
+      status: documented
+      sources:
+        - https://localazy.com/docs/api/authentication
+        - https://localazy.com/docs/api/introduction
+      reviewed: '2026-12-18'
+
+  - id: lokalise
+    display_name: Lokalise
+    category: productivity
+    kind: api_key
+    docs_url: https://developers.lokalise.com/reference/api-authentication
+    allowed_domains:
+      - api.lokalise.com
+    keywords:
+      - translation
+      - localization
+    inject:
+      - header:X-Api-Token
+    verification:
+      status: documented
+      sources:
+        - https://developers.lokalise.com/reference/api-authentication
+        - https://developers.lokalise.com/reference/lokalise-rest-api
+      reviewed: '2026-12-18'
+
+  - id: slite
+    display_name: Slite
+    category: productivity
+    kind: api_key
+    docs_url: https://developers.slite.com/docs/getting-started
+    allowed_domains:
+      - api.slite.com
+    keywords:
+      - notes
+      - knowledge
+      - collaboration
+    inject:
+      - header:x-slite-api-key
+    verification:
+      status: documented
+      sources:
+        - https://developers.slite.com/docs/getting-started
+      reviewed: '2026-12-18'
+
+  - id: honeybadger
+    display_name: Honeybadger Data API
+    category: observability
+    kind: api_key
+    docs_url: https://docs.honeybadger.io/api/getting-started/
+    allowed_domains:
+      - app.honeybadger.io
+    keywords:
+      - errors
+      - monitoring
+      - telemetry
+    inject:
+      - 'header:Authorization: Basic {secret.basic_user}'
+    support: partial
+    limitations:
+      - Uses a personal authentication token as the Basic username with an empty password. Error reporting uses separate
+        project keys.
+    verification:
+      status: documented
+      sources:
+        - https://docs.honeybadger.io/api/getting-started/
+      reviewed: '2026-12-18'
+
+  - id: transifex
+    display_name: Transifex
+    category: productivity
+    kind: api_key
+    docs_url: https://developers.transifex.com/reference/api-authentication
+    allowed_domains:
+      - rest.api.transifex.com
+    keywords:
+      - translation
+      - localization
+    inject:
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://developers.transifex.com/reference/api-authentication
+        - https://developers.transifex.com/reference/api-python-sdk
+      reviewed: '2026-12-18'
+
+  - id: helpcrunch
+    display_name: HelpCrunch
+    category: crm
+    kind: api_key
+    docs_url: https://docs.helpcrunch.com/en/rest-api-v1/api-setup-v1
+    allowed_domains:
+      - api.helpcrunch.com
+    keywords:
+      - customer
+      - support
+      - messaging
+    inject:
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.helpcrunch.com/en/rest-api-v1/api-setup-v1
+      reviewed: '2026-12-18'
+
+  - id: nango
+    display_name: Nango Cloud
+    category: cloud
+    kind: api_key
+    docs_url: https://nango.dev/docs/reference/backend/http-api/connections/list
+    allowed_domains:
+      - api.nango.dev
+    keywords:
+      - integrations
+      - synchronization
+    inject:
+      - 'header:Authorization: Bearer {secret}'
+    support: partial
+    limitations:
+      - Covers the Nango Cloud backend API with an environment secret key. Self-hosted API domains are configured
+        separately.
+    verify:
+      url: https://api.nango.dev/connections
+    verification:
+      status: documented
+      sources:
+        - https://nango.dev/docs/reference/backend/http-api/connections/list
+      reviewed: '2026-12-18'
+
+  - id: clicksend
+    display_name: ClickSend
+    category: comms
+    kind: login_password
+    docs_url: https://developers.clicksend.com/docs/
+    allowed_domains:
+      - rest.clicksend.com
+    keywords:
+      - sms
+      - messaging
+      - mail
+    inject:
+      - 'header:Authorization: Basic {secret.basic}'
+    basic_auth:
+      username_label: ClickSend username
+      password_label: ClickSend API key
+    verification:
+      status: documented
+      sources:
+        - https://developers.clicksend.com/docs/
+      reviewed: '2026-12-18'
+
+  - id: octopus_deploy
+    display_name: Octopus Deploy Cloud
+    category: code
+    kind: api_key
+    docs_url: https://octopus.com/docs/api
+    allowed_domains: []
+    keywords:
+      - deploy
+      - release
+      - cd
+    inject:
+      - header:X-Octopus-ApiKey
+    domain_templates:
+      - template: <instance>.octopus.app
+        variable: instance
+        prompt: What is your Octopus Cloud instance subdomain?
+        example: acme.octopus.app
+    support: partial
+    limitations:
+      - Covers Octopus Cloud instances. Self-managed server domains are configured separately.
+    verification:
+      status: documented
+      sources:
+        - https://octopus.com/docs/api
+        - https://octopus.com/docs/octopus-cloud/getting-started-with-cloud
+      reviewed: '2026-12-18'

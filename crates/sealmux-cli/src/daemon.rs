@@ -192,6 +192,7 @@ impl DaemonAppState {
             McpAppContext::build_direct_http_client(Vec::new(), policy.allow_loopback_for_tests)?;
 
         let mcp = Arc::new(McpAppContext {
+            providers_dir: crate::wizard::provider_dir(&vault_dir),
             vault: Arc::clone(&vault),
             dlp,
             kill_switch,
@@ -910,6 +911,11 @@ async fn api_create_credential(
     let payload = CredentialPayload::from_kind_and_json(req.kind, req.secret)
         .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()))?;
 
+    let allowed_headers = req.provider_id.as_deref().and_then(|id| {
+        crate::wizard::load_provider_registry(&state.vault_dir)
+            .get(id)
+            .and_then(sealmux_policy::ProviderSpec::enrollment_headers)
+    });
     let meta = state
         .mcp
         .vault
@@ -923,6 +929,7 @@ async fn api_create_credential(
                 approval_tier: req.approval_tier,
                 allow_body_injection: req.allow_body_injection,
                 allowed_query_params: Vec::new(),
+                allowed_headers,
             },
             tags: req.tags,
             provider_id: req.provider_id,
@@ -1295,6 +1302,9 @@ async fn api_approve_request(
             allowed_domains: normalized_domains,
             injection_policy: InjectionPolicy {
                 allow_body_injection: req_body.allow_body_injection,
+                allowed_headers: reg
+                    .get(&pending.provider)
+                    .and_then(sealmux_policy::ProviderSpec::enrollment_headers),
                 ..Default::default()
             },
             tags: vec![format!("agent_request:{}", pending.agent_name)],

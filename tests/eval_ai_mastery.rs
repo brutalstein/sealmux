@@ -234,6 +234,7 @@ async fn deterministic_ai_mastery_eval_suite_passes_howto_and_mcp_suggest_setup(
         Some(Arc::clone(&mail)),
     ));
     let ctx = Arc::new(McpAppContext {
+        providers_dir: tmp.path().join("providers"),
         vault: Arc::clone(&vault),
         dlp,
         kill_switch,
