@@ -329,4 +329,3 @@ providers:
     keywords: ["npm","packages","registry"]
     inject:
       - "header:Authorization: Bearer {secret}"
-

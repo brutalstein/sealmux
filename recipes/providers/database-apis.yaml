@@ -175,4 +175,3 @@ providers:
     keywords: ["baserow","database","spreadsheet"]
     inject:
       - "header:Authorization: Token {secret}"
-

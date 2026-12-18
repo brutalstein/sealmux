@@ -108,4 +108,3 @@ providers:
     keywords: ["removebg","image","background"]
     inject:
       - "header:X-Api-Key: {secret}"
-

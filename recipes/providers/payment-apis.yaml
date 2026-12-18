@@ -148,4 +148,3 @@ providers:
     inject:
       - "header:Authorization: Bearer {secret}"
     notes: "Production token; supply GoCardless-Version as documented."
-

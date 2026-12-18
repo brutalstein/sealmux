@@ -232,4 +232,3 @@ providers:
     keywords: ["fathom","analytics","stats"]
     inject:
       - "header:Authorization: Bearer {secret}"
-

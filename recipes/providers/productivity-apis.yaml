@@ -354,4 +354,3 @@ providers:
     inject:
       - "header:Authorization: Bearer {secret}"
     notes: "App-only bearer token, not OAuth user login; endpoint capabilities depend on access tier."
-
