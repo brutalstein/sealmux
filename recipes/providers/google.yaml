@@ -1,6 +1,12 @@
 id: google
 display_name: Google / Gemini
-aliases: [gemini, google-gemini, google_gemini, google-ai, gemni, gemini-api]
+aliases:
+  - gemini
+  - google-gemini
+  - google_gemini
+  - google-ai
+  - gemni
+  - gemini-api
 category: ai
 kind: api_key
 default_handle: google_personal
@@ -8,7 +14,7 @@ create_key_url: https://aistudio.google.com/apikey
 docs_url: https://aistudio.google.com/apikey
 oauth_preset: google
 allowed_domains:
-  - "*.googleapis.com"
+  - generativelanguage.googleapis.com
 env_var_names:
   - GEMINI_
   - GOOGLE_API_KEY
@@ -21,36 +27,48 @@ keywords:
   - drive
   - vertex
 key_patterns:
-  - regex: "^AIza[0-9A-Za-z_-]{30,}$"
+  - regex: ^AIza[0-9A-Za-z_-]{30,}$
     confidence: high
     description: Google / Gemini API key (AIza*)
 inject:
-  - "header:x-goog-api-key: {secret}"
-  - "header:Authorization: Bearer {secret}"
-  - "query:key"
+  - 'header:x-goog-api-key: {secret}'
+  - query:key
 verify:
   method: GET
   url: https://generativelanguage.googleapis.com/v1beta/models
-  expected_status: [200]
+  expected_status:
+    - 200
   identity_fields:
     - models.0.name
 scope_presets:
   - id: gmail-read
     label: Gmail (read-only)
     description: Read email messages and threads without sending or deleting
-    scopes: [openid, email, https://www.googleapis.com/auth/gmail.readonly]
+    scopes:
+      - openid
+      - email
+      - https://www.googleapis.com/auth/gmail.readonly
   - id: calendar
     label: Google Calendar
     description: Read and manage calendar events
-    scopes: [openid, email, https://www.googleapis.com/auth/calendar.events]
+    scopes:
+      - openid
+      - email
+      - https://www.googleapis.com/auth/calendar.events
   - id: drive-read
     label: Google Drive (read-only)
     description: Read files in Google Drive
-    scopes: [openid, email, https://www.googleapis.com/auth/drive.readonly]
+    scopes:
+      - openid
+      - email
+      - https://www.googleapis.com/auth/drive.readonly
   - id: full-profile
     label: Basic Google profile
     description: Read your email address and profile name
-    scopes: [openid, email, profile]
+    scopes:
+      - openid
+      - email
+      - profile
 oauth_setup_guide:
   - Open https://console.cloud.google.com/apis/credentials and create an OAuth 2.0 Client ID.
   - Choose "Desktop app" (or "TVs and Limited Input devices" for device authorization flow).

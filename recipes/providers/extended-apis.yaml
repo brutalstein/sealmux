@@ -59,7 +59,10 @@ providers:
 
   - id: bitbucket
     display_name: Bitbucket
-    aliases: [bitbucket-cloud, bitbuket, atlassian-bitbucket]
+    aliases:
+      - bitbucket-cloud
+      - bitbuket
+      - atlassian-bitbucket
     category: code
     kind: api_key
     default_handle: bitbucket_personal
@@ -69,22 +72,28 @@ providers:
       - api.bitbucket.org
     env_var_names:
       - BITBUCKET_
-    keywords: [bitbucket, git, repo, pull request, pipeline]
-    key_patterns:
-      - regex: "^ATBB[A-Za-z0-9]{24,}$"
-        confidence: high
-        description: Bitbucket repository/workspace access token (ATBB*)
+    keywords:
+      - bitbucket
+      - git
+      - repo
+      - pull request
+      - pipeline
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
     verify:
       method: GET
       url: https://api.bitbucket.org/2.0/user
-      expected_status: [200]
-      identity_fields: [username, display_name]
+      expected_status:
+        - 200
+      identity_fields:
+        - username
+        - display_name
 
   - id: paypal
     display_name: PayPal
-    aliases: [paypal-rest, paypall]
+    aliases:
+      - paypal-rest
+      - paypall
     category: payments
     kind: api_key
     default_handle: paypal_personal
@@ -95,16 +104,25 @@ providers:
       - api-m.sandbox.paypal.com
     env_var_names:
       - PAYPAL_
-    keywords: [paypal, payment, checkout, odeme]
+    keywords:
+      - paypal
+      - payment
+      - checkout
+      - odeme
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
     notes: Restrict to `api-m.sandbox.paypal.com` for sandbox testing or `api-m.paypal.com` for live traffic.
+    support: partial
+    limitations:
+      - PayPal REST calls need a short-lived OAuth access token from /v1/oauth2/token (client id + secret); store that token, it expires.
 
   - id: mailgun
     display_name: Mailgun
-    aliases: [mail-gun, mailgn]
+    aliases:
+      - mail-gun
+      - mailgn
     category: comms
-    kind: api_key
+    kind: login_password
     default_handle: mailgun_personal
     create_key_url: https://app.mailgun.com/settings/api_security
     docs_url: https://documentation.mailgun.com/docs/mailgun/api-reference/authentication
@@ -113,40 +131,59 @@ providers:
       - api.eu.mailgun.net
     env_var_names:
       - MAILGUN_
-    keywords: [mailgun, email, smtp, e-posta]
-    key_patterns:
-      - regex: "^key-[0-9a-f]{32}$"
-        confidence: medium
-        description: Mailgun private API key (key-*)
+    keywords:
+      - mailgun
+      - email
+      - smtp
+      - e-posta
     inject:
-      - "header:Authorization: Basic {secret}"
+      - 'header:Authorization: Basic {secret.basic}'
     notes: Use `api.eu.mailgun.net` for EU region domains or `api.mailgun.net` for US region domains.
+    basic_auth:
+      username_label: Username (always api)
+      password_label: API key
+      fixed_username: api
+    verification:
+      status: documented
+      sources:
+        - https://documentation.mailgun.com/docs/mailgun/api-reference/authentication
+      reviewed: '2026-12-18'
 
   - id: azure_openai
     display_name: Azure OpenAI
-    aliases: [azure-ai, azureopenai, microsoft-openai, azure]
+    aliases:
+      - azure-ai
+      - azureopenai
+      - microsoft-openai
+      - azure
     category: ai
     kind: api_key
     default_handle: azure_openai_prod
     create_key_url: https://portal.azure.com/#view/Microsoft_Azure_ProjectOxford/CognitiveServicesHub/~/OpenAI
     docs_url: https://learn.microsoft.com/azure/ai-services/openai/reference
-    allowed_domains:
-      - "*.openai.azure.com"
+    allowed_domains: []
     domain_templates:
-      - template: "<resource>.openai.azure.com"
+      - template: <resource>.openai.azure.com
         variable: resource
         prompt: What is your Azure OpenAI resource name (the subdomain before `.openai.azure.com`)?
         example: contoso-ai.openai.azure.com
     env_var_names:
       - AZURE_OPENAI_
-    keywords: [azure, openai, gpt, microsoft]
+    keywords:
+      - azure
+      - openai
+      - gpt
+      - microsoft
     inject:
-      - "header:api-key: {secret}"
+      - 'header:api-key: {secret}'
     notes: Lock the domain to your exact `<resource>.openai.azure.com` hostname instead of keeping the wildcard when known.
 
   - id: firebase
     display_name: Firebase
-    aliases: [google-firebase, firebas, fcm]
+    aliases:
+      - google-firebase
+      - firebas
+      - fcm
     category: cloud
     kind: api_key
     default_handle: firebase_personal
@@ -158,13 +195,23 @@ providers:
       - fcm.googleapis.com
     env_var_names:
       - FIREBASE_
-    keywords: [firebase, auth, firestore, fcm]
+    keywords:
+      - firebase
+      - auth
+      - firestore
+      - fcm
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    support: partial
+    limitations:
+      - Service-account JWT signing is unsupported; store a short-lived OAuth access token instead.
 
   - id: pinecone
     display_name: Pinecone
-    aliases: [pinecon, pine-cone, vector-db]
+    aliases:
+      - pinecon
+      - pine-cone
+      - vector-db
     category: data
     kind: api_key
     default_handle: pinecone_personal
@@ -173,40 +220,56 @@ providers:
     allowed_domains:
       - api.pinecone.io
     domain_templates:
-      - template: "<index>-<project>.svc.<environment>.pinecone.io"
-        variable: index_host
-        prompt: What is your Pinecone index host from the Pinecone console?
+      - template: <index>-<project>.svc.<environment>.pinecone.io
+        variable: index,project,environment
+        prompt: Copy your index host from the Pinecone console and enter its parts (index name, project id, environment).
         example: docs-abc1234.svc.aped-4627-b74a.pinecone.io
     env_var_names:
       - PINECONE_
-    keywords: [pinecone, vector, embeddings, rag]
-    key_patterns:
-      - regex: "^pcsk_[A-Za-z0-9_]{32,}$"
-        confidence: high
-        description: Pinecone API key (pcsk_*)
+    keywords:
+      - pinecone
+      - vector
+      - embeddings
+      - rag
     inject:
-      - "header:Api-Key: {secret}"
+      - 'header:Api-Key: {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.pinecone.io/guides/manage-data/target-an-index
+      reviewed: '2026-12-18'
 
   - id: algolia
     display_name: Algolia
-    aliases: [algolia-search, algolya]
+    aliases:
+      - algolia-search
+      - algolya
     category: data
     kind: api_key
     default_handle: algolia_personal
     create_key_url: https://dashboard.algolia.com/account/api-keys
     docs_url: https://www.algolia.com/doc/rest-api/search/
-    allowed_domains:
-      - "*.algolia.net"
+    allowed_domains: []
     domain_templates:
-      - template: "<app-id>-dsn.algolia.net"
-        variable: app-id
+      - template: <app_id>-dsn.algolia.net
+        variable: app_id
         prompt: What is your Algolia Application ID?
         example: latency-dsn.algolia.net
+      - template: <app_id>.algolia.net
+        variable: app_id
+        prompt: What is your Algolia Application ID?
+        example: latency.algolia.net
     env_var_names:
       - ALGOLIA_
-    keywords: [algolia, search, index]
+    keywords:
+      - algolia
+      - search
+      - index
     inject:
-      - "header:X-Algolia-API-Key: {secret}"
+      - 'header:X-Algolia-API-Key: {secret}'
+    support: partial
+    limitations:
+      - The non-secret X-Algolia-Application-Id header must be sent by the caller.
 
   - id: airtable
     display_name: Airtable
@@ -235,7 +298,9 @@ providers:
 
   - id: dropbox
     display_name: Dropbox
-    aliases: [drop-box, dropbx]
+    aliases:
+      - drop-box
+      - dropbx
     category: productivity
     kind: api_key
     default_handle: dropbox_personal
@@ -246,10 +311,9 @@ providers:
       - content.dropboxapi.com
     env_var_names:
       - DROPBOX_
-    keywords: [dropbox, storage, files]
-    key_patterns:
-      - regex: "^sl\\.[A-Za-z0-9_-]{32,}$"
-        confidence: medium
-        description: Dropbox short-lived OAuth access token (sl.*)
+    keywords:
+      - dropbox
+      - storage
+      - files
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'

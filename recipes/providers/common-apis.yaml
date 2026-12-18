@@ -22,48 +22,69 @@ providers:
 
   - id: supabase
     display_name: Supabase
-    aliases: [supabase-api, supabse, supbase]
+    aliases:
+      - supabase-api
+      - supabse
+      - supbase
     category: data
     kind: api_key
     create_key_url: https://supabase.com/dashboard/account/tokens
     docs_url: https://supabase.com/dashboard/account/tokens
     allowed_domains:
-      - "*.supabase.co"
+      - api.supabase.com
     domain_templates:
-      - template: "<project>.supabase.co"
+      - template: <project>.supabase.co
         variable: project
         prompt: What is your Supabase project reference ID (the subdomain before `.supabase.co`)?
         example: abcdefghij.supabase.co
     env_var_names:
       - SUPABASE_
-    keywords: [supabase, postgres, database]
+    keywords:
+      - supabase
+      - postgres
+      - database
     key_patterns:
-      - regex: "^sbp_[A-Za-z0-9]{24,}$"
+      - regex: ^sbp_[A-Za-z0-9]{24,}$
         confidence: high
         description: Supabase personal access token (sbp_*)
     inject:
-      - "header:Authorization: Bearer {secret}"
-      - "header:apikey: {secret}"
-    notes: Lock `--domains <your-project-ref>.supabase.co` instead of keeping the wildcard when calling a specific project.
+      - 'header:Authorization: Bearer {secret}'
+      - 'header:apikey: {secret}'
+    notes: 'Personal access tokens (sbp_...) call the Management API at api.supabase.com with Authorization: Bearer. Project keys (anon/service_role) call <project>.supabase.co with both apikey and Authorization headers; add that host when you store a project key.'
+    verification:
+      status: documented
+      sources:
+        - https://supabase.com/docs/reference/api/introduction
+      reviewed: '2026-12-18'
 
   - id: twilio
     display_name: Twilio
-    aliases: [twilio-sms, twillo]
+    aliases:
+      - twilio-sms
+      - twillo
     category: comms
-    kind: api_key
+    kind: login_password
     create_key_url: https://console.twilio.com/
     docs_url: https://console.twilio.com/
     allowed_domains:
       - api.twilio.com
     env_var_names:
       - TWILIO_
-    keywords: [twilio, sms, voice]
+    keywords:
+      - twilio
+      - sms
+      - voice
     inject:
-      - "header:Authorization: Basic {secret}"
+      - 'header:Authorization: Basic {secret.basic}'
+    basic_auth:
+      username_label: Account SID or API Key SID
+      password_label: Auth Token or API Key Secret
 
   - id: resend
     display_name: Resend
-    aliases: [resend-email, resnd]
+    aliases:
+      - resend-email
+      - resnd
     category: comms
     kind: api_key
     create_key_url: https://resend.com/api-keys
@@ -72,13 +93,20 @@ providers:
       - api.resend.com
     env_var_names:
       - RESEND_
-    keywords: [resend, email]
+    keywords:
+      - resend
+      - email
     key_patterns:
-      - regex: "^re_[A-Za-z0-9_]{20,}$"
+      - regex: ^re_[A-Za-z0-9_]{20,}$
         confidence: high
         description: Resend API key (re_*)
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://resend.com/docs/api-reference/introduction
+      reviewed: '2026-12-18'
 
   - id: sendgrid
     display_name: SendGrid
@@ -131,7 +159,9 @@ providers:
 
   - id: deepseek
     display_name: DeepSeek
-    aliases: [deepseek-ai, deep-seek]
+    aliases:
+      - deepseek-ai
+      - deep-seek
     category: ai
     kind: api_key
     create_key_url: https://platform.deepseek.com/api_keys
@@ -140,32 +170,44 @@ providers:
       - api.deepseek.com
     env_var_names:
       - DEEPSEEK_
-    keywords: [deepseek]
-    key_patterns:
-      - regex: "^sk-[a-f0-9]{24,}$"
-        confidence: low
-        description: DeepSeek hex-format API key (sk-*)
+    keywords:
+      - deepseek
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://api-docs.deepseek.com/
+      reviewed: '2026-12-18'
 
   - id: together
     display_name: Together AI
-    aliases: [together-ai, togetherai]
+    aliases:
+      - together-ai
+      - togetherai
     category: ai
     kind: api_key
     create_key_url: https://api.together.xyz/settings/api-keys
     docs_url: https://api.together.xyz/settings/api-keys
     allowed_domains:
+      - api.together.ai
       - api.together.xyz
     env_var_names:
       - TOGETHER_
-    keywords: [together]
+    keywords:
+      - together
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.together.ai/docs/quickstart
+      reviewed: '2026-12-18'
 
   - id: openrouter
     display_name: OpenRouter
-    aliases: [open-router]
+    aliases:
+      - open-router
     category: ai
     kind: api_key
     create_key_url: https://openrouter.ai/keys
@@ -174,17 +216,25 @@ providers:
       - openrouter.ai
     env_var_names:
       - OPENROUTER_
-    keywords: [openrouter]
+    keywords:
+      - openrouter
     key_patterns:
-      - regex: "^sk-or-v1-[a-f0-9]{32,}$"
+      - regex: ^sk-or-v1-[a-f0-9]{32,}$
         confidence: high
         description: OpenRouter API key (sk-or-v1-*)
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://openrouter.ai/docs/api-reference/authentication
+      reviewed: '2026-12-18'
 
   - id: elevenlabs
     display_name: ElevenLabs
-    aliases: [eleven-labs, 11labs]
+    aliases:
+      - eleven-labs
+      - 11labs
     category: ai
     kind: api_key
     create_key_url: https://elevenlabs.io/app/settings/api-keys
@@ -193,13 +243,23 @@ providers:
       - api.elevenlabs.io
     env_var_names:
       - ELEVENLABS_
-    keywords: [elevenlabs, tts, voice]
+    keywords:
+      - elevenlabs
+      - tts
+      - voice
     inject:
-      - "header:xi-api-key: {secret}"
+      - 'header:xi-api-key: {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://elevenlabs.io/docs/api-reference/authentication
+      reviewed: '2026-12-18'
 
   - id: discord
     display_name: Discord
-    aliases: [discord-bot, disord]
+    aliases:
+      - discord-bot
+      - disord
     category: comms
     kind: api_key
     create_key_url: https://discord.com/developers/applications
@@ -208,13 +268,23 @@ providers:
       - discord.com
     env_var_names:
       - DISCORD_
-    keywords: [discord, bot]
+    keywords:
+      - discord
+      - bot
     inject:
-      - "header:Authorization: Bot {secret}"
+      - 'header:Authorization: Bot {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.discord.com/developers/reference
+      reviewed: '2026-12-18'
 
   - id: telegram
     display_name: Telegram Bot API
-    aliases: [telegram-bot, tg-bot, telegrm]
+    aliases:
+      - telegram-bot
+      - tg-bot
+      - telegrm
     category: comms
     kind: api_key
     create_key_url: https://core.telegram.org/bots#how-do-i-create-a-bot
@@ -223,13 +293,24 @@ providers:
       - api.telegram.org
     env_var_names:
       - TELEGRAM_
-    keywords: [telegram, bot]
-    inject:
-      - "header:Authorization: Bearer {secret}"
+    keywords:
+      - telegram
+      - bot
+    inject: []
+    support: unsupported
+    limitations:
+      - The bot token is part of the URL path (/bot<token>/METHOD); SealMux never injects secrets into URL paths.
+    verification:
+      status: documented
+      sources:
+        - https://core.telegram.org/bots/api
+      reviewed: '2026-12-18'
 
   - id: datadog
     display_name: Datadog
-    aliases: [dd, data-dog]
+    aliases:
+      - dd
+      - data-dog
     category: cloud
     kind: api_key
     create_key_url: https://app.datadoghq.com/organization-settings/api-keys
@@ -239,13 +320,26 @@ providers:
     env_var_names:
       - DATADOG_
       - DD_API_KEY
-    keywords: [datadog, monitoring, metrics]
+    keywords:
+      - datadog
+      - monitoring
+      - metrics
     inject:
-      - "header:DD-API-KEY: {secret}"
+      - 'header:DD-API-KEY: {secret}'
+    support: partial
+    verify:
+      method: GET
+      url: https://api.datadoghq.com/api/v1/validate
+      expected_status:
+        - 200
+    limitations:
+      - Only the US1 site (api.datadoghq.com) is listed; other Datadog sites need their own host.
+      - Read APIs also need a DD-APPLICATION-KEY header, which this single-secret recipe does not supply.
 
   - id: sentry
     display_name: Sentry
-    aliases: [sentry-io]
+    aliases:
+      - sentry-io
     category: cloud
     kind: api_key
     create_key_url: https://sentry.io/settings/account/api/auth-tokens/
@@ -254,13 +348,11 @@ providers:
       - sentry.io
     env_var_names:
       - SENTRY_
-    keywords: [sentry, errors]
-    key_patterns:
-      - regex: "^sntrys_[A-Za-z0-9_=]{24,}$"
-        confidence: high
-        description: Sentry user auth token (sntrys_*)
+    keywords:
+      - sentry
+      - errors
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
 
   - id: vercel
     display_name: Vercel
@@ -309,7 +401,9 @@ providers:
 
   - id: brave_search
     display_name: Brave Search
-    aliases: [brave, brave-api]
+    aliases:
+      - brave
+      - brave-api
     category: data
     kind: api_key
     create_key_url: https://api-dashboard.search.brave.com/app/keys
@@ -318,13 +412,21 @@ providers:
       - api.search.brave.com
     env_var_names:
       - BRAVE_API_KEY
-    keywords: [brave, search]
+    keywords:
+      - brave
+      - search
     inject:
-      - "header:X-Subscription-Token: {secret}"
+      - 'header:X-Subscription-Token: {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://api-dashboard.search.brave.com/documentation/guides/authentication
+      reviewed: '2026-12-18'
 
   - id: tavily
     display_name: Tavily
-    aliases: [tavily-search]
+    aliases:
+      - tavily-search
     category: data
     kind: api_key
     create_key_url: https://app.tavily.com/home
@@ -333,17 +435,26 @@ providers:
       - api.tavily.com
     env_var_names:
       - TAVILY_
-    keywords: [tavily, search]
+    keywords:
+      - tavily
+      - search
     key_patterns:
-      - regex: "^tvly-(dev-|prod-)?[A-Za-z0-9]{20,}$"
+      - regex: ^tvly-(dev-|prod-)?[A-Za-z0-9]{20,}$
         confidence: high
         description: Tavily API key (tvly-*)
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.tavily.com/documentation/api-reference/introduction
+      reviewed: '2026-12-18'
 
   - id: exa
     display_name: Exa
-    aliases: [exa-search, metaphor]
+    aliases:
+      - exa-search
+      - metaphor
     category: data
     kind: api_key
     create_key_url: https://dashboard.exa.ai/api-keys
@@ -352,32 +463,49 @@ providers:
       - api.exa.ai
     env_var_names:
       - EXA_
-    keywords: [exa, search]
+    keywords:
+      - exa
+      - search
     inject:
-      - "header:x-api-key: {secret}"
+      - 'header:x-api-key: {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.exa.ai/reference/getting-started
+      reviewed: '2026-12-18'
 
   - id: posthog
     display_name: PostHog
-    aliases: [post-hog]
+    aliases:
+      - post-hog
     category: data
     kind: api_key
     create_key_url: https://us.posthog.com/settings/user-api-keys
     docs_url: https://us.posthog.com/settings/user-api-keys
     allowed_domains:
-      - app.posthog.com
+      - us.posthog.com
+      - eu.posthog.com
     env_var_names:
       - POSTHOG_
-    keywords: [posthog, analytics]
+    keywords:
+      - posthog
+      - analytics
     key_patterns:
-      - regex: "^ph[cx]_[A-Za-z0-9]{20,}$"
+      - regex: ^phx_[A-Za-z0-9]{20,}$
         confidence: high
-        description: PostHog personal or project API key (phx_*/phc_*)
+        description: PostHog personal API key (phx_*)
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://posthog.com/docs/api
+      reviewed: '2026-12-18'
 
   - id: hubspot
     display_name: HubSpot
-    aliases: [hub-spot]
+    aliases:
+      - hub-spot
     category: productivity
     kind: api_key
     create_key_url: https://developers.hubspot.com/docs/api/private-apps
@@ -386,33 +514,45 @@ providers:
       - api.hubapi.com
     env_var_names:
       - HUBSPOT_
-    keywords: [hubspot, crm]
+    keywords:
+      - hubspot
+      - crm
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://developers.hubspot.com/docs/api/private-apps
+      reviewed: '2026-12-18'
 
   - id: shopify
     display_name: Shopify
-    aliases: [shopify-admin, shopfy, e-ticaret]
+    aliases:
+      - shopify-admin
+      - shopfy
+      - e-ticaret
     category: payments
     kind: api_key
     create_key_url: https://shopify.dev/docs/apps/build/authentication
     docs_url: https://shopify.dev/docs/apps/build/authentication
-    allowed_domains:
-      - "*.myshopify.com"
+    allowed_domains: []
     domain_templates:
-      - template: "<shop>.myshopify.com"
+      - template: <shop>.myshopify.com
         variable: shop
         prompt: What is your Shopify store subdomain (the name before `.myshopify.com`)?
         example: my-store.myshopify.com
     env_var_names:
       - SHOPIFY_
-    keywords: [shopify, store, ecommerce]
+    keywords:
+      - shopify
+      - store
+      - ecommerce
     key_patterns:
-      - regex: "^shpat_[a-fA-F0-9]{24,}$"
+      - regex: ^shpat_[a-fA-F0-9]{24,}$
         confidence: high
         description: Shopify Admin API access token (shpat_*)
     inject:
-      - "header:X-Shopify-Access-Token: {secret}"
+      - 'header:X-Shopify-Access-Token: {secret}'
     notes: Lock `--domains <your-shop>.myshopify.com` instead of keeping the wildcard subdomain.
 
   - id: figma
@@ -436,22 +576,32 @@ providers:
 
   - id: atlassian
     display_name: Atlassian / Jira / Confluence
-    aliases: [jira, confluence, jira-cloud, atlasian]
+    aliases:
+      - jira
+      - confluence
+      - jira-cloud
+      - atlasian
     category: productivity
-    kind: api_key
+    kind: login_password
     create_key_url: https://id.atlassian.com/manage-profile/security/api-tokens
     docs_url: https://id.atlassian.com/manage-profile/security/api-tokens
-    allowed_domains:
-      - "*.atlassian.net"
+    allowed_domains: []
     domain_templates:
-      - template: "<site>.atlassian.net"
+      - template: <site>.atlassian.net
         variable: site
         prompt: What is your Atlassian Cloud site name (the subdomain before `.atlassian.net`)?
         example: acme-eng.atlassian.net
     env_var_names:
       - JIRA_
       - ATLASSIAN_
-    keywords: [jira, atlassian, confluence, ticket]
+    keywords:
+      - jira
+      - atlassian
+      - confluence
+      - ticket
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Basic {secret.basic}'
     notes: Lock `--domains <your-site>.atlassian.net` for tighter Domain-Lock isolation.
+    basic_auth:
+      username_label: Atlassian account email
+      password_label: API token

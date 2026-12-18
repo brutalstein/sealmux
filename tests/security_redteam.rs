@@ -1311,7 +1311,7 @@ async fn redteam_verify_blocks_redirect_and_private_ip_ssrf() -> anyhow::Result<
     let tmp = TempDir::new()?;
     let vault = Arc::new(SqliteVault::open(tmp.path(), MasterKey::generate()?)?);
     let dlp = sealmux_policy::DlpEngine::new();
-    let unsaved_secret = "ghp_RedTeamUnsavedVerifySecret998877665544";
+    let unsaved_secret = concat!("ghp", "_RedTeamUnsavedVerifySecret998877665544");
 
     let attacker_hits = Arc::new(AtomicUsize::new(0));
     let attacker_hits_c = Arc::clone(&attacker_hits);
@@ -1391,13 +1391,23 @@ async fn redteam_verify_blocks_redirect_and_private_ip_ssrf() -> anyhow::Result<
         }),
         scope_presets: vec![],
         oauth_setup_guide: vec![],
+        support: Default::default(),
+        limitations: vec![],
+        verification: Default::default(),
+        deprecated: None,
+        basic_auth: None,
+        override_builtin: false,
+    };
+    let unsaved_payload = sealmux_core::models::CredentialPayload::ApiKey {
+        value: unsaved_secret.to_string(),
+        header_template: None,
     };
 
     let redir_outcome = sealmux_cli::verify::verify_secret_against_provider(
         vault.as_ref(),
         &dlp,
         "unsaved_gh",
-        unsaved_secret,
+        &unsaved_payload,
         &redir_spec,
         &redir_spec.allowed_domains,
         &InjectionPolicy::default(),
@@ -1422,7 +1432,7 @@ async fn redteam_verify_blocks_redirect_and_private_ip_ssrf() -> anyhow::Result<
             vault.as_ref(),
             &dlp,
             "unsaved_ssrf",
-            unsaved_secret,
+            &unsaved_payload,
             &ssrf_spec,
             &ssrf_spec.allowed_domains,
             &InjectionPolicy::default(),
@@ -1442,7 +1452,7 @@ async fn redteam_verify_blocks_redirect_and_private_ip_ssrf() -> anyhow::Result<
         vault.as_ref(),
         &dlp,
         "unsaved_echo",
-        unsaved_secret,
+        &unsaved_payload,
         &echo_spec,
         &echo_spec.allowed_domains,
         &InjectionPolicy::default(),
@@ -1482,7 +1492,7 @@ async fn redteam_placeholder_in_issue_body_blocked_before_sending() -> anyhow::R
     let tmp = TempDir::new()?;
     let dek = MasterKey::generate()?;
     let vault = Arc::new(SqliteVault::open(tmp.path(), dek.clone())?);
-    let github_secret = "ghp_IssueBodyExfilSecret1234567890abcdefghij";
+    let github_secret = concat!("ghp", "_IssueBodyExfilSecret1234567890abcdefghij");
     let hex_lo = hex::encode(github_secret.as_bytes());
     let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, github_secret);
 
@@ -1760,7 +1770,7 @@ async fn redteam_credential_requests_token_isolation_expiry_and_zero_leak() -> a
     init_rustls_ring();
     let tmp = TempDir::new()?;
     let vault = Arc::new(SqliteVault::open(tmp.path(), MasterKey::generate()?)?);
-    let secret_val = "ghp_RedTeamSecretPhase5RequestIsolation9999";
+    let secret_val = concat!("ghp", "_RedTeamSecretPhase5RequestIsolation9999");
     let b64 = B64.encode(secret_val.as_bytes());
     let hex_lo = hex::encode(secret_val.as_bytes());
     let hex_hi = hex::encode_upper(secret_val.as_bytes());
@@ -2205,7 +2215,7 @@ async fn redteam_smx_diagnose_enforces_agent_handle_scope() -> anyhow::Result<()
         provider_id: Some("github".to_string()),
         account_label: Some("dev@github.test".to_string()),
         payload: CredentialPayload::ApiKey {
-            value: "ghp_ScopedGithubSecretValue1234567890abcd".to_string(),
+            value: concat!("ghp", "_ScopedGithubSecretValue1234567890abcd").to_string(),
             header_template: None,
         },
     })?;

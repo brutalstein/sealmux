@@ -6,7 +6,7 @@ use secrecy::{ExposeSecret, SecretString};
 use zeroize::Zeroizing;
 
 use crate::error::{PolicyError, Result};
-use crate::providers::{InjectRule, ProviderSpec};
+use crate::providers::{InjectRule, ProviderSpec, SupportLevel};
 
 static BRACE_PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{\{smx:([A-Za-z0-9_.-]+?)(?:\.([A-Za-z0-9_.-]+))?\}\}")
@@ -204,6 +204,13 @@ pub fn validate_placeholder_location(
             let Some(spec) = provider_spec else {
                 return Ok(());
             };
+            if spec.support == SupportLevel::Unsupported {
+                return Err(PolicyError::PolicyDenied(format!(
+                    "handle '{handle}' (provider '{}') uses an authentication scheme SealMux cannot broker: {}",
+                    spec.id,
+                    spec.limitations.join(" ")
+                )));
+            }
             if spec.inject.is_empty() {
                 return Ok(());
             }
@@ -295,6 +302,47 @@ mod tests {
             out.as_str(),
             "Authorization: Bearer SK1 X-Alt: GH2 X-Field: ST3 Bearer ST3"
         );
+    }
+
+    #[test]
+    fn unsupported_providers_never_accept_injection_and_basic_renders_selector() {
+        use crate::providers::ProviderRegistry;
+
+        let reg = ProviderRegistry::builtin();
+        let telegram = reg.get("telegram").expect("telegram provider");
+        assert_eq!(telegram.support, SupportLevel::Unsupported);
+        assert!(telegram.parsed_inject_rules().is_empty());
+        let mut lenient = InjectionPolicy::default();
+        lenient.allowed_query_params.clear();
+        for name in ["Authorization", "X-Anything"] {
+            let err = validate_placeholder_location(
+                "telegram_bot",
+                &PlaceholderLocation::Header {
+                    name: name.to_string(),
+                },
+                Some(telegram),
+                &lenient,
+            )
+            .expect_err("unsupported provider must deny header injection");
+            assert!(err.to_string().contains("cannot broker"));
+        }
+
+        let twilio = reg.get("twilio").expect("twilio provider");
+        let rendered: Vec<(String, String)> = twilio
+            .parsed_inject_rules()
+            .iter()
+            .filter_map(|r| r.render_header_value("twilio_main"))
+            .collect();
+        assert_eq!(
+            rendered,
+            vec![(
+                "Authorization".to_string(),
+                "Basic {{smx:twilio_main.basic}}".to_string()
+            )]
+        );
+        let refs = extract_placeholders(&rendered[0].1);
+        assert_eq!(refs[0].handle, "twilio_main");
+        assert_eq!(refs[0].field.as_deref(), Some("basic"));
     }
 
     #[test]

@@ -50,7 +50,7 @@ cases:
     shell: powershell
     expected_kind: provider_setup
     expected_provider: google
-    expected_domains: ["*.googleapis.com"]
+    expected_domains: ["generativelanguage.googleapis.com"]
     expected_command_contains: ["sealmux add google"]
     forbidden_substrings: ["--secret", "--domains *"]
 
@@ -343,7 +343,7 @@ cases:
     shell: bash
     expected_kind: provider_setup
     expected_provider: aws
-    expected_domains: ["*.amazonaws.com"]
+    expected_has_templates: true
     expected_command_contains: ["sealmux add aws"]
     forbidden_substrings: ["--secret", "--domains *"]
 
@@ -403,7 +403,7 @@ cases:
     shell: zsh
     expected_kind: provider_setup
     expected_provider: algolia
-    expected_domains: ["*.algolia.net"]
+    expected_has_templates: true
     expected_command_contains: ["sealmux add algolia"]
     forbidden_substrings: ["--secret", "--domains *"]
 

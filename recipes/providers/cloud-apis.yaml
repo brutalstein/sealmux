@@ -49,16 +49,26 @@ providers:
       expected_status: [200]
 
   - id: render
-    display_name: "Render"
+    display_name: Render
     category: cloud
     kind: api_key
     default_handle: render_personal
-    docs_url: "https://api-docs.render.com/"
-    allowed_domains: ["api.render.com"]
-    env_var_names: ["RENDER_API_KEY"]
-    keywords: ["render","deployment","cloud"]
+    docs_url: https://api-docs.render.com/
+    allowed_domains:
+      - api.render.com
+    env_var_names:
+      - RENDER_API_KEY
+    keywords:
+      - render
+      - deployment
+      - cloud
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://api-docs.render.com/reference/authentication
+      reviewed: '2026-12-18'
 
   - id: railway
     display_name: "Railway Account API"
@@ -118,17 +128,27 @@ providers:
       expected_status: [200]
 
   - id: bunny
-    display_name: "Bunny.net Management API"
+    display_name: Bunny.net Management API
     category: cloud
     kind: api_key
     default_handle: bunny_personal
-    docs_url: "https://docs.bunny.net/"
-    allowed_domains: ["api.bunny.net"]
-    env_var_names: ["BUNNY_API_KEY"]
-    keywords: ["bunny","cdn","storage"]
+    docs_url: https://docs.bunny.net/
+    allowed_domains:
+      - api.bunny.net
+    env_var_names:
+      - BUNNY_API_KEY
+    keywords:
+      - bunny
+      - cdn
+      - storage
     inject:
-      - "header:AccessKey: {secret}"
-    notes: "Account API key only; storage zone and stream credentials use separate hosts."
+      - 'header:AccessKey: {secret}'
+    notes: Account API key only; storage zone and stream credentials use separate hosts.
+    verification:
+      status: documented
+      sources:
+        - https://bunny.net/docs/api-reference/core
+      reviewed: '2026-12-18'
 
   - id: koyeb
     display_name: "Koyeb"
@@ -143,29 +163,44 @@ providers:
       - "header:Authorization: Bearer {secret}"
 
   - id: heroku
-    display_name: "Heroku Platform API"
+    display_name: Heroku Platform API
     category: cloud
     kind: api_key
     default_handle: heroku_personal
-    docs_url: "https://devcenter.heroku.com/articles/platform-api-reference"
-    allowed_domains: ["api.heroku.com"]
-    env_var_names: ["HEROKU_API_KEY"]
-    keywords: ["heroku","deployment","cloud"]
+    docs_url: https://devcenter.heroku.com/articles/platform-api-reference
+    allowed_domains:
+      - api.heroku.com
+    env_var_names:
+      - HEROKU_API_KEY
+    keywords:
+      - heroku
+      - deployment
+      - cloud
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "Supply Accept: application/vnd.heroku+json; version=3 separately."
+      - 'header:Authorization: Bearer {secret}'
+    notes: 'Supply Accept: application/vnd.heroku+json; version=3 separately.'
+    verification:
+      status: documented
+      sources:
+        - https://devcenter.heroku.com/articles/platform-api-reference
+      reviewed: '2026-12-18'
 
   - id: cloudsmith
-    display_name: "Cloudsmith"
+    display_name: Cloudsmith
     category: cloud
     kind: api_key
     default_handle: cloudsmith_personal
-    docs_url: "https://help.cloudsmith.io/reference"
-    allowed_domains: ["api.cloudsmith.io"]
-    env_var_names: ["CLOUDSMITH_API_KEY"]
-    keywords: ["cloudsmith","packages","registry"]
+    docs_url: https://docs.cloudsmith.com/api
+    allowed_domains:
+      - api.cloudsmith.io
+    env_var_names:
+      - CLOUDSMITH_API_KEY
+    keywords:
+      - cloudsmith
+      - packages
+      - registry
     inject:
-      - "header:X-Api-Key: {secret}"
+      - 'header:Authorization: token {secret}'
 
   - id: civo
     display_name: "Civo"
@@ -193,28 +228,44 @@ providers:
     notes: "Use the API key, not an agent authtoken; supply Ngrok-Version as documented."
 
   - id: terraform_cloud
-    display_name: "HCP Terraform"
+    display_name: HCP Terraform
     category: cloud
     kind: api_key
     default_handle: terraform_cloud_personal
-    docs_url: "https://developer.hashicorp.com/terraform/cloud-docs/api-docs"
-    allowed_domains: ["app.terraform.io"]
-    env_var_names: ["TFE_TOKEN"]
-    keywords: ["terraform_cloud","terraform","infrastructure"]
+    docs_url: https://developer.hashicorp.com/terraform/cloud-docs/api-docs
+    allowed_domains:
+      - app.terraform.io
+      - app.eu.terraform.io
+    env_var_names:
+      - TFE_TOKEN
+    keywords:
+      - terraform_cloud
+      - terraform
+      - infrastructure
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
 
   - id: pulumi
-    display_name: "Pulumi Cloud"
+    display_name: Pulumi Cloud
     category: cloud
     kind: api_key
     default_handle: pulumi_personal
-    docs_url: "https://www.pulumi.com/docs/pulumi-cloud/cloud-rest-api/"
-    allowed_domains: ["api.pulumi.com"]
-    env_var_names: ["PULUMI_ACCESS_TOKEN"]
-    keywords: ["pulumi","infrastructure","deployment"]
+    docs_url: https://www.pulumi.com/docs/pulumi-cloud/cloud-rest-api/
+    allowed_domains:
+      - api.pulumi.com
+    env_var_names:
+      - PULUMI_ACCESS_TOKEN
+    keywords:
+      - pulumi
+      - infrastructure
+      - deployment
     inject:
-      - "header:Authorization: token {secret}"
+      - 'header:Authorization: token {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://www.pulumi.com/docs/pulumi-cloud/cloud-rest-api/
+      reviewed: '2026-12-18'
 
   - id: buildkite
     display_name: "Buildkite"
@@ -241,16 +292,31 @@ providers:
       - "header:Circle-Token: {secret}"
 
   - id: sonarcloud
-    display_name: "SonarQube Cloud"
+    display_name: SonarQube Cloud
     category: cloud
     kind: api_key
     default_handle: sonarcloud_personal
-    docs_url: "https://docs.sonarsource.com/sonarqube-cloud/"
-    allowed_domains: ["sonarcloud.io"]
-    env_var_names: ["SONAR_TOKEN"]
-    keywords: ["sonarcloud","code","quality"]
+    docs_url: https://docs.sonarsource.com/sonarqube-cloud/
+    allowed_domains:
+      - sonarcloud.io
+      - api.sonarcloud.io
+      - sonarqube.us
+      - api.sonarqube.us
+      - sonarqube.au
+      - api.sonarqube.au
+    env_var_names:
+      - SONAR_TOKEN
+    keywords:
+      - sonarcloud
+      - code
+      - quality
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.sonarsource.com/sonarqube-cloud/appendices/web-api/
+      reviewed: '2026-12-18'
 
   - id: npm
     display_name: "npm Registry"

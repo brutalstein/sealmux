@@ -1,16 +1,26 @@
 # Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
 providers:
   - id: firecrawl
-    display_name: "Firecrawl"
+    display_name: Firecrawl
     category: data
     kind: api_key
     default_handle: firecrawl_personal
-    docs_url: "https://docs.firecrawl.dev/"
-    allowed_domains: ["api.firecrawl.dev"]
-    env_var_names: ["FIRECRAWL_API_KEY"]
-    keywords: ["firecrawl","search","crawl"]
+    docs_url: https://docs.firecrawl.dev/
+    allowed_domains:
+      - api.firecrawl.dev
+    env_var_names:
+      - FIRECRAWL_API_KEY
+    keywords:
+      - firecrawl
+      - search
+      - crawl
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.firecrawl.dev/introduction
+      reviewed: '2026-12-18'
 
   - id: apify
     display_name: "Apify"
@@ -29,16 +39,26 @@ providers:
       expected_status: [200]
 
   - id: browserbase
-    display_name: "Browserbase"
+    display_name: Browserbase
     category: data
     kind: api_key
     default_handle: browserbase_personal
-    docs_url: "https://docs.browserbase.com/"
-    allowed_domains: ["api.browserbase.com"]
-    env_var_names: ["BROWSERBASE_API_KEY"]
-    keywords: ["browserbase","browser","automation"]
+    docs_url: https://docs.browserbase.com/
+    allowed_domains:
+      - api.browserbase.com
+    env_var_names:
+      - BROWSERBASE_API_KEY
+    keywords:
+      - browserbase
+      - browser
+      - automation
     inject:
-      - "header:X-BB-API-Key: {secret}"
+      - 'header:X-BB-API-Key: {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.browserbase.com/reference/api/overview
+      reviewed: '2026-12-18'
 
   - id: serper
     display_name: "Serper"
@@ -53,16 +73,21 @@ providers:
       - "header:X-API-KEY: {secret}"
 
   - id: bright_data
-    display_name: "Bright Data API"
+    display_name: Bright Data API
     category: data
     kind: api_key
     default_handle: bright_data_personal
-    docs_url: "https://docs.brightdata.com/"
-    allowed_domains: ["api.brightdata.com"]
-    env_var_names: ["BRIGHT_DATA_API_KEY"]
-    keywords: ["bright_data","data","crawl"]
+    docs_url: https://docs.brightdata.com/
+    allowed_domains:
+      - api.brightdata.com
+    env_var_names:
+      - BRIGHTDATA_API_KEY
+    keywords:
+      - bright_data
+      - data
+      - crawl
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
 
   - id: parallel
     display_name: "Parallel Web Systems"
@@ -77,16 +102,26 @@ providers:
       - "header:x-api-key: {secret}"
 
   - id: linkup
-    display_name: "Linkup"
+    display_name: Linkup
     category: data
     kind: api_key
     default_handle: linkup_personal
-    docs_url: "https://docs.linkup.so/"
-    allowed_domains: ["api.linkup.so"]
-    env_var_names: ["LINKUP_API_KEY"]
-    keywords: ["linkup","search","research"]
+    docs_url: https://docs.linkup.so/
+    allowed_domains:
+      - api.linkup.so
+    env_var_names:
+      - LINKUP_API_KEY
+    keywords:
+      - linkup
+      - search
+      - research
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://docs.linkup.so/pages/documentation/get-started/quickstart.md
+      reviewed: '2026-12-18'
 
   - id: youcom
     display_name: "You.com API"
@@ -101,16 +136,26 @@ providers:
       - "header:X-API-Key: {secret}"
 
   - id: coinmarketcap
-    display_name: "CoinMarketCap Pro API"
+    display_name: CoinMarketCap Pro API
     category: data
     kind: api_key
     default_handle: coinmarketcap_personal
-    docs_url: "https://coinmarketcap.com/api/documentation/v1/"
-    allowed_domains: ["pro-api.coinmarketcap.com"]
-    env_var_names: ["COINMARKETCAP_API_KEY"]
-    keywords: ["coinmarketcap","market","crypto"]
+    docs_url: https://coinmarketcap.com/api/documentation/v1/
+    allowed_domains:
+      - pro-api.coinmarketcap.com
+    env_var_names:
+      - COINMARKETCAP_API_KEY
+    keywords:
+      - coinmarketcap
+      - market
+      - crypto
     inject:
-      - "header:X-CMC_PRO_API_KEY: {secret}"
+      - 'header:X-CMC_PRO_API_KEY: {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://coinmarketcap.com/api/documentation/guides/authentication
+      reviewed: '2026-12-18'
 
   - id: coingecko
     display_name: "CoinGecko Pro API"
@@ -150,14 +195,25 @@ providers:
       - "header:X-Api-Key: {secret}"
 
   - id: ipinfo
-    display_name: "IPinfo"
+    display_name: IPinfo
     category: data
     kind: api_key
     default_handle: ipinfo_personal
-    docs_url: "https://ipinfo.io/developers"
-    allowed_domains: ["ipinfo.io"]
-    env_var_names: ["IPINFO_TOKEN"]
-    keywords: ["ipinfo","network","geolocation"]
+    docs_url: https://ipinfo.io/developers
+    allowed_domains:
+      - api.ipinfo.io
+      - ipinfo.io
+    env_var_names:
+      - IPINFO_TOKEN
+    keywords:
+      - ipinfo
+      - network
+      - geolocation
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://ipinfo.io/developers
+      reviewed: '2026-12-18'
 

@@ -115,16 +115,29 @@ providers:
       expected_status: [200]
 
   - id: typeform
-    display_name: "Typeform"
+    display_name: Typeform
     category: productivity
     kind: api_key
     default_handle: typeform_personal
-    docs_url: "https://www.typeform.com/developers/"
-    allowed_domains: ["api.typeform.com"]
-    env_var_names: ["TYPEFORM_ACCESS_TOKEN"]
-    keywords: ["typeform","forms","survey"]
+    docs_url: https://www.typeform.com/developers/
+    allowed_domains:
+      - api.typeform.com
+      - api.eu.typeform.com
+      - api.typeform.eu
+    env_var_names:
+      - TYPEFORM_ACCESS_TOKEN
+    keywords:
+      - typeform
+      - forms
+      - survey
     inject:
-      - "header:Authorization: Bearer {secret}"
+      - 'header:Authorization: Bearer {secret}'
+    verification:
+      status: documented
+      sources:
+        - https://www.typeform.com/developers/get-started/personal-access-token/
+        - https://www.typeform.com/developers/get-started/responses-data-center/
+      reviewed: '2026-12-18'
 
   - id: surveymonkey
     display_name: "SurveyMonkey"
@@ -152,21 +165,34 @@ providers:
       - "header:Authorization: Bearer {secret}"
 
   - id: intercom
-    display_name: "Intercom"
+    display_name: Intercom
     category: productivity
     kind: api_key
     default_handle: intercom_personal
-    docs_url: "https://developers.intercom.com/"
-    allowed_domains: ["api.intercom.io"]
-    env_var_names: ["INTERCOM_ACCESS_TOKEN"]
-    keywords: ["intercom","support","crm"]
+    docs_url: https://developers.intercom.com/
+    allowed_domains:
+      - api.intercom.io
+      - api.eu.intercom.io
+      - api.au.intercom.io
+    env_var_names:
+      - INTERCOM_ACCESS_TOKEN
+    keywords:
+      - intercom
+      - support
+      - crm
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "US API host; lock a separate exact regional endpoint when necessary."
+      - 'header:Authorization: Bearer {secret}'
+    notes: US API host; lock a separate exact regional endpoint when necessary.
     verify:
       method: GET
-      url: "https://api.intercom.io/me"
-      expected_status: [200]
+      url: https://api.intercom.io/me
+      expected_status:
+        - 200
+    verification:
+      status: documented
+      sources:
+        - https://developers.intercom.com/docs/build-an-integration/learn-more/rest-apis/
+      reviewed: '2026-12-18'
 
   - id: attio
     display_name: "Attio"
@@ -181,33 +207,59 @@ providers:
       - "header:Authorization: Bearer {secret}"
 
   - id: harvest
-    display_name: "Harvest"
+    display_name: Harvest
     category: productivity
     kind: api_key
     default_handle: harvest_personal
-    docs_url: "https://help.getharvest.com/api-v2/"
-    allowed_domains: ["api.harvestapp.com"]
-    env_var_names: ["HARVEST_ACCESS_TOKEN"]
-    keywords: ["harvest","time","project"]
+    docs_url: https://help.getharvest.com/api-v2/
+    allowed_domains:
+      - api.harvestapp.com
+    env_var_names:
+      - HARVEST_ACCESS_TOKEN
+    keywords:
+      - harvest
+      - time
+      - project
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "Supply the non-secret Harvest-Account-Id header separately."
+      - 'header:Authorization: Bearer {secret}'
+    notes: Supply the non-secret Harvest-Account-Id header separately.
+    verification:
+      status: documented
+      sources:
+        - https://help.getharvest.com/api-v2/authentication-api/authentication/authentication/
+      reviewed: '2026-12-18'
 
   - id: clockify
-    display_name: "Clockify"
+    display_name: Clockify
     category: productivity
     kind: api_key
     default_handle: clockify_personal
-    docs_url: "https://docs.clockify.me/"
-    allowed_domains: ["api.clockify.me"]
-    env_var_names: ["CLOCKIFY_API_KEY"]
-    keywords: ["clockify","time","project"]
+    docs_url: https://docs.clockify.me/
+    allowed_domains:
+      - api.clockify.me
+      - euc1.clockify.me
+      - use2.clockify.me
+      - euw2.clockify.me
+      - apse2.clockify.me
+      - reports.api.clockify.me
+    env_var_names:
+      - CLOCKIFY_API_KEY
+    keywords:
+      - clockify
+      - time
+      - project
     inject:
-      - "header:X-Api-Key: {secret}"
+      - 'header:X-Api-Key: {secret}'
     verify:
       method: GET
-      url: "https://api.clockify.me/api/v1/user"
-      expected_status: [200]
+      url: https://api.clockify.me/api/v1/user
+      expected_status:
+        - 200
+    verification:
+      status: documented
+      sources:
+        - https://docs.clockify.me/
+      reviewed: '2026-12-18'
 
   - id: wrike
     display_name: "Wrike"
@@ -236,17 +288,23 @@ providers:
     notes: "EU1 zone only; tokens are zone-specific. Set the exact official zone hostname for other zones."
 
   - id: contentful
-    display_name: "Contentful Management API"
+    display_name: Contentful Management API
     category: productivity
     kind: api_key
     default_handle: contentful_personal
-    docs_url: "https://www.contentful.com/developers/docs/references/content-management-api/"
-    allowed_domains: ["api.contentful.com"]
-    env_var_names: ["CONTENTFUL_MANAGEMENT_TOKEN"]
-    keywords: ["contentful","cms","content"]
+    docs_url: https://www.contentful.com/developers/docs/references/content-management-api/
+    allowed_domains:
+      - api.contentful.com
+      - api.eu.contentful.com
+    env_var_names:
+      - CONTENTFUL_MANAGEMENT_TOKEN
+    keywords:
+      - contentful
+      - cms
+      - content
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "Management token only; delivery and preview API tokens have separate hosts."
+      - 'header:Authorization: Bearer {secret}'
+    notes: Management token only; delivery and preview API tokens have separate hosts.
 
   - id: webflow
     display_name: "Webflow"
@@ -261,17 +319,28 @@ providers:
       - "header:Authorization: Bearer {secret}"
 
   - id: segment
-    display_name: "Twilio Segment Public API"
+    display_name: Twilio Segment Public API
     category: productivity
     kind: api_key
     default_handle: segment_personal
-    docs_url: "https://docs.segmentapis.com/"
-    allowed_domains: ["api.segmentapis.com"]
-    env_var_names: ["SEGMENT_PUBLIC_API_TOKEN"]
-    keywords: ["segment","analytics","data"]
+    docs_url: https://docs.segmentapis.com/
+    allowed_domains:
+      - api.segmentapis.com
+      - eu1.api.segmentapis.com
+    env_var_names:
+      - SEGMENT_PUBLIC_API_TOKEN
+    keywords:
+      - segment
+      - analytics
+      - data
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "Public API token, not a source write key."
+      - 'header:Authorization: Bearer {secret}'
+    notes: Public API token, not a source write key.
+    verification:
+      status: documented
+      sources:
+        - https://docs.segmentapis.com/tag/Getting-Started
+      reviewed: '2026-12-18'
 
   - id: x_api
     display_name: "X API App Bearer Token"

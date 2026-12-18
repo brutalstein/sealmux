@@ -1,16 +1,24 @@
 # Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
 providers:
   - id: snyk
-    display_name: "Snyk"
+    display_name: Snyk
     category: cloud
     kind: api_key
     default_handle: snyk_personal
-    docs_url: "https://docs.snyk.io/snyk-api"
-    allowed_domains: ["api.snyk.io"]
-    env_var_names: ["SNYK_TOKEN"]
-    keywords: ["snyk","security","dependencies"]
+    docs_url: https://docs.snyk.io/snyk-api
+    allowed_domains:
+      - api.snyk.io
+    env_var_names:
+      - SNYK_TOKEN
+    keywords:
+      - snyk
+      - security
+      - dependencies
     inject:
-      - "header:Authorization: token {secret}"
+      - 'header:Authorization: token {secret}'
+    support: partial
+    limitations:
+      - Personal API tokens on the default region only; Snyk Apps tokens and regional hosts are not covered.
 
   - id: virustotal
     display_name: "VirusTotal"
@@ -112,17 +120,25 @@ providers:
       - "header:Authorization: Bearer {secret}"
 
   - id: grafana_cloud
-    display_name: "Grafana Cloud API"
+    display_name: Grafana Cloud API
     category: cloud
     kind: api_key
     default_handle: grafana_cloud_personal
-    docs_url: "https://grafana.com/docs/grafana-cloud/learn-and-build/developer-resources/api-reference/cloud-api/"
-    allowed_domains: ["grafana.com"]
-    env_var_names: ["GRAFANA_CLOUD_API_TOKEN"]
-    keywords: ["grafana_cloud","monitoring","cloud"]
+    docs_url: https://grafana.com/docs/grafana-cloud/learn-and-build/developer-resources/api-reference/cloud-api/
+    allowed_domains:
+      - grafana.com
+    env_var_names:
+      - GRAFANA_CLOUD_API_TOKEN
+    keywords:
+      - grafana_cloud
+      - monitoring
+      - cloud
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "Cloud API access policy token only, not Grafana instance service account credentials."
+      - 'header:Authorization: Bearer {secret}'
+    notes: Cloud API access policy token only, not Grafana instance service account credentials.
+    support: partial
+    limitations:
+      - Covers the Grafana Cloud API (grafana.com/api) only, not per-stack Grafana, Prometheus or Loki endpoints.
 
   - id: rollbar
     display_name: "Rollbar"
@@ -161,17 +177,25 @@ providers:
       - "header:Authorization: OAuth {secret}"
 
   - id: checkly
-    display_name: "Checkly"
+    display_name: Checkly
     category: cloud
     kind: api_key
     default_handle: checkly_personal
-    docs_url: "https://www.checklyhq.com/docs/api/"
-    allowed_domains: ["api.checklyhq.com"]
-    env_var_names: ["CHECKLY_API_KEY"]
-    keywords: ["checkly","monitoring","testing"]
+    docs_url: https://www.checklyhq.com/docs/api/
+    allowed_domains:
+      - api.checklyhq.com
+    env_var_names:
+      - CHECKLY_API_KEY
+    keywords:
+      - checkly
+      - monitoring
+      - testing
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "Supply the non-secret x-checkly-account header separately."
+      - 'header:Authorization: Bearer {secret}'
+    notes: Supply the non-secret x-checkly-account header separately.
+    support: partial
+    limitations:
+      - Checkly also requires the non-secret X-Checkly-Account header (account ID) on every request; send it yourself.
 
   - id: launchdarkly
     display_name: "LaunchDarkly REST API"

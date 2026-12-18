@@ -1,13 +1,16 @@
 id: aws
 display_name: AWS Access Key
-aliases: [amazon-web-services, amazon-aws, s3, bedrock]
+aliases:
+  - amazon-web-services
+  - amazon-aws
+  - s3
+  - bedrock
 category: cloud
 kind: api_key
 default_handle: aws_personal
 create_key_url: https://console.aws.amazon.com/iam/
 docs_url: https://console.aws.amazon.com/iam/
-allowed_domains:
-  - "*.amazonaws.com"
+allowed_domains: []
 env_var_names:
   - AWS_
 keywords:
@@ -18,11 +21,18 @@ keywords:
   - ec2
   - bedrock
 key_patterns:
-  - regex: "^AKIA[0-9A-Z]{16}$"
+  - regex: ^AKIA[0-9A-Z]{16}$
     confidence: high
     description: AWS Access Key ID (AKIA*) — pair with AWS Secret Access Key for SigV4 requests
-  - regex: "^ASIA[0-9A-Z]{16}$"
+  - regex: ^ASIA[0-9A-Z]{16}$
     confidence: medium
     description: AWS temporary STS Access Key ID (ASIA*)
-inject:
-  - "header:Authorization: Bearer {secret}"
+inject: []
+support: unsupported
+domain_templates:
+  - template: <service>.<region>.amazonaws.com
+    variable: service,region
+    prompt: Which AWS service and region (for example s3 and us-east-1)?
+    example: s3.us-east-1.amazonaws.com
+limitations:
+  - AWS APIs require SigV4 request signing, which SealMux cannot inject; use `sealmux run --env` with the AWS SDK instead.

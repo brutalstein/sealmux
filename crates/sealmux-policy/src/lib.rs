@@ -7,6 +7,7 @@ pub mod error;
 pub mod howto;
 pub mod killswitch;
 pub mod placeholder;
+pub mod provider_validation;
 pub mod providers;
 pub mod token;
 
@@ -25,9 +26,15 @@ pub use placeholder::{
     PlaceholderLocation, PlaceholderRef, extract_placeholders, extract_url_placeholder_locations,
     substitute_placeholders, validate_placeholder_location,
 };
+pub use provider_validation::{
+    PROVIDER_CATEGORIES, RecipeIssue, RecipeOrigin, Severity, validate_provider_spec,
+    validate_registry_collisions,
+};
 pub use providers::{
-    Confidence, DetectionCandidate, DetectionResult, DomainTemplate, InjectRule, KeyPatternSpec,
-    ProviderLoadWarning, ProviderRegistry, ProviderSpec, ScopePreset, VerifySpec, propose_handle,
+    BasicAuthSpec, Confidence, DetectionCandidate, DetectionResult, DomainTemplate, InjectRule,
+    KeyPatternSpec, PROVIDER_SCHEMA_VERSION, ProviderLoadWarning, ProviderRegistry, ProviderSpec,
+    ScopePreset, SupportLevel, VerificationInfo, VerificationStatus, VerifySpec, propose_handle,
+    render_secret_template, template_secret_field,
 };
 pub use token::{
     AgentRateLimiter, AuthenticatedAgent, MintedAgentToken, authenticate_agent_token,

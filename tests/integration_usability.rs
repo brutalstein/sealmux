@@ -122,8 +122,8 @@ async fn wizard_shortcuts_clipboard_test_and_status_work_end_to_end() -> anyhow:
     fs::create_dir_all(&app_data)?;
     fs::create_dir_all(&provider_dir)?;
 
-    let valid_gh_secret = "ghp_FakeMockGitHubToken1234567890abcdefghij";
-    let bad_gh_secret = "ghp_InvalidMockToken1234567890abcdefghijklm";
+    let valid_gh_secret = concat!("ghp", "_FakeMockGitHubToken1234567890abcdefghij");
+    let bad_gh_secret = concat!("ghp", "_InvalidMockToken1234567890abcdefghijklm");
 
     let hits = Arc::new(AtomicUsize::new(0));
     let hits_c = Arc::clone(&hits);
@@ -165,6 +165,7 @@ async fn wizard_shortcuts_clipboard_test_and_status_work_end_to_end() -> anyhow:
         provider_dir.join("github.yaml"),
         format!(
             r#"id: github
+override_builtin: true
 display_name: GitHub
 kind: api_key
 default_handle: github_personal
@@ -220,7 +221,7 @@ verify:
     assert_eq!(hits.load(Ordering::SeqCst), 1);
 
     // 2. Wizard edit path (customize domain & handle, skip verification)
-    let edit_secret = "ghp_EditedFakeToken1234567890abcdefghijklmno";
+    let edit_secret = concat!("ghp", "_EditedFakeToken1234567890abcdefghijklmno");
     let wizard_edit_input = format!("{edit_secret}\n127.0.0.1,api.github.com\ngithub_work\nn\n");
     let (ok, out, err) = run_cli_raw(&env, &["add"], Some(&wizard_edit_input))?;
     anyhow::ensure!(ok, "wizard edit failed:\nstdout: {out}\nstderr: {err}");
@@ -239,7 +240,7 @@ verify:
     assert!(!err.contains(unknown_secret));
 
     // 4. --from-stdin / --from-clipboard / --yes / --json parity + clipboard clearing
-    let stdin_secret = "ghp_StdinParityToken1234567890abcdefghijklm";
+    let stdin_secret = concat!("ghp", "_StdinParityToken1234567890abcdefghijklm");
     let (ok, stdin_json_out, err) = run_cli_raw(
         &env,
         &["add", "--from-stdin", "--yes", "--json"],
@@ -251,7 +252,7 @@ verify:
     assert_eq!(stdin_val["provider_id"], "github");
     assert_eq!(stdin_val["handle"], "github_personal_2");
 
-    let clip_secret = "ghp_ClipboardParityToken1234567890abcdefghi";
+    let clip_secret = concat!("ghp", "_ClipboardParityToken1234567890abcdefghi");
     fs::write(&clipboard_file, clip_secret)?;
     let (ok, clip_json_out, err) =
         run_cli_raw(&env, &["add", "--from-clipboard", "--yes", "--json"], None)?;

@@ -1,6 +1,10 @@
 id: huggingface
 display_name: Hugging Face
-aliases: [hf, hugging-face, huggingface-hub, hugginface]
+aliases:
+  - hf
+  - hugging-face
+  - huggingface-hub
+  - hugginface
 category: ai
 kind: api_key
 default_handle: huggingface_personal
@@ -8,7 +12,7 @@ create_key_url: https://huggingface.co/settings/tokens
 docs_url: https://huggingface.co/settings/tokens
 allowed_domains:
   - huggingface.co
-  - "*.huggingface.co"
+  - router.huggingface.co
 env_var_names:
   - HUGGINGFACE_
   - HF_TOKEN
@@ -18,15 +22,21 @@ keywords:
   - transformers
   - inference
 key_patterns:
-  - regex: "^hf_[A-Za-z0-9]{20,}$"
+  - regex: ^hf_[A-Za-z0-9]{20,}$
     confidence: high
     description: Hugging Face access token (hf_*)
 inject:
-  - "header:Authorization: Bearer {secret}"
+  - 'header:Authorization: Bearer {secret}'
 verify:
   method: GET
   url: https://huggingface.co/api/whoami-v2
-  expected_status: [200]
+  expected_status:
+    - 200
   identity_fields:
     - name
     - fullname
+verification:
+  status: documented
+  sources:
+    - https://huggingface.co/docs/inference-providers/en/index
+  reviewed: '2026-12-18'

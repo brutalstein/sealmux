@@ -206,9 +206,9 @@ mod tests {
     fn dotenv_import_infers_domains_and_handles_comments_exports() {
         let dotenv = r#"
 # Production API Keys
-export OPENAI_API_KEY="sk-proj-test12345"
-ANTHROPIC_API_KEY='sk-ant-test67890' # inline comment
-GEMINI_API_KEY=AIzaSyTestKey123456
+export OPENAI_API_KEY="<fake-openai>"
+ANTHROPIC_API_KEY='<fake-anthropic>' # inline comment
+GEMINI_API_KEY=fake-gemini-value
 EMPTY_KEY=
 UNKNOWN_CUSTOM=secret-value-xyz
 "#;
@@ -223,7 +223,7 @@ UNKNOWN_CUSTOM=secret-value-xyz
         );
         assert_eq!(
             plan.credentials[2].allowed_domains,
-            vec!["*.googleapis.com"]
+            vec!["generativelanguage.googleapis.com"]
         );
         assert!(plan.credentials[3].allowed_domains.is_empty());
         assert_eq!(plan.warnings.len(), 2); // empty value + unknown custom domain

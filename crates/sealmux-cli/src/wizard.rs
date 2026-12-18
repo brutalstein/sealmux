@@ -13,8 +13,8 @@ use sealmux_core::models::{
     NewCredential, SessionStatus, validate_handle_name,
 };
 use sealmux_policy::{
-    Confidence, DlpEngine, DomainPolicy, ProviderRegistry, ProviderSpec, propose_handle,
-    validate_domain_pattern,
+    Confidence, DlpEngine, DomainPolicy, ProviderRegistry, ProviderSpec, SupportLevel,
+    propose_handle, validate_domain_pattern,
 };
 use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
@@ -277,7 +277,7 @@ async fn run_explicit_add(
             vault,
             &dlp,
             handle,
-            &raw_input,
+            &payload,
             spec,
             &normalized_domains,
             &InjectionPolicy::default(),
@@ -371,6 +371,9 @@ pub async fn run_add_wizard_with_io(
         let _ = writeln!(prompt_out, "Provider selected: {}", p.display_name);
         if let Some(ref docs) = p.docs_url {
             let _ = writeln!(prompt_out, "  Create or manage keys at: {docs}");
+        }
+        if let Some(ref basic) = p.basic_auth {
+            let _ = writeln!(prompt_out, "  Secret to paste: {}", basic.password_label);
         }
     }
 
@@ -511,6 +514,18 @@ pub async fn run_add_wizard_with_io(
             None
         };
 
+        if let Some(ref spec) = chosen_provider
+            && spec.support == SupportLevel::Unsupported
+            && !args.json_mode
+        {
+            let _ = writeln!(
+                prompt_out,
+                "Note: SealMux cannot inject {} credentials into requests ({}). The secret can still be stored for `sealmux run --env`.",
+                spec.display_name,
+                spec.limitations.join(" ")
+            );
+        }
+
         // Determine default domains
         let default_domains: Vec<String> = if !args.domains.is_empty() {
             args.domains
@@ -519,7 +534,31 @@ pub async fn run_add_wizard_with_io(
                 .map(|d| validate_domain_pattern(d))
                 .collect::<std::result::Result<Vec<_>, _>>()?
         } else if let Some(ref spec) = chosen_provider {
-            spec.allowed_domains.clone()
+            let mut domains = spec.allowed_domains.clone();
+            if !spec.domain_templates.is_empty() {
+                if args.yes {
+                    if domains.is_empty() {
+                        bail!(
+                            "{} hosts are per tenant ({}). Pass --domains with your exact host.",
+                            spec.display_name,
+                            spec.domain_templates
+                                .iter()
+                                .map(|t| t.template.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                    }
+                } else {
+                    for host in
+                        prompt_template_domains(prompt_out, reader, spec, domains.is_empty())?
+                    {
+                        if !domains.contains(&host) {
+                            domains.push(host);
+                        }
+                    }
+                }
+            }
+            domains
         } else {
             Vec::new()
         };
@@ -587,6 +626,15 @@ pub async fn run_add_wizard_with_io(
             }
         };
 
+        let cleaned_secret = Zeroizing::new(secret.expose_secret().trim().to_string());
+        let payload = build_provider_payload(
+            prompt_out,
+            reader,
+            args,
+            chosen_provider.as_ref(),
+            cleaned_secret.as_str(),
+        )?;
+
         // 3. Optional live verification
         let mut verify_outcome: Option<VerifyOutcome> = None;
         let mut account_label: Option<String> = None;
@@ -616,7 +664,7 @@ pub async fn run_add_wizard_with_io(
                     vault,
                     &dlp,
                     &final_handle,
-                    secret.expose_secret().trim(),
+                    &payload,
                     spec,
                     &final_domains,
                     &InjectionPolicy::default(),
@@ -655,7 +703,6 @@ pub async fn run_add_wizard_with_io(
         }
 
         // 4. Save credential & emit copy-ready instructions
-        let cleaned_secret = Zeroizing::new(secret.expose_secret().trim().to_string());
         let meta = vault.upsert_credential(NewCredential {
             handle: final_handle.clone(),
             allowed_domains: final_domains,
@@ -666,10 +713,7 @@ pub async fn run_add_wizard_with_io(
             tags: args.tags.clone(),
             provider_id: chosen_provider.as_ref().map(|p| p.id.clone()),
             account_label,
-            payload: CredentialPayload::ApiKey {
-                value: cleaned_secret.as_str().to_string(),
-                header_template: None,
-            },
+            payload,
         })?;
 
         let _ = vault.append_audit(NewAuditEvent {
@@ -719,6 +763,99 @@ pub async fn run_add_wizard_with_io(
 
         return Ok(0);
     }
+}
+
+/// Build the stored payload for a provider: `login_password` recipes with `basic_auth` pair the
+/// pasted secret (the Basic password) with a documented fixed username or a prompted one.
+fn build_provider_payload(
+    out: &mut dyn Write,
+    reader: &mut dyn BufRead,
+    args: &AddCommandArgs,
+    spec: Option<&ProviderSpec>,
+    secret: &str,
+) -> Result<CredentialPayload> {
+    let Some(basic) = spec
+        .filter(|s| s.kind == CredentialKind::LoginPassword)
+        .and_then(|s| s.basic_auth.as_ref())
+    else {
+        return Ok(CredentialPayload::ApiKey {
+            value: secret.to_string(),
+            header_template: None,
+        });
+    };
+    let username = if let Some(fixed) = &basic.fixed_username {
+        fixed.clone()
+    } else if let Some(user) = args.username.as_deref().filter(|u| !u.trim().is_empty()) {
+        user.trim().to_string()
+    } else if args.yes {
+        bail!(
+            "This provider uses HTTP Basic auth: pass --username <{}>.",
+            basic.username_label
+        );
+    } else {
+        let user = prompt_line(out, reader, &format!("{}: ", basic.username_label))?;
+        if user.is_empty() {
+            bail!(
+                "{} is required. Cancelled without saving.",
+                basic.username_label
+            );
+        }
+        user
+    };
+    if username.contains(':') {
+        bail!("HTTP Basic usernames cannot contain ':'.");
+    }
+    Ok(CredentialPayload::LoginPassword {
+        username,
+        password: secret.to_string(),
+        totp: None,
+        login_url: None,
+    })
+}
+
+/// Ask for tenant identifiers and resolve the provider's domain templates into exact hosts.
+/// Each answer must be a single DNS label, so it can never widen the Domain-Lock.
+fn prompt_template_domains(
+    out: &mut dyn Write,
+    reader: &mut dyn BufRead,
+    spec: &ProviderSpec,
+    required: bool,
+) -> Result<Vec<String>> {
+    let mut values: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut hosts = Vec::new();
+    for tpl in &spec.domain_templates {
+        let _ = writeln!(
+            out,
+            "{} (host pattern {}, e.g. {})",
+            tpl.prompt, tpl.template, tpl.example
+        );
+        for var in tpl.variables() {
+            if values.contains_key(var) {
+                continue;
+            }
+            let suffix = if required {
+                ""
+            } else {
+                " (leave empty to skip)"
+            };
+            let answer = prompt_line(out, reader, &format!("  <{var}>{suffix}: "))?;
+            if answer.is_empty() {
+                if required {
+                    bail!(
+                        "<{var}> is required to build the {} host.",
+                        spec.display_name
+                    );
+                }
+                return Ok(hosts);
+            }
+            values.insert(var.to_string(), answer);
+        }
+        let host = tpl.resolve(&values).map_err(|e| anyhow::anyhow!(e))?;
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    Ok(hosts)
 }
 
 fn prompt_line(out: &mut dyn Write, reader: &mut dyn BufRead, prompt: &str) -> Result<String> {

@@ -1,6 +1,9 @@
 id: slack
 display_name: Slack
-aliases: [slack-bot, slack-app, slak]
+aliases:
+  - slack-bot
+  - slack-app
+  - slak
 category: comms
 kind: api_key
 default_handle: slack_personal
@@ -8,7 +11,6 @@ create_key_url: https://api.slack.com/apps
 docs_url: https://api.slack.com/apps
 allowed_domains:
   - slack.com
-  - "*.slack.com"
 env_var_names:
   - SLACK_
 keywords:
@@ -17,21 +19,22 @@ keywords:
   - workspace
   - message
 key_patterns:
-  - regex: "^xoxb-[A-Za-z0-9-]{20,}$"
+  - regex: ^xoxb-[A-Za-z0-9-]{20,}$
     confidence: high
     description: Slack bot token (xoxb-*)
-  - regex: "^xoxp-[A-Za-z0-9-]{20,}$"
+  - regex: ^xoxp-[A-Za-z0-9-]{20,}$
     confidence: high
     description: Slack user token (xoxp-*)
-  - regex: "^xox[ea]-[A-Za-z0-9-]{20,}$"
+  - regex: ^xox[ea]-[A-Za-z0-9-]{20,}$
     confidence: medium
     description: Slack app or enterprise token
 inject:
-  - "header:Authorization: Bearer {secret}"
+  - 'header:Authorization: Bearer {secret}'
 verify:
   method: POST
   url: https://slack.com/api/auth.test
-  expected_status: [200]
+  expected_status:
+    - 200
   identity_fields:
     - user
     - team

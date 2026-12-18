@@ -43,17 +43,27 @@ providers:
     notes: "Production organization access token; configure the documented sandbox host separately."
 
   - id: square
-    display_name: "Square Production API"
+    display_name: Square Production API
     category: payments
     kind: api_key
     default_handle: square_personal
-    docs_url: "https://developer.squareup.com/reference/square"
-    allowed_domains: ["connect.squareup.com"]
-    env_var_names: ["SQUARE_ACCESS_TOKEN"]
-    keywords: ["square","payments","commerce"]
+    docs_url: https://developer.squareup.com/reference/square
+    allowed_domains:
+      - connect.squareup.com
+    env_var_names:
+      - SQUARE_ACCESS_TOKEN
+    keywords:
+      - square
+      - payments
+      - commerce
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "Production token only; sandbox uses connect.squareupsandbox.com. Supply Square-Version as documented."
+      - 'header:Authorization: Bearer {secret}'
+    notes: Production token only; sandbox uses connect.squareupsandbox.com. Supply Square-Version as documented.
+    verification:
+      status: documented
+      sources:
+        - https://developer.squareup.com/docs/build-basics/access-tokens
+      reviewed: '2026-12-18'
 
   - id: mollie
     display_name: "Mollie"
@@ -80,17 +90,27 @@ providers:
       - "header:Authorization: Bearer {secret}"
 
   - id: flutterwave
-    display_name: "Flutterwave v3"
+    display_name: Flutterwave v3
     category: payments
     kind: api_key
     default_handle: flutterwave_personal
-    docs_url: "https://developer.flutterwave.com/"
-    allowed_domains: ["api.flutterwave.com"]
-    env_var_names: ["FLW_SECRET_KEY"]
-    keywords: ["flutterwave","payments","commerce"]
+    docs_url: https://developer.flutterwave.com/
+    allowed_domains:
+      - api.flutterwave.com
+    env_var_names:
+      - FLW_SECRET_KEY
+    keywords:
+      - flutterwave
+      - payments
+      - commerce
     inject:
-      - "header:Authorization: Bearer {secret}"
-    notes: "For the v3 secret-key API; newer OAuth flows are not managed by this recipe."
+      - 'header:Authorization: Bearer {secret}'
+    notes: For the v3 secret-key API; newer OAuth flows are not managed by this recipe.
+    verification:
+      status: documented
+      sources:
+        - https://developer.flutterwave.com/docs/authentication
+      reviewed: '2026-12-18'
 
   - id: mercado_pago
     display_name: "Mercado Pago"

@@ -118,14 +118,20 @@ providers:
       - "header:Authorization: Bearer {secret}"
 
   - id: novu
-    display_name: "Novu"
+    display_name: Novu
     category: comms
     kind: api_key
     default_handle: novu_personal
-    docs_url: "https://docs.novu.co/"
-    allowed_domains: ["api.novu.co"]
-    env_var_names: ["NOVU_SECRET_KEY"]
-    keywords: ["novu","notifications","workflow"]
+    docs_url: https://docs.novu.co/
+    allowed_domains:
+      - api.novu.co
+      - eu.api.novu.co
+    env_var_names:
+      - NOVU_SECRET_KEY
+    keywords:
+      - novu
+      - notifications
+      - workflow
     inject:
-      - "header:Authorization: ApiKey {secret}"
+      - 'header:Authorization: ApiKey {secret}'
 

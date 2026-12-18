@@ -2,17 +2,17 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use reqwest::Method;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use sealmux_core::VaultRepository;
 use sealmux_core::models::{AuditDecision, CredentialPayload, NewAuditEvent};
 use sealmux_policy::{
     DlpEngine, DlpScrubber, DomainPolicy, InjectRule, ProviderRegistry, ProviderSpec,
-    validate_resolved_ips,
+    render_secret_template, validate_resolved_ips,
 };
-use secrecy::SecretString;
 use secrecy::zeroize::Zeroizing;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -75,35 +75,11 @@ pub async fn verify_saved_handle(
         });
     };
 
-    let secret_opt: Option<Zeroizing<String>> = match cred.payload() {
-        CredentialPayload::ApiKey { value, .. } => Some(Zeroizing::new(value.clone())),
-        CredentialPayload::Oauth2 { access_token, .. } => {
-            access_token.as_ref().map(|t| Zeroizing::new(t.clone()))
-        }
-        _ => None,
-    };
-
-    let Some(secret_val) = secret_opt else {
-        return Ok(VerifyOutcome {
-            handle: handle.to_string(),
-            verified: false,
-            skipped: true,
-            provider_id: Some(spec.id.clone()),
-            provider_name: Some(spec.display_name.clone()),
-            status_code: None,
-            identity: None,
-            message: format!(
-                "Live verification is not applicable for credential kind `{}`.",
-                cred.meta.kind.as_str()
-            ),
-        });
-    };
-
     let outcome = verify_secret_against_provider(
         vault,
         dlp,
         handle,
-        &secret_val,
+        cred.payload(),
         spec,
         &cred.meta.allowed_domains,
         &cred.meta.injection_policy,
@@ -128,7 +104,7 @@ pub async fn verify_secret_against_provider(
     vault: &dyn VaultRepository,
     dlp: &DlpEngine,
     handle: &str,
-    secret_val: &str,
+    payload: &CredentialPayload,
     spec: &ProviderSpec,
     allowed_domains: &[String],
     injection_policy: &sealmux_core::models::InjectionPolicy,
@@ -252,10 +228,27 @@ pub async fn verify_secret_against_provider(
         _ => None,
     });
 
+    let not_applicable = |reason: String| VerifyOutcome {
+        handle: handle.to_string(),
+        verified: false,
+        skipped: true,
+        provider_id: Some(spec.id.clone()),
+        provider_name: Some(spec.display_name.clone()),
+        status_code: None,
+        identity: None,
+        message: reason,
+    };
+
     if let Some((hdr_name, template)) = header_rule {
         let name = HeaderName::from_bytes(hdr_name.as_bytes())
             .with_context(|| format!("invalid inject header name `{hdr_name}`"))?;
-        let rendered = Zeroizing::new(template.replace("{secret}", secret_val.trim()));
+        let Some(rendered) = render_secret_template(template, payload) else {
+            return Ok(not_applicable(format!(
+                "Live verification is not applicable: a `{}` credential cannot fill `{hdr_name}: {template}`.",
+                payload.kind().as_str()
+            )));
+        };
+        let rendered = Zeroizing::new(rendered.trim().to_string());
         let val = HeaderValue::from_str(&rendered).map_err(|_| {
             anyhow::anyhow!("secret contains characters invalid for HTTP header `{hdr_name}`")
         })?;
@@ -264,14 +257,21 @@ pub async fn verify_secret_against_provider(
         InjectRule::Query { param } => Some(param.as_str()),
         _ => None,
     }) {
+        let Some(secret) = payload.resolve_field(None) else {
+            return Ok(not_applicable(format!(
+                "Live verification is not applicable for credential kind `{}`.",
+                payload.kind().as_str()
+            )));
+        };
         request_url
             .query_pairs_mut()
-            .append_pair(param, secret_val.trim());
+            .append_pair(param, secret.expose_secret().trim());
     } else {
-        bail!(
-            "provider `{}` has no supported header or query inject rule",
-            spec.id
-        );
+        return Ok(not_applicable(format!(
+            "{} has no injectable header or query rule (support: {}); nothing to verify.",
+            spec.display_name,
+            spec.support.as_str()
+        )));
     }
 
     #[allow(deprecated)]
@@ -359,10 +359,12 @@ pub async fn verify_secret_against_provider(
     }
     let raw_text = String::from_utf8_lossy(&raw_bytes);
     let candidate_dlp = DlpEngine::new();
-    candidate_dlp.rebuild(&[(
-        handle.to_string(),
-        SecretString::from(secret_val.trim().to_string()),
-    )]);
+    let candidate_secrets: Vec<(String, SecretString)> = payload
+        .extract_dlp_secrets()
+        .into_iter()
+        .map(|secret| (handle.to_string(), secret))
+        .collect();
+    candidate_dlp.rebuild(&candidate_secrets);
     let (vault_scrubbed, _) = dlp.scrub_text(&raw_text);
     let (scrubbed_text, _) = candidate_dlp.scrub_text(&vault_scrubbed);
 

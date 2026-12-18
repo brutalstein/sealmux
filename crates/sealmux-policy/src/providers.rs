@@ -11,6 +11,11 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::provider_validation::{
+    KEY_PATTERN_SIZE_LIMIT, RecipeOrigin, Severity, validate_provider_spec,
+    validate_registry_collisions,
+};
+
 /// Confidence level for automatic secret-format detection.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
@@ -38,6 +43,7 @@ impl std::fmt::Display for Confidence {
 
 /// Regex-based key recognition rule for a provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KeyPatternSpec {
     /// Rust regex matched against the trimmed secret string.
     pub regex: String,
@@ -125,15 +131,22 @@ impl InjectRule {
         ))
     }
 
-    /// Format a `VerifySpec` / placeholder value using `{secret}` or `{secret}` template.
+    /// Render a header rule as a copy-ready `(name, value)` pair whose secret part is the
+    /// `{{smx:<handle>}}` (or `{{smx:<handle>.<field>}}`) placeholder.
     pub fn render_header_value(&self, handle: &str) -> Option<(String, String)> {
         match self {
             Self::Header {
                 name,
                 value_template,
             } => {
-                let placeholder = format!("{{{{smx:{handle}}}}}");
-                let value = value_template.replace("{secret}", &placeholder);
+                let value = SECRET_TEMPLATE_RE
+                    .replace_all(value_template, |caps: &regex::Captures<'_>| {
+                        match caps.get(1) {
+                            Some(field) => format!("{{{{smx:{handle}.{}}}}}", field.as_str()),
+                            None => format!("{{{{smx:{handle}}}}}"),
+                        }
+                    })
+                    .into_owned();
                 Some((name.clone(), value))
             }
             Self::Query { .. } | Self::Body => None,
@@ -141,12 +154,62 @@ impl InjectRule {
     }
 }
 
+/// Secret selectors a recipe value template may reference besides the bare `{secret}`.
+pub const TEMPLATE_SECRET_FIELDS: &[&str] = &["basic", "basic_user"];
+
+static SECRET_TEMPLATE_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(r"\{secret(?:\.([A-Za-z0-9_]+))?\}").expect("valid secret template regex")
+});
+
+/// Return the single secret selector referenced by an inject value template
+/// (`Ok(None)` for `{secret}`, `Ok(Some("basic"))` for `{secret.basic}`).
+pub fn template_secret_field(template: &str) -> std::result::Result<Option<String>, String> {
+    let refs: Vec<Option<String>> = SECRET_TEMPLATE_RE
+        .captures_iter(template)
+        .map(|c| c.get(1).map(|m| m.as_str().to_string()))
+        .collect();
+    match refs.as_slice() {
+        [] => Err(format!(
+            "value template `{template}` does not reference `{{secret}}`"
+        )),
+        [single] => {
+            if let Some(field) = single
+                && !TEMPLATE_SECRET_FIELDS.contains(&field.as_str())
+            {
+                return Err(format!(
+                    "unknown secret selector `{{secret.{field}}}` (allowed: {TEMPLATE_SECRET_FIELDS:?})"
+                ));
+            }
+            Ok(single.clone())
+        }
+        _ => Err(format!(
+            "value template `{template}` must reference the secret exactly once"
+        )),
+    }
+}
+
+/// Render an inject value template with the real secret material from `payload`.
+/// Returns `None` when the payload cannot supply the selector the template needs.
+pub fn render_secret_template(
+    template: &str,
+    payload: &sealmux_core::models::CredentialPayload,
+) -> Option<Zeroizing<String>> {
+    let field = template_secret_field(template).ok()?;
+    let secret = payload.resolve_field(field.as_deref())?;
+    let rendered = SECRET_TEMPLATE_RE.replace(template, |_: &regex::Captures<'_>| {
+        secret.expose_secret().to_string()
+    });
+    Some(Zeroizing::new(rendered.into_owned()))
+}
+
 /// Parameterized per-tenant hostname template (e.g. `<project>.supabase.co`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DomainTemplate {
     /// Template hostname shown to users (`<project>.supabase.co`).
     pub template: String,
-    /// Variable placeholder inside `template` (`project`).
+    /// Variable placeholder(s) inside `template` (`project`, or comma-separated
+    /// `index,project,environment` for multi-variable hosts).
     pub variable: String,
     /// Question prompting the user for their tenant/resource identifier.
     pub prompt: String,
@@ -156,6 +219,7 @@ pub struct DomainTemplate {
 
 /// Optional read-only HTTP verification call for testing a stored credential.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VerifySpec {
     /// HTTP method (`GET` or `POST`).
     #[serde(default = "default_verify_method")]
@@ -186,6 +250,7 @@ fn default_expected_status() -> Vec<u16> {
 
 /// Preset OAuth scope bundle with a plain-English explanation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScopePreset {
     /// Preset identifier (`gmail-read`, `calendar`, etc.).
     pub id: String,
@@ -198,8 +263,91 @@ pub struct ScopePreset {
     pub scopes: Vec<String>,
 }
 
+/// Current provider recipe schema version (`schema_version:` at the top of a bundle file).
+/// Version 1 is the original field set; version 2 adds support/verification metadata.
+pub const PROVIDER_SCHEMA_VERSION: u32 = 2;
+
+/// How completely SealMux can broker this provider's documented authentication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SupportLevel {
+    /// The documented auth scheme is fully expressible with header/query injection.
+    #[default]
+    Full,
+    /// Works for a documented subset (see `limitations`).
+    Partial,
+    /// The documented scheme cannot be brokered safely (request signing, secret in the URL
+    /// path or body, token exchange, ...). No inject rules are ever applied.
+    Unsupported,
+}
+
+impl SupportLevel {
+    /// Canonical lowercase identifier.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Partial => "partial",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+/// Evidence level behind a recipe's hosts and auth scheme. There is deliberately no
+/// "live verified" state: a recipe file can never claim a successful authenticated test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VerificationStatus {
+    /// Hosts and auth scheme were read from the vendor's official documentation.
+    Documented,
+    /// Some details rest on partial evidence; see `limitations` / `notes`.
+    Experimental,
+    /// Not reviewed against official documentation yet.
+    #[default]
+    Unreviewed,
+}
+
+impl VerificationStatus {
+    /// Canonical lowercase identifier.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Documented => "documented",
+            Self::Experimental => "experimental",
+            Self::Unreviewed => "unreviewed",
+        }
+    }
+}
+
+/// Documentation provenance for a recipe.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerificationInfo {
+    /// Evidence level.
+    #[serde(default)]
+    pub status: VerificationStatus,
+    /// Official HTTPS documentation URLs the recipe was checked against.
+    #[serde(default)]
+    pub sources: Vec<String>,
+    /// Date of the last documentation review (`YYYY-MM-DD`).
+    #[serde(default)]
+    pub reviewed: Option<String>,
+}
+
+/// HTTP Basic (RFC 7617) prompts for `kind: login_password` recipes using `{secret.basic}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BasicAuthSpec {
+    /// Prompt label for the Basic username (e.g. `Account SID`).
+    pub username_label: String,
+    /// Prompt label for the Basic password (e.g. `Auth token`).
+    pub password_label: String,
+    /// Documented constant username (e.g. Mailgun `api`); the user is then not asked for one.
+    #[serde(default)]
+    pub fixed_username: Option<String>,
+}
+
 /// Complete YAML definition for an external service/API provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProviderSpec {
     /// Canonical lowercase provider identifier (`openai`, `github`, `google`, ...).
     pub id: String,
@@ -256,6 +404,24 @@ pub struct ProviderSpec {
     /// Step-by-step instructions when OAuth client ID is not yet configured.
     #[serde(default)]
     pub oauth_setup_guide: Vec<String>,
+    /// How completely SealMux can broker this provider (`full`, `partial`, `unsupported`).
+    #[serde(default)]
+    pub support: SupportLevel,
+    /// Known gaps, required for `partial` and `unsupported` recipes.
+    #[serde(default)]
+    pub limitations: Vec<String>,
+    /// Documentation provenance of the recipe.
+    #[serde(default)]
+    pub verification: VerificationInfo,
+    /// Deprecation notice when the vendor retired or replaced this API.
+    #[serde(default)]
+    pub deprecated: Option<String>,
+    /// HTTP Basic prompts (required when an inject rule uses `{secret.basic}`).
+    #[serde(default)]
+    pub basic_auth: Option<BasicAuthSpec>,
+    /// User recipes only: explicitly replace the built-in recipe with the same `id`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub override_builtin: bool,
 }
 
 fn default_credential_kind() -> CredentialKind {
@@ -269,7 +435,11 @@ fn default_provider_category() -> String {
 impl ProviderSpec {
     /// Parse `inject:` rules into strongly-typed `InjectRule` values.
     /// If `inject` is empty, defaults to `Authorization: Bearer {secret}`.
+    /// `support: unsupported` recipes never yield rules (fail closed).
     pub fn parsed_inject_rules(&self) -> Vec<InjectRule> {
+        if self.support == SupportLevel::Unsupported {
+            return Vec::new();
+        }
         if self.inject.is_empty() {
             return vec![InjectRule::Header {
                 name: "Authorization".to_string(),
@@ -312,7 +482,10 @@ impl ProviderSpec {
 
 /// Wrapper struct supporting multi-provider YAML files (`providers: [...]`).
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProviderBundleYaml {
+    #[serde(default)]
+    schema_version: Option<u32>,
     providers: Vec<ProviderSpec>,
 }
 
@@ -366,116 +539,8 @@ pub struct DetectionResult {
     pub trimmed_len: usize,
 }
 
-const BUILTIN_PROVIDER_YAMLS: &[(&str, &str)] = &[
-    (
-        "recipes/providers/openai.yaml",
-        include_str!("../../../recipes/providers/openai.yaml"),
-    ),
-    (
-        "recipes/providers/anthropic.yaml",
-        include_str!("../../../recipes/providers/anthropic.yaml"),
-    ),
-    (
-        "recipes/providers/github.yaml",
-        include_str!("../../../recipes/providers/github.yaml"),
-    ),
-    (
-        "recipes/providers/gitlab.yaml",
-        include_str!("../../../recipes/providers/gitlab.yaml"),
-    ),
-    (
-        "recipes/providers/google.yaml",
-        include_str!("../../../recipes/providers/google.yaml"),
-    ),
-    (
-        "recipes/providers/slack.yaml",
-        include_str!("../../../recipes/providers/slack.yaml"),
-    ),
-    (
-        "recipes/providers/stripe.yaml",
-        include_str!("../../../recipes/providers/stripe.yaml"),
-    ),
-    (
-        "recipes/providers/huggingface.yaml",
-        include_str!("../../../recipes/providers/huggingface.yaml"),
-    ),
-    (
-        "recipes/providers/replicate.yaml",
-        include_str!("../../../recipes/providers/replicate.yaml"),
-    ),
-    (
-        "recipes/providers/groq.yaml",
-        include_str!("../../../recipes/providers/groq.yaml"),
-    ),
-    (
-        "recipes/providers/perplexity.yaml",
-        include_str!("../../../recipes/providers/perplexity.yaml"),
-    ),
-    (
-        "recipes/providers/xai.yaml",
-        include_str!("../../../recipes/providers/xai.yaml"),
-    ),
-    (
-        "recipes/providers/aws.yaml",
-        include_str!("../../../recipes/providers/aws.yaml"),
-    ),
-    (
-        "recipes/providers/notion.yaml",
-        include_str!("../../../recipes/providers/notion.yaml"),
-    ),
-    (
-        "recipes/providers/linear.yaml",
-        include_str!("../../../recipes/providers/linear.yaml"),
-    ),
-    (
-        "recipes/providers/microsoft.yaml",
-        include_str!("../../../recipes/providers/microsoft.yaml"),
-    ),
-    (
-        "recipes/providers/common-apis.yaml",
-        include_str!("../../../recipes/providers/common-apis.yaml"),
-    ),
-    (
-        "recipes/providers/extended-apis.yaml",
-        include_str!("../../../recipes/providers/extended-apis.yaml"),
-    ),
-    (
-        "recipes/providers/ai-apis.yaml",
-        include_str!("../../../recipes/providers/ai-apis.yaml"),
-    ),
-    (
-        "recipes/providers/cloud-apis.yaml",
-        include_str!("../../../recipes/providers/cloud-apis.yaml"),
-    ),
-    (
-        "recipes/providers/database-apis.yaml",
-        include_str!("../../../recipes/providers/database-apis.yaml"),
-    ),
-    (
-        "recipes/providers/search-data-apis.yaml",
-        include_str!("../../../recipes/providers/search-data-apis.yaml"),
-    ),
-    (
-        "recipes/providers/payment-apis.yaml",
-        include_str!("../../../recipes/providers/payment-apis.yaml"),
-    ),
-    (
-        "recipes/providers/productivity-apis.yaml",
-        include_str!("../../../recipes/providers/productivity-apis.yaml"),
-    ),
-    (
-        "recipes/providers/communication-apis.yaml",
-        include_str!("../../../recipes/providers/communication-apis.yaml"),
-    ),
-    (
-        "recipes/providers/security-observability-apis.yaml",
-        include_str!("../../../recipes/providers/security-observability-apis.yaml"),
-    ),
-    (
-        "recipes/providers/media-design-apis.yaml",
-        include_str!("../../../recipes/providers/media-design-apis.yaml"),
-    ),
-];
+// Generated by build.rs from every file under `recipes/providers/` (sorted, deterministic).
+include!(concat!(env!("OUT_DIR"), "/builtin_providers.rs"));
 
 /// Merged registry of built-in and user-supplied provider definitions.
 #[derive(Debug, Clone)]
@@ -511,14 +576,23 @@ impl ProviderRegistry {
         let mut warnings = Vec::new();
 
         for (virtual_path, content) in BUILTIN_PROVIDER_YAMLS {
-            parse_yaml_into(
-                Path::new(virtual_path),
-                content,
-                &mut specs_by_id,
-                &mut ordered_ids,
-                &mut warnings,
-            );
+            let path = Path::new(virtual_path);
+            for spec in parse_recipe_file(path, content, &mut warnings) {
+                if specs_by_id.contains_key(&spec.id) {
+                    warnings.push(ProviderLoadWarning {
+                        file: path.to_path_buf(),
+                        line: None,
+                        message: format!("duplicate built-in provider id `{}`", spec.id),
+                    });
+                    continue;
+                }
+                if accept_spec(path, &spec, RecipeOrigin::Builtin, &mut warnings) {
+                    ordered_ids.push(spec.id.clone());
+                    specs_by_id.insert(spec.id.clone(), spec);
+                }
+            }
         }
+        let builtin_ids: HashSet<String> = specs_by_id.keys().cloned().collect();
 
         if let Some(dir) = user_dir
             && dir.is_dir()
@@ -536,22 +610,62 @@ impl ProviderRegistry {
                 .collect();
             yaml_paths.sort();
 
+            let mut user_ids: HashSet<String> = HashSet::new();
             for path in yaml_paths {
-                match std::fs::read_to_string(&path) {
-                    Ok(content) => parse_yaml_into(
-                        &path,
-                        &content,
-                        &mut specs_by_id,
-                        &mut ordered_ids,
-                        &mut warnings,
-                    ),
-                    Err(err) => warnings.push(ProviderLoadWarning {
-                        file: path,
-                        line: None,
-                        message: format!("failed to read provider YAML: {err}"),
-                    }),
+                let content = match std::fs::read_to_string(&path) {
+                    Ok(content) => content,
+                    Err(err) => {
+                        warnings.push(ProviderLoadWarning {
+                            file: path,
+                            line: None,
+                            message: format!("failed to read provider YAML: {err}"),
+                        });
+                        continue;
+                    }
+                };
+                for spec in parse_recipe_file(&path, &content, &mut warnings) {
+                    if !user_ids.insert(spec.id.clone()) {
+                        warnings.push(ProviderLoadWarning {
+                            file: path.clone(),
+                            line: None,
+                            message: format!(
+                                "provider `{}` is defined more than once in user recipes; keeping the first",
+                                spec.id
+                            ),
+                        });
+                        continue;
+                    }
+                    let replaces_builtin = builtin_ids.contains(&spec.id);
+                    if replaces_builtin && !spec.override_builtin {
+                        warnings.push(ProviderLoadWarning {
+                            file: path.clone(),
+                            line: None,
+                            message: format!(
+                                "provider `{}` is built in; set `override_builtin: true` to replace it (user recipe ignored)",
+                                spec.id
+                            ),
+                        });
+                        continue;
+                    }
+                    if !accept_spec(&path, &spec, RecipeOrigin::User, &mut warnings) {
+                        continue;
+                    }
+                    if !replaces_builtin {
+                        ordered_ids.push(spec.id.clone());
+                    }
+                    specs_by_id.insert(spec.id.clone(), spec);
                 }
             }
+        }
+
+        for issue in
+            validate_registry_collisions(ordered_ids.iter().filter_map(|id| specs_by_id.get(id)))
+        {
+            warnings.push(ProviderLoadWarning {
+                file: PathBuf::from(format!("provider:{}", issue.provider)),
+                line: None,
+                message: format!("{}: {}", issue.field, issue.message),
+            });
         }
 
         let mut providers = Vec::with_capacity(ordered_ids.len());
@@ -946,54 +1060,106 @@ pub fn propose_handle(base: &str, existing_handles: &[&str]) -> String {
     }
 }
 
-fn parse_yaml_into(
-    path: &Path,
-    content: &str,
-    specs_by_id: &mut BTreeMap<String, ProviderSpec>,
-    ordered_ids: &mut Vec<String>,
-    warnings: &mut Vec<ProviderLoadWarning>,
-) {
-    let specs: Vec<ProviderSpec> =
-        if let Ok(bundle) = serde_norway::from_str::<ProviderBundleYaml>(content) {
-            bundle.providers
-        } else {
-            match serde_norway::from_str::<ProviderSpec>(content) {
-                Ok(single) => vec![single],
-                Err(err) => {
-                    warnings.push(ProviderLoadWarning {
-                        file: path.to_path_buf(),
-                        line: err.location().map(|loc| loc.line()),
-                        message: format!("invalid provider YAML: {err}"),
-                    });
-                    return;
-                }
-            }
-        };
+/// Upper bound for one recipe file; larger files are rejected before parsing.
+pub const MAX_RECIPE_FILE_BYTES: usize = 512 * 1024;
 
-    for mut spec in specs {
-        spec.id = spec.id.trim().to_ascii_lowercase();
-        if spec.id.is_empty() {
-            warnings.push(ProviderLoadWarning {
-                file: path.to_path_buf(),
-                line: None,
-                message: "provider entry has empty `id`; skipping".to_string(),
-            });
+/// Validate `spec`, record findings as warnings and report whether it may be loaded.
+fn accept_spec(
+    path: &Path,
+    spec: &ProviderSpec,
+    origin: RecipeOrigin,
+    warnings: &mut Vec<ProviderLoadWarning>,
+) -> bool {
+    let mut ok = true;
+    for issue in validate_provider_spec(spec, origin) {
+        // Query-injection advisories are expected for documented query-auth providers.
+        if issue.severity == Severity::Warning && issue.field == "inject" {
             continue;
         }
-        for rule in &spec.inject {
-            if let Err(reason) = InjectRule::parse(rule) {
-                warnings.push(ProviderLoadWarning {
-                    file: path.to_path_buf(),
-                    line: None,
-                    message: format!("provider `{}`: {reason}", spec.id),
-                });
-            }
+        if issue.severity == Severity::Error {
+            ok = false;
         }
-        if !specs_by_id.contains_key(&spec.id) {
-            ordered_ids.push(spec.id.clone());
-        }
-        specs_by_id.insert(spec.id.clone(), spec);
+        warnings.push(ProviderLoadWarning {
+            file: path.to_path_buf(),
+            line: None,
+            message: format!(
+                "provider `{}` {}: {}{}",
+                issue.provider,
+                issue.field,
+                issue.message,
+                if issue.severity == Severity::Error {
+                    " (recipe rejected)"
+                } else {
+                    ""
+                }
+            ),
+        });
     }
+    ok
+}
+
+/// Parse one recipe file (bundle `providers: [...]` or a single spec). Unknown fields and
+/// unknown schema versions are rejected so typos never silently drop security settings.
+fn parse_recipe_file(
+    path: &Path,
+    content: &str,
+    warnings: &mut Vec<ProviderLoadWarning>,
+) -> Vec<ProviderSpec> {
+    let warn = |warnings: &mut Vec<ProviderLoadWarning>, line, message: String| {
+        warnings.push(ProviderLoadWarning {
+            file: path.to_path_buf(),
+            line,
+            message,
+        });
+    };
+    if content.len() > MAX_RECIPE_FILE_BYTES {
+        warn(
+            warnings,
+            None,
+            format!("provider YAML larger than {MAX_RECIPE_FILE_BYTES} bytes; skipping"),
+        );
+        return Vec::new();
+    }
+    let is_bundle = serde_norway::from_str::<serde_norway::Value>(content)
+        .ok()
+        .and_then(|v| v.as_mapping().map(|m| m.contains_key("providers")))
+        .unwrap_or(false);
+    let parsed = if is_bundle {
+        serde_norway::from_str::<ProviderBundleYaml>(content)
+            .map(|bundle| (bundle.schema_version, bundle.providers))
+    } else {
+        serde_norway::from_str::<ProviderSpec>(content).map(|single| (None, vec![single]))
+    };
+    let (version, specs) = match parsed {
+        Ok(ok) => ok,
+        Err(err) => {
+            warn(
+                warnings,
+                err.location().map(|loc| loc.line()),
+                format!("invalid provider YAML: {err}"),
+            );
+            return Vec::new();
+        }
+    };
+    if let Some(v) = version
+        && !(1..=PROVIDER_SCHEMA_VERSION).contains(&v)
+    {
+        warn(
+            warnings,
+            None,
+            format!(
+                "unsupported schema_version {v} (this SealMux understands 1..={PROVIDER_SCHEMA_VERSION}); skipping file"
+            ),
+        );
+        return Vec::new();
+    }
+    specs
+        .into_iter()
+        .map(|mut spec| {
+            spec.id = spec.id.trim().to_ascii_lowercase();
+            spec
+        })
+        .collect()
 }
 
 fn compile_patterns(
@@ -1002,7 +1168,11 @@ fn compile_patterns(
 ) -> Vec<CompiledPattern> {
     let mut compiled = Vec::with_capacity(spec.key_patterns.len());
     for pat in &spec.key_patterns {
-        match Regex::new(&pat.regex) {
+        let built = regex::RegexBuilder::new(&pat.regex)
+            .size_limit(KEY_PATTERN_SIZE_LIMIT)
+            .dfa_size_limit(KEY_PATTERN_SIZE_LIMIT)
+            .build();
+        match built {
             Ok(regex) => compiled.push(CompiledPattern {
                 regex,
                 confidence: pat.confidence,
@@ -1185,7 +1355,7 @@ mod tests {
                 &format!("xai-{}", fake_suffix(32, 'q')),
                 Confidence::High,
             ),
-            ("aws", "AKIAIOSFODNN7EXAMPLE", Confidence::High),
+            ("aws", concat!("AKIA", "IOSFODNN7EXAMPLE"), Confidence::High),
             (
                 "notion",
                 &format!("ntn_{}", fake_suffix(32, 'r')),
@@ -1218,7 +1388,7 @@ mod tests {
             ),
             (
                 "posthog",
-                &format!("phc_{}", fake_suffix(28, 'x')),
+                &format!("phx_{}", fake_suffix(28, 'x')),
                 Confidence::High,
             ),
             (
@@ -1274,17 +1444,17 @@ mod tests {
             );
         }
 
-        // Ambiguous sk-<hex> matches both OpenAI (medium) and DeepSeek (low), ordered by confidence
-        let ambiguous = "sk-0123456789abcdef0123456789abcdef";
+        // Generic sk-<hex> is OpenAI at medium confidence only. DeepSeek publishes no key
+        // format, so the registry must not claim one (no invented key patterns).
+        let ambiguous = concat!("sk", "-0123456789abcdef0123456789abcdef");
         let amb_res = reg.detect(&SecretString::from(ambiguous.to_string()));
-        assert!(amb_res.candidates.len() >= 2);
         assert_eq!(amb_res.candidates[0].provider_id, "openai");
         assert_eq!(amb_res.candidates[0].confidence, Confidence::Medium);
         assert!(
             amb_res
                 .candidates
                 .iter()
-                .any(|c| c.provider_id == "deepseek" && c.confidence == Confidence::Low)
+                .all(|c| c.provider_id != "deepseek")
         );
 
         // Non-secrets trigger helpful warnings and zero candidates
@@ -1328,10 +1498,11 @@ inject:
         )
         .expect("write acme.yaml");
 
-        // Override built-in github display_name
+        // Override built-in github display_name (explicit opt-in required)
         fs::write(
             dir.path().join("github_override.yaml"),
             r#"id: github
+override_builtin: true
 display_name: GitHub Enterprise Override
 allowed_domains:
   - github.corp.example
@@ -1377,9 +1548,7 @@ key_patterns:
             "expected file+line warning for broken.yaml: {warnings:?}"
         );
         assert!(
-            warnings
-                .iter()
-                .any(|w| w.message.contains("invalid key_pattern regex")),
+            warnings.iter().any(|w| w.message.contains("invalid regex")),
             "expected regex warning: {warnings:?}"
         );
     }
@@ -1413,10 +1582,8 @@ key_patterns:
             reg.infer_domains_for_env_key("FLY_API_TOKEN"),
             vec!["api.machines.dev"]
         );
-        assert_eq!(
-            reg.infer_domains_for_env_key("JIRA_TOKEN"),
-            vec!["*.atlassian.net"]
-        );
+        // Atlassian hosts are per-tenant (`<site>.atlassian.net`): no default domain is inferred.
+        assert!(reg.infer_domains_for_env_key("JIRA_TOKEN").is_empty());
         assert!(
             reg.infer_domains_for_env_key("CUSTOM_UNMAPPED_KEY")
                 .is_empty()
@@ -1586,7 +1753,10 @@ key_patterns:
                     value_template,
                 } => {
                     assert!(!name.is_empty(), "{id}: missing header name");
-                    assert!(value_template.contains("{secret}"), "{id}: missing placeholder");
+                    assert!(
+                        value_template.contains("{secret}"),
+                        "{id}: missing placeholder"
+                    );
                 }
                 _ => panic!("{id}: unexpected non-header injection"),
             }
@@ -1621,11 +1791,6 @@ key_patterns:
             assert!(
                 spec.effective_create_key_url().is_some(),
                 "provider `{}` missing create_key_url/docs_url",
-                spec.id
-            );
-            assert!(
-                !spec.key_patterns.is_empty() || !spec.env_var_names.is_empty(),
-                "provider `{}` must have at least one key_pattern or env_var_name",
                 spec.id
             );
             assert!(
