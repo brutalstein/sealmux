@@ -25,10 +25,9 @@
 - Clean byte-for-byte rollback: `sealmux disconnect --agent cursor --restore`
 
 ## 5. Run Scripts / SDKs Without Plaintext Env Vars (`sealmux run`)
-- PowerShell: `$env:OPENAI_API_KEY = '__smx_ref_openai_personal__'; sealmux run -- python app.py`
-- bash / zsh: `OPENAI_API_KEY='__smx_ref_openai_personal__' sealmux run -- python app.py`
-- fish: `env OPENAI_API_KEY='__smx_ref_openai_personal__' sealmux run -- python app.py`
-- Or explicit mapping: `sealmux run --env OPENAI_API_KEY=smx:openai_personal -- python app.py`
+- Any shell (PowerShell, bash, zsh, fish): `sealmux run --env OPENAI_API_KEY=smx:openai_personal -- python app.py`
+- Field of a multi-field credential: `sealmux run --env STRIPE_KEY=smx:stripe_live.api_key -- node app.js`
+- Always pass `--env`: it scopes the run's ephemeral token to exactly those handles.
 
 ## 6. Rotate or Revoke Credentials
 - Rotate in place (keeps handle & narrow domains, uses hidden input): `sealmux rotate <handle>`

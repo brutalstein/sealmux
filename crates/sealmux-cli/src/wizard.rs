@@ -706,9 +706,14 @@ pub async fn run_add_wizard_with_io(
             )?;
             writeln!(stdout, "  Placeholder : {placeholder}")?;
             writeln!(stdout, "  Verify later: sealmux test {}", meta.handle)?;
+            let env_var = chosen_provider
+                .as_ref()
+                .map(|spec| spec.primary_env_var())
+                .unwrap_or_else(|| "<ENV_VAR>".to_string());
             writeln!(
                 stdout,
-                "  Run command : sealmux run -- <your-command>  (pass {placeholder} instead of the secret)"
+                "  Run command : sealmux run --env {env_var}=smx:{} -- <your-command>",
+                meta.handle
             )?;
         }
 

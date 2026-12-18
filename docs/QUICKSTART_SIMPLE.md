@@ -120,17 +120,10 @@ sealmux doctor --fix
 Now your AI agent uses a placeholder handle instead of a real secret — for example:
 
 - In MCP tool calls: `Authorization: Bearer {{smx:github_personal}}`
-- In scripts / CLIs wrapped with SealMux:
-
-```powershell
-# PowerShell:
-$env:OPENAI_API_KEY = "__smx_ref_openai_personal__"
-sealmux run -- python my_script.py
-```
+- In scripts / CLIs wrapped with SealMux (same command in PowerShell, bash, zsh and fish):
 
 ```bash
-# macOS / Linux:
-OPENAI_API_KEY="__smx_ref_openai_personal__" sealmux run -- python my_script.py
+sealmux run --env OPENAI_API_KEY=smx:openai_personal -- python my_script.py
 ```
 
 ---

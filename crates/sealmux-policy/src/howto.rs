@@ -1029,8 +1029,7 @@ fn build_provider_response(
         )
     };
     let clipboard_add_cmd = format!("sealmux add {} --handle {handle} --from-clipboard", spec.id);
-    let env_name = infer_primary_env_name(spec);
-    let run_example = format_run_example(shell, &env_name, &handle);
+    let run_example = format_run_example(&spec.primary_env_var(), &handle);
 
     let domain_summary = if !domain_templates.is_empty() {
         domain_templates
@@ -1164,30 +1163,9 @@ fn pick_oauth_scopes_hint(spec: &ProviderSpec, query: &str) -> Option<String> {
     }
 }
 
-fn infer_primary_env_name(spec: &ProviderSpec) -> String {
-    if let Some(raw) = spec.env_var_names.first() {
-        let clean = raw.trim();
-        if clean.ends_with('_') {
-            return format!("{clean}API_KEY");
-        }
-        return clean.to_string();
-    }
-    format!("{}_API_KEY", spec.id.to_ascii_uppercase())
-}
-
-fn format_run_example(shell: ShellKind, env_name: &str, handle: &str) -> String {
-    let ref_val = format!("__smx_ref_{handle}__");
-    match shell {
-        ShellKind::PowerShell => {
-            format!("$env:{env_name} = '{ref_val}'; sealmux run -- python app.py")
-        }
-        ShellKind::Fish => {
-            format!("env {env_name}='{ref_val}' sealmux run -- python app.py")
-        }
-        ShellKind::Bash | ShellKind::Zsh => {
-            format!("{env_name}='{ref_val}' sealmux run -- python app.py")
-        }
-    }
+/// Identical in every shell; `--env` also scopes the run token to this one handle.
+fn format_run_example(env_name: &str, handle: &str) -> String {
+    format!("sealmux run --env {env_name}=smx:{handle} -- python app.py")
 }
 
 fn asks_for_unknown_provider(query: &str) -> bool {
@@ -1507,7 +1485,7 @@ mod tests {
                 .usage_example
                 .as_deref()
                 .unwrap_or("")
-                .contains("$env:STRIPE_API_KEY = '__smx_ref_stripe_personal__'")
+                .contains("sealmux run --env STRIPE_API_KEY=smx:stripe_personal -- ")
         );
         assert!(!stripe_win.commands[0].command.contains("sk_"));
 
@@ -1528,7 +1506,7 @@ mod tests {
                 .usage_example
                 .as_deref()
                 .unwrap_or("")
-                .contains("OPENAI_API_KEY='__smx_ref_openai_personal_2__' sealmux run")
+                .contains("sealmux run --env OPENAI_API_KEY=smx:openai_personal_2 -- ")
         );
 
         let typo = resolve_howto(reg, "add supabse project key", ShellKind::Zsh, &[]);
