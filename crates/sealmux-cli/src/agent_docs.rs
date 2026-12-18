@@ -177,10 +177,9 @@ fn render_skill_md() -> String {
     format!(
         "---\n\
 name: sealmux\n\
-description: >\n\
-  Use whenever a user asks how to add, store, connect, use, rotate, revoke, or troubleshoot API keys,\n\
-  tokens, OAuth logins, mail credentials, web sessions, or secrets in a project using SealMux\n\
-  (including questions in English or Turkish like \"how do I add my Stripe API key?\" or \"OpenAI anahtarımı nasıl eklerim?\").\n\
+description: 'Use whenever a user asks how to add, store, connect, use, rotate, revoke, or troubleshoot API keys, \
+tokens, OAuth logins, mail credentials, web sessions, or secrets in a project using SealMux \
+(including questions in English or Turkish like \"how do I add my Stripe API key?\" or \"OpenAI anahtarımı nasıl eklerim?\").'\n\
 ---\n\n\
 # SealMux Assistant Skill (Zero-Exposure Credential Broker)\n\n\
 > Auto-generated single-source skill. Do not edit manually; regenerate with `sealmux agent-docs generate`.\n\n\
@@ -422,7 +421,7 @@ fn render_agents_md() -> String {
          - Missing Credential Request: `smx_request_credential` -> human runs `sealmux approve <request_id>` -> poll `smx_request_status`\n\
          - MCP Resources: `sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`\n\n\
          ## OpenAI Codex CLI Section\n\n\
-         - Connect Codex with `sealmux connect --agent codex --with-skill` (configures `~/.codex/config.toml` and `~/.codex/AGENTS.md` with `.sealmux.bak` backups).\n\
+         - Connect Codex with `sealmux connect --agent codex --with-skill` (configures `~/.codex/config.toml` with a `.sealmux.bak` backup and installs the skill in `~/.agents/skills/sealmux/`; your own `AGENTS.md` is never edited).\n\
          - Never run shell commands that print `~/.sealmux/vault.db`, `master.keyfile`, or secret env vars; always wrap SDK scripts with `sealmux run`.\n"
     )
 }

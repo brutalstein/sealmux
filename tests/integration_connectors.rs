@@ -347,15 +347,25 @@ fn connect_with_skill_installs_and_disconnect_restore_rolls_back_byte_for_byte()
         }
     }
 
-    // Verify existing user lines survived inside managed markdown files.
-    let claude_after = fs::read_to_string(&claude_md)?;
-    assert!(claude_after.contains("My Existing Claude Instructions"));
-    assert!(claude_after.contains("<!-- sealmux:start -->"));
-    let codex_after = fs::read_to_string(&codex_agents)?;
-    assert!(codex_after.contains("My Existing Codex Rules"));
-    assert!(codex_after.contains("<!-- sealmux:start -->"));
+    // The user's own global instruction files are never touched; skills live in owned folders.
+    assert_eq!(fs::read(&claude_md)?, orig_claude_md);
+    assert_eq!(fs::read(&codex_agents)?, orig_codex_agents);
+    assert!(!all_installed_skill_paths.contains(&claude_md));
+    assert!(!all_installed_skill_paths.contains(&codex_agents));
+    let claude_skill = home.join(".claude/skills/sealmux/SKILL.md");
+    let codex_skill = home.join(".agents/skills/sealmux/SKILL.md");
+    let opencode_skill = home.join(".config/opencode/skills/sealmux/SKILL.md");
+    for skill in [&claude_skill, &codex_skill, &opencode_skill] {
+        assert!(skill.is_file(), "missing skill {}", skill.display());
+        assert!(fs::read_to_string(skill)?.contains("name: sealmux"));
+    }
+    let vscode_rule = all_installed_skill_paths
+        .iter()
+        .find(|p| p.ends_with("sealmux.instructions.md"))
+        .expect("vscode instructions file");
+    assert!(fs::read_to_string(vscode_rule)?.starts_with("---\napplyTo: \"**\"\n---"));
 
-    // Disconnect --restore MUST restore pre-existing files byte-for-byte and delete newly created ones!
+    // Disconnect --restore deletes every created file and the empty skill folders.
     for kind in AgentKind::all() {
         let _ = registry.get(kind).disconnect(&ctx, &vault, true)?;
     }
@@ -363,15 +373,58 @@ fn connect_with_skill_installs_and_disconnect_restore_rolls_back_byte_for_byte()
     assert_eq!(fs::read(&codex_agents)?, orig_codex_agents);
 
     for p in all_installed_skill_paths {
-        if p == claude_md || p == codex_agents {
-            continue;
-        }
         assert!(
             !p.exists(),
             "newly created skill/rule file was not removed by disconnect --restore: {}",
             p.display()
         );
     }
+    assert!(!home.join(".claude/skills/sealmux").exists());
+    assert!(!home.join(".agents/skills/sealmux").exists());
 
+    Ok(())
+}
+
+#[test]
+fn project_scoped_skills_stay_inside_the_project() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().join("home");
+    let project = tmp.path().join("project");
+    let vault_dir = tmp.path().join("vault");
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(&project)?;
+    fs::create_dir_all(&vault_dir)?;
+    let project_claude_md = project.join("CLAUDE.md");
+    fs::write(&project_claude_md, "# Team rules\n")?;
+
+    let vault = SqliteVault::open(&vault_dir, MasterKey::generate()?)?;
+    let ctx = DiscoveryContext {
+        home_dir: home.clone(),
+        app_data_dir: None,
+        project_dir: Some(project.clone()),
+        mcp_url: "http://127.0.0.1:47821/mcp".to_string(),
+        proxy_url: "http://127.0.0.1:47822".to_string(),
+        ca_path: vault_dir.join("ca").join("sealmux-root-ca.pem"),
+        binary_path: PathBuf::from("/usr/local/bin/sealmux"),
+    };
+    let registry = ConnectorRegistry::new();
+    let opts = ConnectOptions {
+        with_skill: true,
+        ..Default::default()
+    };
+    for kind in [AgentKind::ClaudeCode, AgentKind::Codex, AgentKind::OpenCode] {
+        let out = registry.get(kind).connect(&ctx, &vault, &opts)?;
+        for sp in &out.skill_paths {
+            assert!(
+                PathBuf::from(sp).starts_with(&project),
+                "{kind:?} skill escaped the project: {sp}"
+            );
+        }
+    }
+    assert!(project.join(".claude/skills/sealmux/SKILL.md").is_file());
+    assert!(project.join(".agents/skills/sealmux/SKILL.md").is_file());
+    assert!(project.join(".opencode/skills/sealmux/SKILL.md").is_file());
+    assert_eq!(fs::read_to_string(&project_claude_md)?, "# Team rules\n");
+    assert!(!home.join(".claude").exists());
     Ok(())
 }

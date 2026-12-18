@@ -612,7 +612,7 @@
           "global": false,
           "value_type": "boolean",
           "default_value": null,
-          "help": "Also install SealMux Agent Skill / assistant rule files (backed up with `.sealmux.bak`)"
+          "help": "Also install the SealMux Agent Skill or rule file in SealMux-owned paths (never edits CLAUDE.md / AGENTS.md)"
         },
         {
           "id": "wsl_bridge",

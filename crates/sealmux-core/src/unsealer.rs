@@ -15,6 +15,16 @@ use crate::error::{CoreError, Result};
 const KEYRING_SERVICE: &str = "sealmux.vault.v1";
 const KEYFILE_AAD: &[u8] = b"sealmux.keyfile.v1";
 
+/// Stable identity of a vault directory for keyring accounts and keyfile key derivation.
+/// The same folder spelled differently (`/` vs `\`, letter case, trailing separator, `..`,
+/// symlink or junction) must map to the same key, or the vault becomes undecryptable.
+/// For an ordinary absolute path this equals the plain path string, so existing vaults keep working.
+pub fn vault_identity(vault_dir: &Path) -> String {
+    let path = fs::canonicalize(vault_dir).unwrap_or_else(|_| vault_dir.to_path_buf());
+    let text = path.to_string_lossy();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+}
+
 /// Abstraction over secure local or hardware-backed DEK storage/unsealing.
 pub trait KeyUnsealer: Send + Sync {
     /// Human-readable unsealer identifier (`os-keyring`, `machine-keyfile`, etc.).
@@ -130,11 +140,8 @@ impl MachineKeyfileUnsealer {
         let user = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
             .unwrap_or_else(|_| "sealmux-user".to_string());
-        let canonical = self
-            .keyfile_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .to_string_lossy();
+        let canonical =
+            vault_identity(self.keyfile_path.parent().unwrap_or_else(|| Path::new(".")));
         let material = Zeroizing::new(format!("sealmux.keyfile.v1|{uid}|{user}|{canonical}"));
         derive_key_argon2id(material.as_bytes(), salt)
     }
@@ -377,13 +384,40 @@ pub(crate) fn open_private_file(path: &Path) -> Result<fs::File> {
 
 /// Convenience helper returning `Arc<dyn KeyUnsealer>` for a vault directory.
 pub fn default_unsealer_for_dir(vault_dir: &Path, force_headless: bool) -> Arc<dyn KeyUnsealer> {
-    let account = vault_dir.to_string_lossy().into_owned();
+    // The directory must exist so its identity is the same before and after `init` creates it.
+    let _ = fs::create_dir_all(vault_dir);
+    let account = vault_identity(vault_dir);
     Arc::new(AutoUnsealer::new(vault_dir, account, force_headless))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machine_keyfile_unseals_when_vault_path_is_spelled_differently() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("sub")).expect("subdir");
+        let dek = MasterKey::generate().expect("dek");
+        MachineKeyfileUnsealer::new(dir.path().join("master.keyfile"))
+            .seal_dek(&dek)
+            .expect("seal");
+
+        let mut spellings = vec![dir.path().join("sub").join("..").join("master.keyfile")];
+        if cfg!(windows) {
+            let forward = dir.path().to_string_lossy().replace('\\', "/");
+            spellings.push(PathBuf::from(format!("{forward}/master.keyfile")));
+            let upper = dir.path().to_string_lossy().to_uppercase();
+            spellings.push(PathBuf::from(upper).join("master.keyfile"));
+        }
+        for path in spellings {
+            let got = MachineKeyfileUnsealer::new(&path)
+                .unseal_dek()
+                .unwrap_or_else(|e| panic!("unseal via {}: {e}", path.display()))
+                .expect("dek present");
+            assert_eq!(got.as_bytes(), dek.as_bytes(), "{}", path.display());
+        }
+    }
 
     #[test]
     fn machine_keyfile_round_trip() {

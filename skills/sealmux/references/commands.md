@@ -174,7 +174,7 @@ Auto-discover and configure AI agent tools to use SealMux MCP & scoped capabilit
 | `--proxy-port` | no | `47822` |  |
 | `--rotate` | no | `-` |  |
 | `--stdio` | no | `-` |  |
-| `--with-skill` | no | `-` | Also install SealMux Agent Skill / assistant rule files (backed up with `.sealmux.bak`) |
+| `--with-skill` | no | `-` | Also install the SealMux Agent Skill or rule file in SealMux-owned paths (never edits CLAUDE.md / AGENTS.md) |
 | `--wsl-bridge` | no | `-` |  |
 
 **Examples:**

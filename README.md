@@ -117,7 +117,7 @@ sealmux ui
 
 ## Ask Your AI
 
-Connect SealMux with `--with-skill` once (`sealmux connect --all --with-skill`) and any supported assistant (Claude Code, Cursor, Codex CLI, Windsurf, VS Code Copilot, OpenCode, Claude Desktop, or any MCP client) becomes an offline-verified SealMux expert backed by the built-in **53-provider YAML registry**, generated CLI schema, and error catalog.
+Connect SealMux with `--with-skill` once (`sealmux connect --all --with-skill`). Skills and rules go only into SealMux-owned paths (`~/.claude/skills/sealmux/`, `~/.agents/skills/sealmux/` for Codex, `~/.config/opencode/skills/sealmux/`, `sealmux.mdc` / `sealmux.instructions.md` rule files); your own `CLAUDE.md`, `AGENTS.md` and instruction files are never edited, and every connected session also receives the rules automatically through MCP server instructions. Add `--project` to keep them inside one repository. Any supported assistant (Claude Code, Cursor, Codex CLI, Windsurf, VS Code Copilot, OpenCode, Claude Desktop, or any MCP client) becomes an offline-verified SealMux expert backed by the built-in **53-provider YAML registry**, generated CLI schema, and error catalog.
 
 Ask in **English or Turkish**:
 - *"How do I add my Stripe API key on Windows?"*

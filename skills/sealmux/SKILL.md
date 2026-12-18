@@ -1,9 +1,6 @@
 ---
 name: sealmux
-description: >
-Use whenever a user asks how to add, store, connect, use, rotate, revoke, or troubleshoot API keys,
-tokens, OAuth logins, mail credentials, web sessions, or secrets in a project using SealMux
-(including questions in English or Turkish like "how do I add my Stripe API key?" or "OpenAI anahtarımı nasıl eklerim?").
+description: 'Use whenever a user asks how to add, store, connect, use, rotate, revoke, or troubleshoot API keys, tokens, OAuth logins, mail credentials, web sessions, or secrets in a project using SealMux (including questions in English or Turkish like "how do I add my Stripe API key?" or "OpenAI anahtarımı nasıl eklerim?").'
 ---
 
 # SealMux Assistant Skill (Zero-Exposure Credential Broker)

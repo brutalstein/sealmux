@@ -123,10 +123,29 @@ pub async fn run_wrapped_command(
         .env("ALL_PROXY", &proxy_url)
         .env("http_proxy", &proxy_url)
         .env("https_proxy", &proxy_url)
+        // Node's built-in fetch/http ignore *_PROXY unless this is set (Node >= 22.21 / 24.5).
+        .env("NODE_USE_ENV_PROXY", "1")
         .env("SSL_CERT_FILE", &ca_str)
         .env("REQUESTS_CA_BUNDLE", &ca_str)
         .env("NODE_EXTRA_CA_CERTS", &ca_str)
         .env("CURL_CA_BUNDLE", &ca_str);
+
+    // Windows' built-in curl (Schannel) ignores CURL_CA_BUNDLE and fails revocation checks for
+    // the local CA, so point it at a curlrc that trusts the CA. A user-set CURL_HOME wins.
+    if cfg!(windows)
+        && std::env::var_os("CURL_HOME").is_none()
+        && let Some(curl_home) = ca_pem_path.parent().map(|d| d.join("curl"))
+    {
+        let rc = format!(
+            "cacert = \"{}\"\nssl-revoke-best-effort\n",
+            ca_str.replace('\\', "/")
+        );
+        std::fs::create_dir_all(&curl_home)
+            .and_then(|_| std::fs::write(curl_home.join(".curlrc"), &rc))
+            .and_then(|_| std::fs::write(curl_home.join("_curlrc"), &rc))
+            .map_err(|e| ProxyError::Runner(format!("failed to write curl config: {e}")))?;
+        cmd.env("CURL_HOME", &curl_home);
+    }
 
     for mapping in mappings {
         cmd.env(&mapping.env_var, mapping.placeholder_value());
