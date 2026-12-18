@@ -289,6 +289,18 @@ impl ProviderSpec {
             .unwrap_or_else(|| format!("{}_personal", self.id))
     }
 
+    /// Primary SDK environment variable name (first `env_var_names` entry, else `<ID>_API_KEY`).
+    pub fn primary_env_var(&self) -> String {
+        if let Some(raw) = self.env_var_names.first() {
+            let clean = raw.trim();
+            if clean.ends_with('_') {
+                return format!("{clean}API_KEY");
+            }
+            return clean.to_string();
+        }
+        format!("{}_API_KEY", self.id.to_ascii_uppercase())
+    }
+
     /// Official URL where a key or OAuth app is created (`create_key_url` or `docs_url`).
     pub fn effective_create_key_url(&self) -> Option<&str> {
         self.create_key_url

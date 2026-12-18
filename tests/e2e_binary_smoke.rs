@@ -231,6 +231,29 @@ fn e2e_compiled_binary_lifecycle_smoke_test() -> anyhow::Result<()> {
     let arr = list_json.as_array().expect("list array");
     assert_eq!(arr.len(), 3);
 
+    // 5b. Provider add prints a `sealmux run` hint that actually works as written
+    let wizard_out = run_cli(
+        &bin,
+        &vault_dir,
+        &home,
+        &app_data,
+        &[
+            "add",
+            "openai",
+            "--handle",
+            "openai_wizard",
+            "--from-stdin",
+            "--yes",
+            "--no-verify",
+        ],
+        Some("sk-e2e-wizard-secret-112233"),
+    )?;
+    assert!(
+        wizard_out.contains("sealmux run --env OPENAI_API_KEY=smx:openai_wizard -- "),
+        "{wizard_out}"
+    );
+    assert!(!wizard_out.contains("sk-e2e-wizard-secret-112233"));
+
     // 6. Connect --all --dry-run (with mocked detected Cursor config)
     fs::create_dir_all(home.join(".cursor"))?;
     fs::write(home.join(".cursor").join("mcp.json"), "{}\n")?;
