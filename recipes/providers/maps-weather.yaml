@@ -1,0 +1,326 @@
+schema_version: 2
+providers:
+  - id: mapbox
+    display_name: "Mapbox"
+    category: maps
+    kind: api_key
+    default_handle: mapbox_personal
+    docs_url: "https://docs.mapbox.com/api/overview/"
+    create_key_url: "https://account.mapbox.com/access-tokens/"
+    allowed_domains: ["api.mapbox.com"]
+    keywords: ["mapbox", "maps", "geocoding", "directions"]
+    inject:
+      - "query:access_token"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.mapbox.com/api/overview/"
+      reviewed: "2026-12-18"
+    notes: "Token is sent as the access_token query parameter; use a secret (sk.) token for server-side use."
+
+  - id: here
+    display_name: "HERE Technologies"
+    category: maps
+    kind: api_key
+    default_handle: here_personal
+    docs_url: "https://docs.here.com/geocoding-and-search/docs/geocode"
+    allowed_domains: ["geocode.search.hereapi.com"]
+    aliases: ["here_maps", "heremaps"]
+    keywords: ["here", "geocoding", "maps", "routing"]
+    inject:
+      - "query:apiKey"
+    support: partial
+    limitations:
+      - "Only the geocoding and search host is listed; other HERE APIs use different hosts."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.here.com/geocoding-and-search/docs/geocode"
+      reviewed: "2026-12-18"
+    notes: "Geocoding and Search API v7 with apiKey query parameter."
+
+  - id: tomtom
+    display_name: "TomTom"
+    category: maps
+    kind: api_key
+    default_handle: tomtom_personal
+    docs_url: "https://docs.tomtom.com/search-api/documentation/search-service/fuzzy-search"
+    allowed_domains: ["api.tomtom.com", "kr-api.tomtom.com"]
+    keywords: ["tomtom", "maps", "search", "routing", "traffic"]
+    inject:
+      - "query:key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.tomtom.com/search-api/documentation/search-service/fuzzy-search"
+      reviewed: "2026-12-18"
+    notes: "Key is the key query parameter; kr-api.tomtom.com is the Korea-specific host."
+
+  - id: opencage
+    display_name: "OpenCage Geocoder"
+    category: maps
+    kind: api_key
+    default_handle: opencage_personal
+    docs_url: "https://opencagedata.com/api"
+    create_key_url: "https://opencagedata.com/dashboard"
+    allowed_domains: ["api.opencagedata.com"]
+    aliases: ["opencagedata"]
+    keywords: ["opencage", "geocoding", "reverse geocoding"]
+    inject:
+      - "query:key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://opencagedata.com/api"
+      reviewed: "2026-12-18"
+    notes: "Docs state no HTTP headers are needed; key goes in the key query parameter."
+
+  - id: geoapify
+    display_name: "Geoapify"
+    category: maps
+    kind: api_key
+    default_handle: geoapify_personal
+    docs_url: "https://apidocs.geoapify.com/docs/geocoding/forward-geocoding/"
+    create_key_url: "https://myprojects.geoapify.com/"
+    allowed_domains: ["api.geoapify.com"]
+    keywords: ["geoapify", "geocoding", "maps", "places", "routing"]
+    inject:
+      - "query:apiKey"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://apidocs.geoapify.com/docs/geocoding/forward-geocoding/"
+        - "https://apidocs.geoapify.com/docs/geocoding/api-key/"
+      reviewed: "2026-12-18"
+    notes: "Key is the apiKey query parameter."
+
+  - id: locationiq
+    display_name: "LocationIQ"
+    category: maps
+    kind: api_key
+    default_handle: locationiq_personal
+    docs_url: "https://docs.locationiq.com/docs/authentication"
+    create_key_url: "https://my.locationiq.com/dashboard"
+    allowed_domains: ["us1.locationiq.com"]
+    keywords: ["locationiq", "geocoding", "maps"]
+    inject:
+      - "query:key"
+    support: partial
+    limitations:
+      - "Only the us1 host appears in the authentication docs read; other regional hosts are not listed."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.locationiq.com/docs/authentication"
+      reviewed: "2026-12-18"
+    notes: "Key is the key query parameter."
+
+  - id: maptiler
+    display_name: "MapTiler Cloud"
+    category: maps
+    kind: api_key
+    default_handle: maptiler_personal
+    docs_url: "https://docs.maptiler.com/cloud/api/"
+    allowed_domains: ["api.maptiler.com"]
+    keywords: ["maptiler", "maps", "tiles", "geocoding"]
+    inject:
+      - "query:key"
+    support: partial
+    limitations:
+      - "Docs mention an EU-only endpoint whose hostname was not read; it is not listed."
+      - "Service-token signature parameter is not supported."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.maptiler.com/cloud/api/"
+      reviewed: "2026-12-18"
+    notes: "Docs state the key is always passed as the key query parameter."
+
+  - id: positionstack
+    display_name: "positionstack"
+    category: maps
+    kind: api_key
+    default_handle: positionstack_personal
+    docs_url: "https://docs.apilayer.com/positionstack/docs/quickstart-guide"
+    allowed_domains: ["api.positionstack.com"]
+    keywords: ["positionstack", "apilayer", "geocoding"]
+    inject:
+      - "query:access_key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.apilayer.com/positionstack/docs/quickstart-guide"
+      reviewed: "2026-12-18"
+    notes: "Key is the access_key query parameter."
+
+  - id: ipgeolocation_io
+    display_name: "IPGeolocation.io"
+    category: maps
+    kind: api_key
+    default_handle: ipgeolocation_personal
+    docs_url: "https://ipgeolocation.io/documentation/ip-geolocation-api.html"
+    allowed_domains: ["api.ipgeolocation.io"]
+    aliases: ["ipgeolocation"]
+    keywords: ["ipgeolocation", "ip lookup", "geolocation"]
+    inject:
+      - "query:apiKey"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://ipgeolocation.io/documentation/ip-geolocation-api.html"
+      reviewed: "2026-12-18"
+    notes: "Key is the apiKey query parameter on /v3/ipgeo."
+
+  - id: openweathermap
+    display_name: "OpenWeatherMap"
+    category: maps
+    kind: api_key
+    default_handle: openweathermap_personal
+    docs_url: "https://openweathermap.org/appid"
+    create_key_url: "https://home.openweathermap.org/api_keys"
+    allowed_domains: ["api.openweathermap.org"]
+    aliases: ["openweather", "owm"]
+    keywords: ["openweathermap", "weather", "forecast"]
+    inject:
+      - "query:appid"
+    support: partial
+    limitations:
+      - "Paid subscriptions may use a different endpoint given in the activation email; only the free host is listed."
+    verification:
+      status: documented
+      sources:
+        - "https://openweathermap.org/appid"
+      reviewed: "2026-12-18"
+    notes: "Key is the appid query parameter."
+
+  - id: weatherapi_com
+    display_name: "WeatherAPI.com"
+    category: maps
+    kind: api_key
+    default_handle: weatherapi_personal
+    docs_url: "https://www.weatherapi.com/docs/"
+    allowed_domains: ["api.weatherapi.com"]
+    aliases: ["weatherapi"]
+    keywords: ["weatherapi", "weather", "forecast"]
+    inject:
+      - "query:key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.weatherapi.com/docs/"
+      reviewed: "2026-12-18"
+    notes: "Key is the key query parameter."
+
+  - id: tomorrow_io
+    display_name: "Tomorrow.io"
+    category: maps
+    kind: api_key
+    default_handle: tomorrow_io_personal
+    docs_url: "https://docs.tomorrow.io/reference/weather-forecast"
+    allowed_domains: ["api.tomorrow.io"]
+    aliases: ["tomorrowio", "climacell"]
+    keywords: ["tomorrow.io", "weather", "forecast"]
+    inject:
+      - "query:apikey"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.tomorrow.io/reference/weather-forecast"
+      reviewed: "2026-12-18"
+    notes: "OpenAPI spec defines the apikey query security scheme on /v4."
+
+  - id: visual_crossing
+    display_name: "Visual Crossing Weather"
+    category: maps
+    kind: api_key
+    default_handle: visual_crossing_personal
+    docs_url: "https://www.visualcrossing.com/resources/documentation/weather-api/timeline-weather-api/"
+    allowed_domains: ["weather.visualcrossing.com"]
+    aliases: ["visualcrossing"]
+    keywords: ["visual crossing", "weather", "timeline"]
+    inject:
+      - "query:key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.visualcrossing.com/resources/documentation/weather-api/timeline-weather-api/"
+      reviewed: "2026-12-18"
+    notes: "Key is the key query parameter (POST body alternative not supported)."
+
+  - id: open_meteo
+    display_name: "Open-Meteo (commercial)"
+    category: maps
+    kind: api_key
+    default_handle: open_meteo_personal
+    docs_url: "https://open-meteo.com/en/pricing"
+    allowed_domains: ["customer-api.open-meteo.com"]
+    aliases: ["openmeteo"]
+    keywords: ["open-meteo", "weather", "forecast"]
+    inject:
+      - "query:apikey"
+    support: full
+    limitations:
+      - "Only the paid customer endpoint is covered; the free keyless API does not need SealMux."
+    verification:
+      status: documented
+      sources:
+        - "https://open-meteo.com/en/pricing"
+      reviewed: "2026-12-18"
+    notes: "Paid subscriptions get a key sent as the apikey query parameter to customer-api.open-meteo.com."
+
+  - id: stormglass
+    display_name: "Stormglass"
+    category: maps
+    kind: api_key
+    default_handle: stormglass_personal
+    docs_url: "https://docs.stormglass.io/"
+    allowed_domains: ["api.stormglass.io"]
+    keywords: ["stormglass", "marine weather", "tides"]
+    inject:
+      - "header:Authorization"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.stormglass.io/"
+      reviewed: "2026-12-18"
+    notes: "Raw key in the Authorization header, no Bearer prefix; base path /v2."
+
+  - id: accuweather
+    display_name: "AccuWeather"
+    category: maps
+    kind: api_key
+    default_handle: accuweather_personal
+    docs_url: "https://developer.accuweather.com/documentation/authentication"
+    allowed_domains: ["dataservice.accuweather.com"]
+    keywords: ["accuweather", "weather", "forecast"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Some AccuWeather endpoint pages show the raw key without a Bearer prefix; the authentication page documents Bearer."
+    verification:
+      status: experimental
+      sources:
+        - "https://developer.accuweather.com/documentation/authentication"
+      reviewed: "2026-12-18"
+    notes: "Authorization: Bearer key per the authentication page; HTTPS only."

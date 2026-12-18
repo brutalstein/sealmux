@@ -1,0 +1,239 @@
+schema_version: 2
+providers:
+  - id: planetscale
+    display_name: "PlanetScale"
+    category: data
+    kind: api_key
+    default_handle: planetscale_personal
+    docs_url: "https://planetscale.com/docs/api/reference/getting-started-with-planetscale-api"
+    allowed_domains: ["api.planetscale.com"]
+    keywords: ["planetscale", "mysql", "vitess", "database"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://planetscale.com/docs/api/reference/getting-started-with-planetscale-api"
+      reviewed: "2026-12-18"
+    notes: "Service token. Legacy tokens used 'Authorization: <token_id>:<token>' without a scheme; not covered."
+
+  - id: tinybird
+    display_name: "Tinybird"
+    category: data
+    kind: api_key
+    default_handle: tinybird_personal
+    docs_url: "https://www.tinybird.co/docs/api-reference"
+    allowed_domains:
+      - "api.tinybird.co"
+      - "api.europe-west2.gcp.tinybird.co"
+      - "api.us-east.tinybird.co"
+      - "api.northamerica-northeast2.gcp.tinybird.co"
+      - "api.eu-central-1.aws.tinybird.co"
+      - "api.eu-west-1.aws.tinybird.co"
+      - "api.us-east.aws.tinybird.co"
+      - "api.us-west-2.aws.tinybird.co"
+      - "api.ap-east-1.aws.tinybird.co"
+      - "api.ap-southeast-2.aws.tinybird.co"
+    keywords: ["tinybird", "clickhouse", "analytics", "pipes"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.tinybird.co/docs/api-reference"
+      reviewed: "2026-12-18"
+    notes: "Use the host of your workspace region."
+
+  - id: clickhouse_cloud
+    display_name: "ClickHouse Cloud"
+    category: data
+    kind: login_password
+    default_handle: clickhouse_cloud_personal
+    docs_url: "https://clickhouse.com/docs/cloud/manage/openapi"
+    allowed_domains: ["api.clickhouse.cloud"]
+    keywords: ["clickhouse", "olap", "database"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    verify:
+      method: GET
+      url: "https://api.clickhouse.cloud/v1/organizations"
+      expected_status: [200]
+      headers: {}
+    basic_auth:
+      username_label: "API key ID"
+      password_label: "API key secret"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://clickhouse.com/docs/cloud/manage/openapi"
+      reviewed: "2026-12-18"
+    notes: "Cloud management API only; database SQL endpoints use separate credentials."
+
+  - id: motherduck
+    display_name: "MotherDuck"
+    category: data
+    kind: api_key
+    default_handle: motherduck_personal
+    docs_url: "https://motherduck.com/docs/sql-reference/rest-api/motherduck-rest-api/"
+    allowed_domains: ["api.motherduck.com"]
+    keywords: ["motherduck", "duckdb", "database"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://motherduck.com/docs/sql-reference/rest-api/motherduck-rest-api/"
+      reviewed: "2026-12-18"
+    notes: "REST API needs a read/write token from an Admin-role user."
+
+  - id: confluent_cloud
+    display_name: "Confluent Cloud"
+    category: data
+    kind: login_password
+    default_handle: confluent_cloud_personal
+    docs_url: "https://docs.confluent.io/cloud/current/api.html"
+    allowed_domains: ["api.confluent.cloud"]
+    keywords: ["confluent", "kafka", "streaming"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "Cloud API key ID"
+      password_label: "Cloud API key secret"
+    support: partial
+    limitations:
+      - "Only the Cloud management API at api.confluent.cloud; Kafka and Schema Registry cluster endpoints use per-cluster hosts and separate keys."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.confluent.io/cloud/current/api.html"
+      reviewed: "2026-12-18"
+
+  - id: hookdeck
+    display_name: "Hookdeck"
+    category: data
+    kind: api_key
+    default_handle: hookdeck_personal
+    docs_url: "https://hookdeck.com/docs/api"
+    allowed_domains: ["api.hookdeck.com"]
+    keywords: ["hookdeck", "webhooks", "events"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://hookdeck.com/docs/api"
+      reviewed: "2026-12-18"
+
+  - id: trigger_dev
+    display_name: "Trigger.dev"
+    category: data
+    kind: api_key
+    default_handle: trigger_dev_personal
+    docs_url: "https://trigger.dev/docs/management/authentication"
+    allowed_domains: ["api.trigger.dev"]
+    keywords: ["trigger.dev", "background jobs", "workflow"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://trigger.dev/docs/management/authentication"
+      reviewed: "2026-12-18"
+    notes: "Secret keys start with tr_dev_, tr_stg_, tr_prod_ or tr_preview_; self-hosted instances use their own host."
+
+  - id: couchbase_capella
+    display_name: "Couchbase Capella"
+    category: data
+    kind: api_key
+    default_handle: couchbase_capella_personal
+    docs_url: "https://docs.couchbase.com/cloud/management-api-guide/management-api-intro.html"
+    allowed_domains: ["cloudapi.cloud.couchbase.com"]
+    keywords: ["couchbase", "capella", "database"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.couchbase.com/cloud/management-api-guide/management-api-intro.html"
+        - "https://docs.couchbase.com/cloud/management-api-reference/index.html"
+      reviewed: "2026-12-18"
+    notes: "Management API key; each key has an expiration date."
+
+  - id: ably
+    display_name: "Ably (Control API)"
+    category: data
+    kind: api_key
+    default_handle: ably_control_personal
+    docs_url: "https://ably.com/docs/platform/account/control-api"
+    allowed_domains: ["control.ably.net"]
+    keywords: ["ably", "realtime", "pubsub", "control api"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Covers the account Control API access token only; realtime/REST publish keys use other hosts and Basic auth with app keys."
+    verification:
+      status: documented
+      sources:
+        - "https://ably.com/docs/platform/account/control-api"
+      reviewed: "2026-12-18"
+
+  - id: influxdb_cloud
+    display_name: "InfluxDB Cloud Serverless"
+    category: data
+    kind: api_key
+    default_handle: influxdb_cloud_personal
+    docs_url: "https://docs.influxdata.com/influxdb3/cloud-serverless/api/authentication/"
+    allowed_domains:
+      - "us-east-1-1.aws.cloud2.influxdata.com"
+      - "eu-central-1-1.aws.cloud2.influxdata.com"
+    keywords: ["influxdb", "time series", "influx"]
+    inject:
+      - "header:Authorization: Token {secret}"
+    support: partial
+    limitations:
+      - "Only the two Cloud Serverless regions listed in the regions reference; other regions or legacy Cloud 2 clusters are not included."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.influxdata.com/influxdb3/cloud-serverless/api/authentication/"
+        - "https://docs.influxdata.com/influxdb3/cloud-serverless/reference/regions/"
+      reviewed: "2026-12-18"
+
+  - id: mongodb_atlas
+    display_name: "MongoDB Atlas (Admin API)"
+    category: data
+    kind: oauth2
+    default_handle: mongodb_atlas_personal
+    docs_url: "https://www.mongodb.com/docs/atlas/api/api-authentication/"
+    allowed_domains: ["cloud.mongodb.com"]
+    keywords: ["mongodb", "atlas", "admin api", "service account"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow: create a service-account access token (client credentials, 1 hour lifetime, not refreshable) and store it; it must be rotated hourly."
+      - "Legacy API keys use HTTP Digest authentication, which is unsupported."
+      - "The official pages read did not show the Authorization header format explicitly; Bearer is the OAuth 2.0 convention."
+    verification:
+      status: experimental
+      sources:
+        - "https://www.mongodb.com/docs/atlas/api/service-accounts-overview/"
+        - "https://www.mongodb.com/docs/atlas/api/api-authentication/"
+        - "https://www.mongodb.com/docs/atlas/configure-api-access/"
+      reviewed: "2026-12-18"
+    notes: "Atlas may also require a versioned Accept header per the API versioning docs."

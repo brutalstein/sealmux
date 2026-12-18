@@ -1,0 +1,214 @@
+schema_version: 2
+providers:
+  - id: langfuse
+    display_name: "Langfuse"
+    category: ai_tooling
+    kind: api_key
+    default_handle: langfuse_personal
+    docs_url: "https://langfuse.com/docs/api-and-data-platform/features/public-api"
+    allowed_domains: ["cloud.langfuse.com", "us.cloud.langfuse.com", "hipaa.cloud.langfuse.com", "jp.cloud.langfuse.com"]
+    keywords: ["langfuse", "llm", "observability", "tracing"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://cloud.langfuse.com/api/public/projects"
+      expected_status: [200]
+      headers: {}
+    support: partial
+    limitations:
+      - "Docs also require a non-secret `langfuse-project-id` header; the caller must send it."
+      - "Verify endpoint targets the EU host and fails for keys from other regions."
+      - "Self-hosted Langfuse instances are not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://langfuse.com/docs/api-and-data-platform/features/public-api"
+      reviewed: "2026-12-18"
+    notes: "Pick the host matching the project's data region."
+
+  - id: helicone
+    display_name: "Helicone"
+    category: ai_tooling
+    kind: api_key
+    default_handle: helicone_personal
+    docs_url: "https://docs.helicone.ai/helicone-headers/header-directory"
+    allowed_domains: ["gateway.helicone.ai"]
+    keywords: ["helicone", "llm", "gateway", "observability"]
+    inject:
+      - "header:Helicone-Auth: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Only the gateway host was verified; the Helicone REST API host was not."
+      - "The upstream LLM provider's own key is a separate credential and is not injected by this recipe."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.helicone.ai/helicone-headers/header-directory"
+      reviewed: "2026-12-18"
+    notes: "Auth goes in the Helicone-Auth header, not Authorization."
+
+  - id: braintrust
+    display_name: "Braintrust"
+    category: ai_tooling
+    kind: api_key
+    default_handle: braintrust_personal
+    docs_url: "https://docs.braintrust.dev/reference/api"
+    allowed_domains: ["api.braintrust.dev", "api-eu.braintrust.dev"]
+    keywords: ["braintrust", "evals", "llm", "observability"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Self-hosted / BYOC data plane URLs are not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.braintrust.dev/reference/api"
+      reviewed: "2026-12-18"
+    notes: "US and EU data planes use different hosts."
+
+  - id: portkey
+    display_name: "Portkey"
+    category: ai_tooling
+    kind: api_key
+    default_handle: portkey_personal
+    docs_url: "https://portkey.ai/docs/api-reference/inference-api/authentication"
+    allowed_domains: ["api.portkey.ai"]
+    keywords: ["portkey", "llm", "gateway"]
+    inject:
+      - "header:x-portkey-api-key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://portkey.ai/docs/api-reference/inference-api/authentication"
+      reviewed: "2026-12-18"
+    notes: "Upstream provider keys are configured in Portkey as virtual keys or integrations."
+
+  - id: zilliz_cloud
+    display_name: "Zilliz Cloud"
+    category: ai_tooling
+    kind: api_key
+    default_handle: zilliz_cloud_personal
+    docs_url: "https://docs.zilliz.com/reference/restful/data-plane-v2"
+    allowed_domains: ["api.cloud.zilliz.com"]
+    domain_templates:
+      - template: "<cluster>.api.<region>.zillizcloud.com"
+        variable: "cluster,region"
+        prompt: "Your cluster endpoint host parts: cluster ID (e.g. in01-xxxx) and region (e.g. gcp-us-west1)?"
+        example: "in01-xxx.api.gcp-us-west1.zillizcloud.com"
+    keywords: ["zilliz", "milvus", "vector", "database"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.zilliz.com/reference/restful/data-plane-v2"
+      reviewed: "2026-12-18"
+    notes: "Control plane uses api.cloud.zilliz.com; cluster data plane uses the per-cluster host."
+
+  - id: turbopuffer
+    display_name: turbopuffer
+    category: ai_tooling
+    kind: api_key
+    default_handle: turbopuffer_personal
+    docs_url: https://turbopuffer.com/docs/auth
+    allowed_domains:
+      - aws-us-west-2.turbopuffer.com
+    env_var_names:
+      - TURBOPUFFER_API_KEY
+    keywords:
+      - turbopuffer
+      - vector
+      - search
+    inject:
+      - 'header:Authorization: Bearer {secret}'
+    support: partial
+    limitations:
+      - Only the aws-us-west-2 region host was confirmed in the auth docs; other regions are not listed.
+    verification:
+      status: experimental
+      sources:
+        - https://turbopuffer.com/docs/auth
+      reviewed: '2026-12-18'
+
+  - id: mixedbread
+    display_name: "Mixedbread"
+    category: ai_tooling
+    kind: api_key
+    default_handle: mixedbread_personal
+    docs_url: "https://www.mixedbread.com/api-reference"
+    allowed_domains: ["api.mixedbread.com"]
+    keywords: ["mixedbread", "mxbai", "embeddings", "rag", "rerank"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.mixedbread.com/api-reference"
+      reviewed: "2026-12-18"
+
+  - id: unstructured
+    display_name: "Unstructured"
+    category: ai_tooling
+    kind: api_key
+    default_handle: unstructured_personal
+    docs_url: "https://docs.unstructured.io/api-reference/partition/overview"
+    allowed_domains: ["api.unstructuredapp.io"]
+    env_var_names: ["UNSTRUCTURED_API_KEY"]
+    keywords: ["unstructured", "document", "parsing", "rag", "etl"]
+    inject:
+      - "header:unstructured-api-key"
+    support: partial
+    limitations:
+      - "Docs say to use the API URL provided at account creation; accounts on a different host are not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.unstructured.io/api-reference/partition/overview"
+      reviewed: "2026-12-18"
+
+  - id: composio
+    display_name: "Composio"
+    category: ai_tooling
+    kind: api_key
+    default_handle: composio_personal
+    docs_url: "https://docs.composio.dev/reference/authentication"
+    allowed_domains: ["backend.composio.dev"]
+    env_var_names: ["COMPOSIO_API_KEY"]
+    keywords: ["composio", "agents", "tools", "integrations"]
+    inject:
+      - "header:x-api-key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.composio.dev/reference/authentication"
+      reviewed: "2026-12-18"
+
+  - id: browserless
+    display_name: "Browserless"
+    category: ai_tooling
+    kind: api_key
+    default_handle: browserless_personal
+    docs_url: "https://docs.browserless.io/rest-apis/intro"
+    allowed_domains: ["production-sfo.browserless.io"]
+    keywords: ["browserless", "headless", "browser", "scraping"]
+    inject:
+      - "query:token"
+    support: partial
+    limitations:
+      - "Docs show token only as a URL query parameter; it may appear in request logs."
+      - "Only the production-sfo host was confirmed; other regional hosts were not verified."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.browserless.io/rest-apis/intro"
+      reviewed: "2026-12-18"

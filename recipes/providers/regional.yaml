@@ -1,0 +1,44 @@
+schema_version: 2
+providers:
+  - id: iyzico
+    display_name: "iyzico"
+    category: payments
+    kind: api_key
+    default_handle: iyzico_main
+    docs_url: "https://docs.iyzico.com/en/getting-started/preliminaries/authentication"
+    allowed_domains: ["api.iyzipay.com", "sandbox-api.iyzipay.com"]
+    aliases: ["iyzipay"]
+    keywords: ["iyzico", "iyzipay", "turkey", "payments"]
+    inject: []
+    support: unsupported
+    limitations:
+      - "Requests need an HMAC-SHA256 signature over a random key, URI path and body, sent as 'Authorization: IYZWSv2 <base64>'; SealMux cannot compute per-request signatures."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.iyzico.com/en/getting-started/preliminaries/authentication"
+        - "https://docs.iyzico.com/en/getting-started/preliminaries/authentication/hmacsha256-auth"
+      reviewed: "2026-12-18"
+    notes: "Use the official iyzico SDK locally; SealMux can only enforce the domain allowlist, not inject credentials."
+
+  - id: kakao
+    display_name: "Kakao Developers (REST API key)"
+    category: other
+    kind: api_key
+    default_handle: kakao_rest
+    docs_url: "https://developers.kakao.com/docs/en/tutorial/start"
+    allowed_domains: ["dapi.kakao.com"]
+    aliases: ["kakaodev", "daum"]
+    keywords: ["kakao", "korea", "daum", "search"]
+    inject:
+      - "header:Authorization: KakaoAK {secret}"
+    support: partial
+    limitations:
+      - "Only the dapi.kakao.com (Daum Search) host was confirmed in the official page; other Kakao APIs (kapi.kakao.com, kauth.kakao.com) use different keys or OAuth tokens and are not covered."
+      - "Some Kakao APIs require a platform key, admin key or access token instead of the REST API key."
+    verification:
+      status: experimental
+      sources:
+        - "https://developers.kakao.com/docs/en/tutorial/start"
+      reviewed: "2026-12-18"
+    notes: "Never expose the REST API key client-side; Kakao warns against this."

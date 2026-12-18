@@ -1,0 +1,232 @@
+schema_version: 2
+providers:
+  - id: moonshot
+    display_name: "Moonshot AI (Kimi)"
+    category: ai
+    kind: api_key
+    default_handle: moonshot_personal
+    docs_url: "https://platform.kimi.ai/docs/api/chat"
+    allowed_domains: ["api.moonshot.ai"]
+    env_var_names: ["MOONSHOT_API_KEY"]
+    aliases: ["kimi"]
+    keywords: ["moonshot", "kimi", "llm", "chat"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://platform.kimi.ai/docs/api/chat"
+      reviewed: "2026-12-18"
+    notes: "Docs moved from platform.moonshot.ai to platform.kimi.ai; the API host is api.moonshot.ai."
+
+  - id: zhipu
+    display_name: "Zhipu AI / Z.ai (GLM)"
+    category: ai
+    kind: api_key
+    default_handle: zhipu_personal
+    docs_url: "https://docs.z.ai/api-reference/introduction"
+    allowed_domains: ["api.z.ai"]
+    env_var_names: ["ZAI_API_KEY"]
+    aliases: ["zai", "bigmodel", "glm"]
+    keywords: ["zhipu", "z.ai", "glm", "llm", "chat"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.z.ai/api-reference/introduction"
+      reviewed: "2026-12-18"
+    notes: "International Z.ai host only; the China BigModel host and the GLM Coding Plan endpoint were not confirmed in the docs read."
+
+  - id: dashscope
+    display_name: "Alibaba Cloud Model Studio (Qwen / DashScope)"
+    category: ai
+    kind: api_key
+    default_handle: dashscope_personal
+    docs_url: "https://www.alibabacloud.com/help/en/model-studio/first-api-call-to-qwen"
+    allowed_domains: []
+    domain_templates:
+      - template: "<workspace>.ap-southeast-1.maas.aliyuncs.com"
+        variable: workspace
+        prompt: "Your Model Studio WorkspaceId (the part before .ap-southeast-1.maas.aliyuncs.com)?"
+        example: "ws-example.ap-southeast-1.maas.aliyuncs.com"
+    env_var_names: ["DASHSCOPE_API_KEY"]
+    aliases: ["qwen", "alibaba_model_studio", "bailian"]
+    keywords: ["alibaba", "qwen", "dashscope", "model studio", "llm"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Only the Singapore (ap-southeast-1) workspace host pattern was documented on the page read."
+      - "Other regions and the China-region hosts are not covered; check the console's Get API Key and Base URL page."
+    verification:
+      status: experimental
+      sources:
+        - "https://www.alibabacloud.com/help/en/model-studio/first-api-call-to-qwen"
+      reviewed: "2026-12-18"
+
+  - id: baseten
+    display_name: "Baseten Model APIs"
+    category: ai
+    kind: api_key
+    default_handle: baseten_personal
+    docs_url: "https://docs.baseten.co/inference/model-apis/overview"
+    allowed_domains: ["inference.baseten.co"]
+    env_var_names: ["BASETEN_API_KEY"]
+    keywords: ["baseten", "inference", "llm", "model apis"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Covers the hosted Model APIs host only."
+      - "Dedicated deployments use per-model hosts (model-<id>.api.baseten.co) that are not listed here."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.baseten.co/inference/model-apis/overview"
+        - "https://docs.baseten.co/api-reference/overview"
+      reviewed: "2026-12-18"
+
+  - id: nebius_ai_studio
+    display_name: "Nebius Token Factory (AI Studio)"
+    category: ai
+    kind: api_key
+    default_handle: nebius_personal
+    docs_url: "https://docs.tokenfactory.nebius.com/quickstart"
+    allowed_domains: ["api.tokenfactory.nebius.com"]
+    env_var_names: ["NEBIUS_API_KEY"]
+    aliases: ["nebius", "nebius_token_factory"]
+    keywords: ["nebius", "token factory", "ai studio", "llm"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.tokenfactory.nebius.com/quickstart"
+      reviewed: "2026-12-18"
+
+  - id: writer
+    display_name: "Writer (Palmyra)"
+    category: ai
+    kind: api_key
+    default_handle: writer_personal
+    docs_url: "https://dev.writer.com/api-reference/completion-api/chat-completion"
+    allowed_domains: ["api.writer.com"]
+    keywords: ["writer", "palmyra", "llm", "chat"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://dev.writer.com/api-reference/completion-api/chat-completion"
+      reviewed: "2026-12-18"
+
+  - id: reka
+    display_name: "Reka AI"
+    category: ai
+    kind: api_key
+    default_handle: reka_personal
+    docs_url: "https://docs.reka.ai/"
+    allowed_domains: ["api.reka.ai"]
+    keywords: ["reka", "llm", "multimodal"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.reka.ai/"
+      reviewed: "2026-12-18"
+
+  - id: sarvam
+    display_name: "Sarvam AI"
+    category: ai
+    kind: api_key
+    default_handle: sarvam_personal
+    docs_url: "https://docs.sarvam.ai/api-reference-docs/authentication"
+    allowed_domains: ["api.sarvam.ai"]
+    keywords: ["sarvam", "indic", "translate", "speech", "llm"]
+    inject:
+      - "header:api-subscription-key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.sarvam.ai/api-reference-docs/authentication"
+      reviewed: "2026-12-18"
+    notes: "Docs recommend api-subscription-key; Authorization Bearer is also accepted for OpenAI-compatible tooling."
+
+  - id: speechmatics
+    display_name: "Speechmatics"
+    category: ai
+    kind: api_key
+    default_handle: speechmatics_personal
+    docs_url: "https://docs.speechmatics.com/introduction/authentication"
+    allowed_domains:
+      - "eu1.asr.api.speechmatics.com"
+      - "eu2.asr.api.speechmatics.com"
+      - "us1.asr.api.speechmatics.com"
+      - "us2.asr.api.speechmatics.com"
+      - "au1.asr.api.speechmatics.com"
+      - "global.rt.speechmatics.com"
+      - "eu.rt.speechmatics.com"
+      - "us.rt.speechmatics.com"
+      - "au.rt.speechmatics.com"
+    keywords: ["speechmatics", "speech to text", "asr", "transcription"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.speechmatics.com/introduction/authentication"
+      reviewed: "2026-12-18"
+    notes: "Use the same regional host for all requests of one batch job."
+
+  - id: ideogram
+    display_name: "Ideogram"
+    category: ai
+    kind: api_key
+    default_handle: ideogram_personal
+    docs_url: "https://developer.ideogram.ai/ideogram-api/api-setup"
+    allowed_domains: ["api.ideogram.ai"]
+    keywords: ["ideogram", "image generation", "text to image"]
+    inject:
+      - "header:Api-Key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developer.ideogram.ai/ideogram-api/api-setup"
+      reviewed: "2026-12-18"
+
+  - id: leonardo_ai
+    display_name: "Leonardo.Ai"
+    category: ai
+    kind: api_key
+    default_handle: leonardo_personal
+    docs_url: "https://docs.leonardo.ai/docs/getting-started"
+    allowed_domains: ["cloud.leonardo.ai"]
+    aliases: ["leonardo"]
+    keywords: ["leonardo", "image generation", "text to image"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.leonardo.ai/docs/getting-started"
+      reviewed: "2026-12-18"

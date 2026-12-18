@@ -1,0 +1,204 @@
+schema_version: 2
+providers:
+  - id: meta_graph
+    display_name: "Meta Graph API (Facebook/Instagram)"
+    category: social
+    kind: oauth2
+    default_handle: meta_graph_personal
+    docs_url: "https://developers.facebook.com/docs/graph-api/overview"
+    allowed_domains: ["graph.facebook.com"]
+    aliases: ["facebook_graph", "instagram_graph"]
+    keywords: ["facebook", "instagram", "meta", "graph", "pages"]
+    inject:
+      - "query:access_token"
+    support: partial
+    limitations:
+      - "OAuth flow: create an access token with Meta, store the access token."
+      - "Tokens expire; refresh/exchange is not handled by SealMux."
+      - "Graph API video uploads may use graph-video.facebook.com, which is not allowed here."
+    verification:
+      status: documented
+      sources:
+        - "https://developers.facebook.com/docs/graph-api/overview"
+      reviewed: "2026-12-18"
+    notes: "Docs show the token as the access_token query parameter."
+
+  - id: reddit
+    display_name: "Reddit"
+    category: social
+    kind: oauth2
+    default_handle: reddit_personal
+    docs_url: "https://github.com/reddit-archive/reddit/wiki/OAuth2"
+    allowed_domains: ["oauth.reddit.com"]
+    keywords: ["reddit", "subreddit", "social"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow: create an access token with Reddit, store the access token."
+      - "Access tokens are short-lived and not refreshed by SealMux."
+      - "Reddit requires a descriptive User-Agent; the caller must send it."
+      - "Evidence is the archived official reddit repo wiki; the live developer docs could not be fetched."
+    verification:
+      status: experimental
+      sources:
+        - "https://github.com/reddit-archive/reddit/wiki/OAuth2"
+      reviewed: "2026-12-18"
+
+  - id: pinterest
+    display_name: "Pinterest"
+    category: social
+    kind: oauth2
+    default_handle: pinterest_personal
+    docs_url: "https://developers.pinterest.com/docs/getting-started/set-up-authentication-and-authorization/"
+    allowed_domains: ["api.pinterest.com"]
+    keywords: ["pinterest", "pins", "boards", "social"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.pinterest.com/v5/user_account"
+      expected_status: [200]
+      headers: {}
+    support: partial
+    limitations:
+      - "OAuth flow: create an access token with Pinterest, store the access token."
+      - "Sandbox host api-sandbox.pinterest.com is not allowed."
+    verification:
+      status: documented
+      sources:
+        - "https://developers.pinterest.com/docs/getting-started/set-up-authentication-and-authorization/"
+      reviewed: "2026-12-18"
+
+  - id: mixpanel
+    display_name: "Mixpanel (service account)"
+    category: marketing
+    kind: login_password
+    default_handle: mixpanel_personal
+    docs_url: "https://docs.mixpanel.com/reference/service-accounts"
+    allowed_domains: ["mixpanel.com"]
+    keywords: ["mixpanel", "analytics", "product analytics"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "Service account username"
+      password_label: "Service account secret"
+    support: partial
+    limitations:
+      - "Only the US host mixpanel.com is listed; EU/India regional hosts were not confirmed from fetched official pages."
+      - "Ingestion with a project token (api.mixpanel.com) is not covered."
+    verification:
+      status: experimental
+      sources:
+        - "https://docs.mixpanel.com/reference/service-accounts"
+        - "https://docs.mixpanel.com/reference/authentication"
+        - "https://docs.mixpanel.com/reference/overview"
+      reviewed: "2026-12-18"
+
+  - id: amplitude
+    display_name: "Amplitude"
+    category: marketing
+    kind: login_password
+    default_handle: amplitude_personal
+    docs_url: "https://amplitude.com/docs/apis/authentication"
+    allowed_domains: ["amplitude.com", "analytics.eu.amplitude.com"]
+    keywords: ["amplitude", "analytics", "export api", "dashboard rest"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "API key"
+      password_label: "Secret key"
+    support: partial
+    limitations:
+      - "Covers Dashboard REST/Export (Basic auth) only; HTTP V2 ingestion puts the API key in the request body and is unsupported."
+      - "Other Amplitude API families use other hosts and are not allowed."
+    verification:
+      status: documented
+      sources:
+        - "https://amplitude.com/docs/apis/authentication"
+        - "https://amplitude.com/docs/apis"
+      reviewed: "2026-12-18"
+
+  - id: umami_cloud
+    display_name: "Umami Cloud"
+    category: marketing
+    kind: api_key
+    default_handle: umami_personal
+    docs_url: "https://docs.umami.is/docs/cloud/api-key"
+    allowed_domains: ["api.umami.is"]
+    keywords: ["umami", "analytics", "privacy"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Fetched docs summary showed an Authorization Bearer header; confirm against the live page, as other sources mention a different header name."
+    verification:
+      status: experimental
+      sources:
+        - "https://docs.umami.is/docs/cloud/api-key"
+      reviewed: "2026-12-18"
+
+  - id: semrush
+    display_name: "Semrush"
+    category: marketing
+    kind: api_key
+    default_handle: semrush_personal
+    docs_url: "https://developer.semrush.com/api/basics/get-started/"
+    allowed_domains: ["api.semrush.com"]
+    keywords: ["semrush", "seo", "domain ranks", "keywords"]
+    inject:
+      - "query:key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developer.semrush.com/api/basics/get-started/"
+      reviewed: "2026-12-18"
+    notes: "API calls consume paid API units."
+
+  - id: ahrefs
+    display_name: "Ahrefs"
+    category: marketing
+    kind: api_key
+    default_handle: ahrefs_personal
+    docs_url: "https://docs.ahrefs.com/api/docs/api-keys-creation-and-management"
+    allowed_domains: ["api.ahrefs.com"]
+    keywords: ["ahrefs", "seo", "backlinks", "site explorer"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Bearer header confirmed on the official keys page; the host api.ahrefs.com (v3) was not stated on a page fetched here."
+    verification:
+      status: experimental
+      sources:
+        - "https://docs.ahrefs.com/api/docs/api-keys-creation-and-management.md"
+      reviewed: "2026-12-18"
+
+  - id: ghost_content
+    display_name: "Ghost Content API (Ghost Pro)"
+    category: cms
+    kind: api_key
+    default_handle: ghost_content_personal
+    docs_url: "https://docs.ghost.org/content-api"
+    domain_templates:
+      - template: "<site>.ghost.io"
+        variable: site
+        prompt: "Your Ghost(Pro) subdomain (the part before .ghost.io)?"
+        example: "acme.ghost.io"
+    allowed_domains: []
+    keywords: ["ghost", "blog", "cms", "content api"]
+    inject:
+      - "query:key"
+    support: partial
+    limitations:
+      - "Only Ghost(Pro) *.ghost.io hosts; custom or self-hosted admin domains are not covered."
+      - "Ghost Admin API requires signing a JWT from the key and is unsupported."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.ghost.org/content-api"
+        - "https://docs.ghost.org/admin-api"
+      reviewed: "2026-12-18"
+    notes: "Content API keys expose public data only."

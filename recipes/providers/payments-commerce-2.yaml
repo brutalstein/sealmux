@@ -1,0 +1,173 @@
+schema_version: 2
+providers:
+  - id: adyen
+    display_name: "Adyen"
+    category: payments
+    kind: api_key
+    default_handle: adyen_personal
+    docs_url: "https://docs.adyen.com/development-resources/api-authentication/"
+    allowed_domains: ["checkout-test.adyen.com"]
+    domain_templates:
+      - template: "<prefix>-checkout-live.adyenpayments.com"
+        variable: prefix
+        prompt: "Your live URL prefix (Customer Area > Developers > API URLs > Prefix)?"
+        example: "1797a841fbb37ca7-adyendemo-checkout-live.adyenpayments.com"
+    keywords: ["adyen", "payments", "checkout"]
+    inject:
+      - "header:X-API-Key"
+    support: partial
+    limitations:
+      - "Only the Checkout API hosts are covered; other Adyen APIs use other hosts."
+      - "Live prefix is account-specific; test and live use different API keys."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.adyen.com/development-resources/api-authentication/"
+        - "https://docs.adyen.com/development-resources/live-endpoints/"
+        - "https://docs.adyen.com/api-explorer/Checkout/latest/overview"
+      reviewed: "2026-12-18"
+    notes: "Send the API key in the x-API-key header."
+
+  - id: lago
+    display_name: "Lago"
+    category: payments
+    kind: api_key
+    default_handle: lago_personal
+    docs_url: "https://getlago.com/docs/api-reference/intro"
+    allowed_domains: ["api.getlago.com", "api.eu.getlago.com"]
+    keywords: ["lago", "billing", "usage-based billing", "subscriptions"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations:
+      - "Self-hosted Lago instances use their own host and are not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://getlago.com/docs/api-reference/intro"
+      reviewed: "2026-12-18"
+    notes: "US host is api.getlago.com; EU host is api.eu.getlago.com."
+
+  - id: orb_billing
+    display_name: "Orb"
+    category: payments
+    kind: api_key
+    default_handle: orb_billing_personal
+    docs_url: "https://docs.withorb.com/api-reference"
+    allowed_domains: ["api.withorb.com"]
+    aliases: ["orb"]
+    keywords: ["orb", "billing", "usage-based billing", "subscriptions"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.withorb.com/api-reference"
+      reviewed: "2026-12-18"
+
+  - id: revenuecat
+    display_name: "RevenueCat"
+    category: payments
+    kind: api_key
+    default_handle: revenuecat_personal
+    docs_url: "https://www.revenuecat.com/docs/api-v1"
+    allowed_domains: ["api.revenuecat.com"]
+    keywords: ["revenuecat", "in-app purchases", "subscriptions"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Only the v1 API page was read; the v2 API docs were not verified."
+      - "Use a secret key server-side; public keys are for client apps."
+    verification:
+      status: documented
+      sources:
+        - "https://www.revenuecat.com/docs/api-v1"
+      reviewed: "2026-12-18"
+
+  - id: alpaca
+    display_name: "Alpaca"
+    category: finance
+    kind: login_password
+    default_handle: alpaca_personal
+    docs_url: "https://docs.alpaca.markets/docs/authentication"
+    allowed_domains: ["api.alpaca.markets", "paper-api.alpaca.markets", "data.alpaca.markets"]
+    keywords: ["alpaca", "brokerage", "market data", "paper trading"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "API Key ID"
+      password_label: "API Secret Key"
+    support: full
+    limitations:
+      - "Live and paper credentials are separate; a handle works only on the matching host."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.alpaca.markets/docs/authentication"
+      reviewed: "2026-12-18"
+    notes: "Docs allow HTTP Basic with key ID as username and secret key as password."
+
+  - id: alpha_vantage
+    display_name: "Alpha Vantage"
+    category: finance
+    kind: api_key
+    default_handle: alpha_vantage_personal
+    docs_url: "https://www.alphavantage.co/documentation/"
+    allowed_domains: ["www.alphavantage.co"]
+    keywords: ["alpha vantage", "alphavantage", "stocks", "market data"]
+    inject:
+      - "query:apikey"
+    support: full
+    limitations:
+      - "Docs show only the apikey query parameter."
+    verification:
+      status: documented
+      sources:
+        - "https://www.alphavantage.co/documentation/"
+      reviewed: "2026-12-18"
+
+  - id: plaid
+    display_name: "Plaid"
+    category: finance
+    kind: api_key
+    default_handle: plaid_personal
+    docs_url: "https://plaid.com/docs/api/"
+    allowed_domains: ["sandbox.plaid.com", "production.plaid.com"]
+    keywords: ["plaid", "banking", "open banking"]
+    inject:
+      - "header:PLAID-SECRET"
+    support: partial
+    limitations:
+      - "Plaid also needs the PLAID-CLIENT-ID header; the caller must send it, only the secret is injected."
+      - "Sandbox and production secrets differ; the development host was not verified."
+    verification:
+      status: documented
+      sources:
+        - "https://plaid.com/docs/api/"
+      reviewed: "2026-12-18"
+    notes: "Docs allow client_id and secret in the PLAID-CLIENT-ID and PLAID-SECRET headers."
+
+  - id: quickbooks
+    display_name: "QuickBooks Online"
+    category: finance
+    kind: oauth2
+    default_handle: quickbooks_personal
+    docs_url: "https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0"
+    allowed_domains: ["quickbooks.api.intuit.com", "sandbox-quickbooks.api.intuit.com"]
+    aliases: ["qbo", "intuit"]
+    keywords: ["quickbooks", "intuit", "accounting"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow: create a token with the vendor, store the access token."
+      - "Access tokens expire quickly; refresh is not handled."
+      - "The fetched page excerpt was truncated, so details are not fully confirmed."
+    verification:
+      status: experimental
+      sources:
+        - "https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0"
+      reviewed: "2026-12-18"

@@ -1,0 +1,362 @@
+schema_version: 2
+providers:
+  - id: serpapi
+    display_name: "SerpApi"
+    category: search
+    kind: api_key
+    default_handle: serpapi_personal
+    docs_url: "https://serpapi.com/search-api"
+    allowed_domains: ["serpapi.com"]
+    env_var_names: ["SERPAPI_API_KEY"]
+    keywords: ["serp", "google search", "scraping", "search results"]
+    inject:
+      - "query:api_key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://serpapi.com/search-api"
+      reviewed: "2026-12-18"
+    notes: "Key is sent as the api_key query parameter."
+
+  - id: searchapi_io
+    display_name: "SearchApi"
+    category: search
+    kind: api_key
+    default_handle: searchapi_personal
+    docs_url: "https://www.searchapi.io/docs/google"
+    allowed_domains: ["www.searchapi.io"]
+    env_var_names: ["SEARCHAPI_API_KEY"]
+    keywords: ["serp", "google search", "search results", "searchapi"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.searchapi.io/docs/google"
+      reviewed: "2026-12-18"
+    notes: "Docs allow Bearer header or api_key query parameter; the header is used."
+
+  - id: scrapingbee
+    display_name: "ScrapingBee"
+    category: search
+    kind: api_key
+    default_handle: scrapingbee_personal
+    docs_url: "https://www.scrapingbee.com/documentation/"
+    create_key_url: "https://dashboard.scrapingbee.com/account/manage/api_key"
+    allowed_domains: ["app.scrapingbee.com"]
+    env_var_names: ["SCRAPINGBEE_API_KEY"]
+    keywords: ["scraping", "web scraping", "headless browser", "proxy"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.scrapingbee.com/documentation/"
+      reviewed: "2026-12-18"
+    notes: "Docs mark the api_key query parameter as deprecated in favor of the Bearer header."
+
+  - id: zenrows
+    display_name: "ZenRows"
+    category: search
+    kind: api_key
+    default_handle: zenrows_personal
+    docs_url: "https://docs.zenrows.com/universal-scraper-api/api-reference"
+    allowed_domains: ["api.zenrows.com", "async.api.zenrows.com"]
+    env_var_names: ["ZENROWS_API_KEY"]
+    keywords: ["scraping", "web scraping", "anti-bot", "universal scraper"]
+    inject:
+      - "query:apikey"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.zenrows.com/universal-scraper-api/api-reference"
+      reviewed: "2026-12-18"
+    notes: "Docs document only the apikey query parameter; no auth header exists."
+
+  - id: oxylabs
+    display_name: "Oxylabs Web Scraper API"
+    category: search
+    kind: login_password
+    default_handle: oxylabs_personal
+    docs_url: "https://developers.oxylabs.io/scraping-solutions/web-scraper-api/integration-methods/realtime"
+    allowed_domains: ["realtime.oxylabs.io"]
+    keywords: ["scraping", "web scraper api", "proxy", "serp"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "API username"
+      password_label: "API password"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developers.oxylabs.io/scraping-solutions/web-scraper-api/integration-methods/realtime"
+      reviewed: "2026-12-18"
+    notes: "Realtime integration only; Push-Pull and proxy-endpoint hosts are not covered."
+
+  - id: diffbot
+    display_name: "Diffbot"
+    category: search
+    kind: api_key
+    default_handle: diffbot_personal
+    docs_url: "https://www.diffbot.com/docs/authentication"
+    allowed_domains: ["api.diffbot.com", "kg.diffbot.com"]
+    env_var_names: ["DIFFBOT_TOKEN"]
+    keywords: ["knowledge graph", "article extraction", "web data", "analyze"]
+    inject:
+      - "query:token"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.diffbot.com/docs/authentication"
+      reviewed: "2026-12-18"
+    notes: "Docs show the token only as the token query parameter."
+
+  - id: kagi
+    display_name: "Kagi API"
+    category: search
+    kind: api_key
+    default_handle: kagi_personal
+    docs_url: "https://help.kagi.com/kagi/api/quick-start.html"
+    allowed_domains: ["kagi.com"]
+    keywords: ["kagi", "search", "web search", "summarizer"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://help.kagi.com/kagi/api/quick-start.html"
+        - "https://help.kagi.com/kagi/api/overview.html"
+      reviewed: "2026-12-18"
+    notes: "v1 API lives under /api/v1/ on kagi.com; pay-per-use."
+
+  - id: semantic_scholar
+    display_name: "Semantic Scholar API"
+    category: search
+    kind: api_key
+    default_handle: semantic_scholar_personal
+    docs_url: "https://api.semanticscholar.org/api-docs/"
+    allowed_domains: ["api.semanticscholar.org"]
+    keywords: ["papers", "academic", "citations", "research", "s2"]
+    inject:
+      - "header:x-api-key"
+    support: full
+    limitations:
+      - "Host is taken from the official OpenAPI examples, not an explicit server field."
+    verification:
+      status: experimental
+      sources:
+        - "https://api.semanticscholar.org/graph/v1/swagger.json"
+      reviewed: "2026-12-18"
+    notes: "Header name is case-sensitive; many endpoints also work without a key at lower limits."
+
+  - id: dataforseo
+    display_name: "DataForSEO"
+    category: search
+    kind: login_password
+    default_handle: dataforseo_personal
+    docs_url: "https://docs.dataforseo.com/v3/auth/"
+    allowed_domains: ["api.dataforseo.com"]
+    keywords: ["seo", "serp", "keywords", "backlinks"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "API login"
+      password_label: "API password (not the account password)"
+    verify:
+      method: GET
+      url: "https://api.dataforseo.com/v3/appendix/user_data"
+      expected_status: [200]
+      headers: {}
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.dataforseo.com/v3/auth/"
+        - "https://docs.dataforseo.com/v3/appendix/user_data/"
+      reviewed: "2026-12-18"
+    notes: "API password is auto-generated in the dashboard API Access tab."
+
+  - id: deepl
+    display_name: "DeepL API"
+    category: other
+    kind: api_key
+    default_handle: deepl_personal
+    docs_url: "https://developers.deepl.com/docs/getting-started/auth"
+    allowed_domains: ["api.deepl.com", "api-free.deepl.com"]
+    env_var_names: ["DEEPL_AUTH_KEY"]
+    keywords: ["translation", "translate", "deepl"]
+    inject:
+      - "header:Authorization: DeepL-Auth-Key {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developers.deepl.com/docs/getting-started/auth"
+        - "https://developers.deepl.com/api-reference/usage-and-quota"
+      reviewed: "2026-12-18"
+    notes: "Free-plan keys use api-free.deepl.com (key ends in :fx); Pro keys use api.deepl.com."
+
+  - id: modernmt
+    display_name: "ModernMT"
+    category: other
+    kind: api_key
+    default_handle: modernmt_personal
+    docs_url: "https://www.modernmt.com/api/"
+    allowed_domains: ["api.modernmt.com"]
+    keywords: ["translation", "translate", "mmt", "modernmt"]
+    inject:
+      - "header:MMT-ApiKey"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://www.modernmt.com/api/"
+      reviewed: "2026-12-18"
+    notes: "Key goes in the MMT-ApiKey header."
+
+  - id: shippo
+    display_name: "Shippo"
+    category: commerce
+    kind: api_key
+    default_handle: shippo_personal
+    docs_url: "https://docs.goshippo.com/docs/guides_general/authentication/"
+    allowed_domains: ["api.goshippo.com"]
+    keywords: ["shipping", "labels", "logistics", "carriers"]
+    inject:
+      - "header:Authorization: ShippoToken {secret}"
+    key_patterns:
+      - regex: "^shippo_(test|live)_[A-Za-z0-9]+$"
+        confidence: high
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.goshippo.com/docs/guides_general/authentication/"
+      reviewed: "2026-12-18"
+    notes: "Test keys start shippo_test_, live keys shippo_live_."
+
+  - id: easypost
+    display_name: EasyPost
+    category: commerce
+    kind: api_key
+    default_handle: easypost_personal
+    docs_url: https://docs.easypost.com/docs/authentication
+    allowed_domains:
+      - api.easypost.com
+    keywords:
+      - shipping
+      - labels
+      - logistics
+      - carriers
+    inject:
+      - 'header:Authorization: Basic {secret.basic_user}'
+    support: full
+    verification:
+      status: experimental
+      sources:
+        - https://docs.easypost.com/docs/authentication
+        - https://docs.easypost.com/docs/api-keys
+      reviewed: '2026-12-18'
+    notes: Host api.easypost.com comes from the API keys reference.
+
+  - id: aftership
+    display_name: "AfterShip Tracking"
+    category: commerce
+    kind: api_key
+    default_handle: aftership_personal
+    docs_url: "https://www.aftership.com/docs/tracking/quickstart/api-quick-start"
+    allowed_domains: ["api.aftership.com"]
+    keywords: ["tracking", "shipment tracking", "logistics", "carriers"]
+    inject:
+      - "header:as-api-key"
+    support: full
+    limitations:
+      - "Official pages returned 403 to the fetcher; host and header come from search-indexed official doc text only."
+    verification:
+      status: experimental
+      sources:
+        - "https://www.aftership.com/docs/tracking/quickstart/api-quick-start"
+        - "https://www.aftership.com/docs/tracking/quickstart/authentication"
+      reviewed: "2026-12-18"
+    notes: "Base path is versioned, e.g. /tracking/2024-07; the legacy aftership-api-key header is no longer accepted."
+
+  - id: shipengine
+    display_name: "ShipEngine"
+    category: commerce
+    kind: api_key
+    default_handle: shipengine_personal
+    docs_url: "https://docs.shipstation.com/apis/shipengine/docs/guides/auth"
+    allowed_domains: ["api.shipengine.com", "api.eu.shipengine.com"]
+    keywords: ["shipping", "labels", "logistics", "carriers", "shipstation"]
+    inject:
+      - "header:API-Key"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.shipstation.com/apis/shipengine/docs/guides/auth"
+      reviewed: "2026-12-18"
+    notes: "Use the EU host only for EU-region accounts."
+
+  - id: track17
+    display_name: "17TRACK"
+    category: commerce
+    kind: api_key
+    default_handle: track17_personal
+    docs_url: "https://api.17track.net/en/doc"
+    allowed_domains: ["api.17track.net"]
+    keywords: ["17track", "tracking", "parcel tracking", "logistics"]
+    inject:
+      - "header:17token"
+    support: full
+    limitations:
+      - "The current docs site (plus.17track.net) could not be fetched; host and 17token header come from search-indexed official v2.2 docs and examples."
+    verification:
+      status: experimental
+      sources:
+        - "https://asset.17track.net/api/document/v2.2_en/index.html"
+        - "https://api.17track.net/en/doc"
+      reviewed: "2026-12-18"
+    notes: "Endpoints look like POST /track/v2.2/register; newer versions exist."
+
+  - id: sendcloud
+    display_name: "Sendcloud"
+    category: commerce
+    kind: login_password
+    default_handle: sendcloud_personal
+    docs_url: "https://sendcloud.dev/docs/getting-started/authentication/"
+    allowed_domains: ["panel.sendcloud.sc", "servicepoint.sendcloud.sc"]
+    keywords: ["shipping", "labels", "logistics", "parcels", "europe"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "Public key"
+      password_label: "Secret (private) key"
+    support: full
+    limitations:
+      - "Integrations with OAuth2 enabled reject Basic auth; the OAuth2 token endpoint (account.sendcloud.com) is not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://sendcloud.dev/docs/getting-started/authentication/"
+      reviewed: "2026-12-18"
+    notes: "Service Points API needs that setting enabled on the integration."

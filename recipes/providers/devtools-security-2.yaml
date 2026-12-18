@@ -1,0 +1,222 @@
+schema_version: 2
+providers:
+  - id: incident_io
+    display_name: "incident.io"
+    category: observability
+    kind: api_key
+    default_handle: incident_io_personal
+    docs_url: "https://docs.incident.io/api-reference/introduction"
+    allowed_domains: ["api.incident.io"]
+    keywords: ["incident", "incident management", "on-call", "status"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.incident.io/v1/identity"
+      expected_status: [200]
+      headers: {}
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.incident.io/api-reference/introduction"
+      reviewed: "2026-12-18"
+    notes: "Identity endpoint works with any key."
+
+  - id: rootly
+    display_name: "Rootly"
+    category: observability
+    kind: api_key
+    default_handle: rootly_personal
+    docs_url: "https://docs.rootly.com/api-reference/overview"
+    allowed_domains: ["api.rootly.com"]
+    keywords: ["incident", "on-call", "sre", "retrospective"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.rootly.com/api-reference/overview"
+      reviewed: "2026-12-18"
+    notes: "The API expects Content-Type application/vnd.api+json on requests."
+
+  - id: betterstack
+    display_name: "Better Stack"
+    category: observability
+    kind: api_key
+    default_handle: betterstack_personal
+    docs_url: "https://betterstack.com/docs/uptime/api/getting-started-with-uptime-api/"
+    allowed_domains: ["incidents.betterstack.com"]
+    aliases: ["better_stack", "betteruptime"]
+    keywords: ["uptime", "monitoring", "incident", "status page"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Only the host used in the official Uptime API guide is allowed; the separate Telemetry (logs) API host was not verified."
+    verification:
+      status: experimental
+      sources:
+        - "https://betterstack.com/docs/uptime/api/getting-started-with-uptime-api/"
+        - "https://betterstack.com/docs/uptime/api/"
+      reviewed: "2026-12-18"
+    notes: "Token is a team-scoped Uptime API token (or global token plus team_id)."
+
+  - id: healthchecks_io
+    display_name: "Healthchecks.io"
+    category: observability
+    kind: api_key
+    default_handle: healthchecks_io_personal
+    docs_url: "https://healthchecks.io/docs/api/"
+    allowed_domains: ["healthchecks.io"]
+    aliases: ["healthchecks"]
+    keywords: ["cron", "heartbeat", "monitoring", "dead man's switch"]
+    inject:
+      - "header:X-Api-Key"
+    verify:
+      method: GET
+      url: "https://healthchecks.io/api/v3/checks/"
+      expected_status: [200]
+      headers: {}
+    support: full
+    limitations:
+      - "Self-hosted Healthchecks instances use their own host and are not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://healthchecks.io/docs/api/"
+      reviewed: "2026-12-18"
+    notes: "A read-only API key can list checks."
+
+  - id: censys
+    display_name: "Censys"
+    category: security
+    kind: api_key
+    default_handle: censys_personal
+    docs_url: "https://docs.censys.com/reference/get-started"
+    allowed_domains: ["api.platform.censys.io"]
+    keywords: ["attack surface", "internet scan", "hosts", "certificates"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.censys.com/reference/get-started"
+      reviewed: "2026-12-18"
+    notes: "Uses a Censys Platform personal access token (PAT)."
+
+  - id: securitytrails
+    display_name: "SecurityTrails"
+    category: security
+    kind: api_key
+    default_handle: securitytrails_personal
+    docs_url: "https://docs.securitytrails.com/docs/overview"
+    allowed_domains: ["api.securitytrails.com"]
+    keywords: ["dns", "domain intelligence", "whois", "subdomains"]
+    inject:
+      - "header:APIKEY"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://docs.securitytrails.com/docs/overview"
+      reviewed: "2026-12-18"
+    notes: "Docs also allow the key in the query string; header form is used."
+
+  - id: shodan
+    display_name: "Shodan"
+    category: security
+    kind: api_key
+    default_handle: shodan_personal
+    docs_url: "https://developer.shodan.io/api"
+    allowed_domains: ["api.shodan.io"]
+    keywords: ["internet scan", "exposed devices", "recon"]
+    inject:
+      - "query:key"
+    support: partial
+    limitations:
+      - "Shodan accepts the key only as a `key` URL query parameter, so it can appear in URLs and upstream logs."
+    verification:
+      status: documented
+      sources:
+        - "https://developer.shodan.io/api"
+      reviewed: "2026-12-18"
+    notes: "GET /api-info returns plan details; not wired as verify because the key is a query parameter."
+
+  - id: azure_devops
+    display_name: "Azure DevOps"
+    category: code
+    kind: login_password
+    default_handle: azure_devops_personal
+    docs_url: "https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate"
+    allowed_domains: ["dev.azure.com"]
+    aliases: ["azdo", "vsts"]
+    keywords: ["repos", "pipelines", "boards", "microsoft", "pat"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "Username (leave empty)"
+      password_label: "Personal access token"
+      fixed_username: ""
+    support: partial
+    limitations:
+      - "Microsoft recommends Entra ID tokens over PATs; global PATs are being retired, use organization-scoped PATs."
+      - "Some APIs (Organizations, Profiles, PAT lifecycle) require Entra tokens and will not accept a PAT."
+      - "Azure DevOps Server (on-premises) hosts and legacy visualstudio.com hosts are not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate"
+        - "https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/authentication-guidance"
+      reviewed: "2026-12-18"
+    notes: "Docs say the Basic username can be empty; the organization is a URL path segment."
+
+  - id: travis_ci
+    display_name: "Travis CI"
+    category: code
+    kind: api_key
+    default_handle: travis_ci_personal
+    docs_url: "https://docs.travis-ci.com/user/triggering-builds/"
+    allowed_domains: ["api.travis-ci.com"]
+    aliases: ["travis"]
+    keywords: ["ci", "builds", "continuous integration"]
+    inject:
+      - "header:Authorization: token {secret}"
+    support: partial
+    limitations:
+      - "Requests must also send the non-secret header `Travis-API-Version: 3`."
+      - "Travis CI Enterprise uses a customer-specific host and is not covered."
+    verification:
+      status: documented
+      sources:
+        - "https://docs.travis-ci.com/user/triggering-builds/"
+      reviewed: "2026-12-18"
+    notes: "API token comes from the Travis CI settings page."
+
+  - id: rubygems
+    display_name: "RubyGems.org"
+    category: code
+    kind: api_key
+    default_handle: rubygems_personal
+    docs_url: "https://guides.rubygems.org/rubygems-org-api/"
+    allowed_domains: ["rubygems.org"]
+    aliases: ["gem"]
+    keywords: ["ruby", "gems", "package registry", "publish"]
+    inject:
+      - "header:Authorization"
+    support: partial
+    limitations:
+      - "Accounts with MFA also need a one-time `OTP` header on publishing calls, which SealMux cannot supply."
+      - "Key scopes are per key; calls fail if the key lacks the needed scope."
+    verification:
+      status: documented
+      sources:
+        - "https://guides.rubygems.org/rubygems-org-api/"
+      reviewed: "2026-12-18"
+    notes: "The raw API key is the whole Authorization header value (no scheme prefix)."

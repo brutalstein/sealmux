@@ -1,0 +1,442 @@
+schema_version: 2
+providers:
+  - id: salesforce
+    display_name: "Salesforce"
+    category: crm
+    kind: oauth2
+    default_handle: salesforce_personal
+    docs_url: "https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_oauth_client_credentials_flow.htm&type=5"
+    allowed_domains: []
+    domain_templates:
+      - template: "<domain>.my.salesforce.com"
+        variable: domain
+        prompt: "Your Salesforce My Domain (the part before .my.salesforce.com)?"
+        example: "acme.my.salesforce.com"
+    keywords: ["salesforce", "crm", "sfdc"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow: create an access token with Salesforce, store the access token."
+      - "Use the instance_url returned by the token response; sandbox and other host forms are not covered."
+    verification:
+      status: experimental
+      sources:
+        - "https://help.salesforce.com/s/articleView?id=xcloud.remoteaccess_oauth_client_credentials_flow.htm&type=5"
+        - "https://help.salesforce.com/s/articleView?language=en_US&id=sf.remoteaccess_oauth_jwt_flow.htm&type=5"
+      reviewed: "2026-12-18"
+    notes: "Access tokens are short-lived; refresh and store the new token."
+
+  - id: pipedrive
+    display_name: "Pipedrive"
+    category: crm
+    kind: api_key
+    default_handle: pipedrive_personal
+    docs_url: "https://pipedrive.readme.io/docs/core-api-concepts-authentication"
+    allowed_domains: ["api.pipedrive.com"]
+    domain_templates:
+      - template: "<company>.pipedrive.com"
+        variable: company
+        prompt: "Your Pipedrive company domain (the part before .pipedrive.com)?"
+        example: "acme.pipedrive.com"
+    keywords: ["pipedrive", "crm", "deals"]
+    inject:
+      - "header:x-api-token"
+    verify:
+      method: GET
+      url: "https://api.pipedrive.com/v1/users/me"
+      expected_status: [200]
+      headers: {}
+    support: full
+    limitations: []
+    verification:
+      status: experimental
+      sources:
+        - "https://pipedrive.readme.io/docs/core-api-concepts-authentication"
+        - "https://pipedrive.readme.io/docs/how-to-get-the-company-domain"
+      reviewed: "2026-12-18"
+    notes: "Official docs show the x-api-token header; the api_token query form also appears in tutorials but header is used here."
+
+  - id: zoho_crm
+    display_name: "Zoho CRM"
+    category: crm
+    kind: oauth2
+    default_handle: zoho_crm_personal
+    docs_url: "https://www.zoho.com/crm/developer/docs/api/v8/access-refresh.html"
+    allowed_domains: ["www.zohoapis.com"]
+    keywords: ["zoho", "crm"]
+    inject:
+      - "header:Authorization: Zoho-oauthtoken {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow: create an access token with Zoho, store the access token."
+      - "Only the US data-center API host is listed; other regions use the api_domain returned by the token response and are not covered."
+    verification:
+      status: experimental
+      sources:
+        - "https://www.zoho.com/crm/developer/docs/api/v8/access-refresh.html"
+        - "https://www.zoho.com/crm/developer/docs/api/v8/multi-dc.html"
+      reviewed: "2026-12-18"
+    notes: "Tokens are bound to one data center and environment."
+
+  - id: close_crm
+    display_name: Close CRM
+    category: crm
+    kind: api_key
+    default_handle: close_crm_personal
+    docs_url: https://developer.close.com/topics/authentication/
+    allowed_domains:
+      - api.close.com
+    keywords:
+      - close
+      - crm
+      - sales
+    inject:
+      - 'header:Authorization: Basic {secret.basic_user}'
+    support: full
+    verification:
+      status: experimental
+      sources:
+        - https://developer.close.com/topics/authentication/
+      reviewed: '2026-12-18'
+
+  - id: freshdesk
+    display_name: Freshdesk
+    category: crm
+    kind: api_key
+    default_handle: freshdesk_personal
+    docs_url: https://developers.freshdesk.com/api/
+    allowed_domains: []
+    domain_templates:
+      - template: <domain>.freshdesk.com
+        variable: domain
+        prompt: Your Freshdesk subdomain (the part before .freshdesk.com)?
+        example: acme.freshdesk.com
+    keywords:
+      - freshdesk
+      - support
+      - helpdesk
+      - freshworks
+    inject: []
+    support: unsupported
+    limitations:
+      - The API key is the Basic username with a placeholder password (docs use X); SealMux only sends an empty Basic password, which the vendor does not document.
+    verification:
+      status: documented
+      sources:
+        - https://developers.freshdesk.com/api/
+      reviewed: '2026-12-18'
+
+  - id: zendesk
+    display_name: "Zendesk"
+    category: crm
+    kind: login_password
+    default_handle: zendesk_personal
+    docs_url: "https://developer.zendesk.com/api-reference/introduction/security-and-auth/"
+    allowed_domains: []
+    domain_templates:
+      - template: "<subdomain>.zendesk.com"
+        variable: subdomain
+        prompt: "Your Zendesk subdomain (the part before .zendesk.com)?"
+        example: "acme.zendesk.com"
+    keywords: ["zendesk", "support", "helpdesk", "tickets"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "Email address followed by /token (e.g. you@example.com/token)"
+      password_label: "API token"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developer.zendesk.com/api-reference/introduction/security-and-auth/"
+      reviewed: "2026-12-18"
+    notes: "Docs mark API-token Basic auth as deprecated in favor of OAuth bearer tokens."
+
+  - id: help_scout
+    display_name: "Help Scout"
+    category: crm
+    kind: oauth2
+    default_handle: help_scout_personal
+    docs_url: "https://developer.helpscout.com/mailbox-api/overview/authentication/"
+    allowed_domains: ["api.helpscout.net"]
+    keywords: ["helpscout", "help scout", "support", "mailbox"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow: create an access token (client credentials tokens last about 2 days), store the access token."
+      - "Covers Mailbox API 2.0 only; the legacy Docs API (docsapi.helpscout.net, API key Basic auth) is not included."
+    verification:
+      status: documented
+      sources:
+        - "https://developer.helpscout.com/mailbox-api/overview/authentication/"
+        - "https://developer.helpscout.com/docs-api/"
+      reviewed: "2026-12-18"
+
+  - id: front
+    display_name: "Front"
+    category: crm
+    kind: api_key
+    default_handle: front_personal
+    docs_url: "https://dev.frontapp.com/docs/authentication"
+    allowed_domains: ["api2.frontapp.com"]
+    keywords: ["front", "frontapp", "inbox", "support"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://dev.frontapp.com/docs/authentication"
+      reviewed: "2026-12-18"
+    notes: "API tokens or OAuth access tokens both go in the Bearer header."
+
+  - id: crisp
+    display_name: "Crisp"
+    category: crm
+    kind: login_password
+    default_handle: crisp_personal
+    docs_url: "https://docs.crisp.chat/guides/rest-api/authentication/"
+    allowed_domains: ["api.crisp.chat"]
+    keywords: ["crisp", "chat", "support", "livechat"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "Token identifier"
+      password_label: "Token key"
+    support: partial
+    limitations:
+      - "Requests also need a non-secret X-Crisp-Tier header (website or plugin) that must be sent by the client."
+    verification:
+      status: experimental
+      sources:
+        - "https://docs.crisp.chat/guides/rest-api/authentication/"
+        - "https://docs.crisp.chat/guides/rest-api/authentication/website-token/"
+        - "https://docs.crisp.chat/guides/rest-api/authentication/plugin-token/"
+      reviewed: "2026-12-18"
+
+  - id: basecamp
+    display_name: "Basecamp"
+    category: productivity
+    kind: oauth2
+    default_handle: basecamp_personal
+    docs_url: "https://github.com/basecamp/bc3-api"
+    allowed_domains: ["3.basecampapi.com"]
+    keywords: ["basecamp", "37signals", "projects"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow via 37signals Launchpad: create an access token, store the access token."
+      - "Requests need a User-Agent identifying the app; the API path is prefixed with the account ID."
+      - "Evidence is from the official bc3-api repository search snippet; page itself was not fully read."
+    verification:
+      status: experimental
+      sources:
+        - "https://github.com/basecamp/bc3-api"
+        - "https://github.com/basecamp/api/blob/master/sections/authentication.md"
+      reviewed: "2026-12-18"
+
+  - id: plane
+    display_name: "Plane"
+    category: productivity
+    kind: api_key
+    default_handle: plane_personal
+    docs_url: "https://developers.plane.so/api-reference/v2/authentication"
+    allowed_domains: ["api.plane.so"]
+    env_var_names: ["PLANE_API_KEY"]
+    keywords: ["plane", "issues", "project management"]
+    inject:
+      - "header:X-Api-Key"
+    support: full
+    limitations: []
+    verification:
+      status: experimental
+      sources:
+        - "https://developers.plane.so/api-reference/v2/authentication"
+      reviewed: "2026-12-18"
+    notes: "Cloud host only; self-hosted Plane instances are not covered."
+
+  - id: shortcut
+    display_name: "Shortcut"
+    category: productivity
+    kind: api_key
+    default_handle: shortcut_personal
+    docs_url: "https://developer.shortcut.com/api/rest/v3"
+    allowed_domains: ["api.app.shortcut.com"]
+    env_var_names: ["SHORTCUT_API_TOKEN"]
+    keywords: ["shortcut", "clubhouse", "stories", "project management"]
+    inject:
+      - "header:Shortcut-Token"
+    support: full
+    limitations: []
+    verification:
+      status: experimental
+      sources:
+        - "https://developer.shortcut.com/api/rest/v3"
+      reviewed: "2026-12-18"
+
+  - id: youtrack
+    display_name: "YouTrack"
+    category: productivity
+    kind: api_key
+    default_handle: youtrack_personal
+    docs_url: "https://www.jetbrains.com/help/youtrack/devportal/authentication-with-permanent-token.html"
+    allowed_domains: []
+    domain_templates:
+      - template: "<instance>.youtrack.cloud"
+        variable: instance
+        prompt: "Your YouTrack Cloud instance name (the part before .youtrack.cloud)?"
+        example: "acme.youtrack.cloud"
+    keywords: ["youtrack", "jetbrains", "issues"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Only YouTrack Cloud hosts are covered; self-hosted/custom domains are not."
+    verification:
+      status: experimental
+      sources:
+        - "https://www.jetbrains.com/help/youtrack/devportal/authentication-with-permanent-token.html"
+        - "https://www.jetbrains.com/help/youtrack/devportal/api-log-in-to-youtrack.html"
+      reviewed: "2026-12-18"
+
+  - id: smartsheet
+    display_name: "Smartsheet"
+    category: productivity
+    kind: api_key
+    default_handle: smartsheet_personal
+    docs_url: "https://developers.smartsheet.com/api/smartsheet/guides/basics/authentication"
+    allowed_domains: ["api.smartsheet.com"]
+    keywords: ["smartsheet", "sheets", "project management"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.smartsheet.com/2.0/users/me"
+      expected_status: [200]
+      headers: {}
+    support: full
+    limitations: []
+    verification:
+      status: experimental
+      sources:
+        - "https://developers.smartsheet.com/api/smartsheet/guides/basics/authentication"
+        - "https://developers.smartsheet.com/api/smartsheet/guides/getting-started"
+      reviewed: "2026-12-18"
+    notes: "Gov/regional Smartsheet hosts and the Resource Management API are not covered."
+
+  - id: teamwork
+    display_name: Teamwork
+    category: productivity
+    kind: api_key
+    default_handle: teamwork_personal
+    docs_url: https://apidocs.teamwork.com/guides/teamwork/authentication
+    allowed_domains: []
+    domain_templates:
+      - template: <site>.teamwork.com
+        variable: site
+        prompt: Your Teamwork site name (the part before .teamwork.com)?
+        example: acme.teamwork.com
+    keywords:
+      - teamwork
+      - projects
+      - tasks
+    inject: []
+    support: unsupported
+    limitations:
+      - The API key is the Basic username with a placeholder password (docs use X); SealMux only sends an empty Basic password, which the vendor does not document.
+    verification:
+      status: experimental
+      sources:
+        - https://apidocs.teamwork.com/guides/teamwork/authentication
+        - https://apidocs.teamwork.com/guides/teamwork/getting-started-with-the-teamwork-com-api
+      reviewed: '2026-12-18'
+
+  - id: productboard
+    display_name: "Productboard"
+    category: productivity
+    kind: api_key
+    default_handle: productboard_personal
+    docs_url: "https://developer.productboard.com/reference/authentication"
+    allowed_domains: ["api.productboard.com"]
+    keywords: ["productboard", "product management", "roadmap"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: experimental
+      sources:
+        - "https://developer.productboard.com/reference/authentication"
+        - "https://developer.productboard.com/reference/api-token"
+      reviewed: "2026-12-18"
+    notes: "API tokens require a Pro plan or higher."
+
+  - id: tally
+    display_name: "Tally"
+    category: productivity
+    kind: api_key
+    default_handle: tally_personal
+    docs_url: "https://tally.so/help/api"
+    allowed_domains: ["api.tally.so"]
+    keywords: ["tally", "forms", "submissions"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.tally.so/users/me"
+      expected_status: [200]
+      headers: {}
+    support: full
+    limitations: []
+    verification:
+      status: experimental
+      sources:
+        - "https://tally.so/help/api"
+        - "https://developers.tally.so/api-reference/endpoint/users/me/get"
+      reviewed: "2026-12-18"
+
+  - id: jotform
+    display_name: "Jotform"
+    category: productivity
+    kind: api_key
+    default_handle: jotform_personal
+    docs_url: "https://api.jotform.com/docs/"
+    allowed_domains: ["api.jotform.com"]
+    keywords: ["jotform", "forms", "submissions"]
+    inject:
+      - "header:APIKEY"
+    support: partial
+    limitations:
+      - "EU/HIPAA regional API hosts were not confirmed in the docs read and are not included."
+    verification:
+      status: experimental
+      sources:
+        - "https://api.jotform.com/docs/"
+      reviewed: "2026-12-18"
+
+  - id: zoom
+    display_name: "Zoom"
+    category: productivity
+    kind: oauth2
+    default_handle: zoom_personal
+    docs_url: "https://developers.zoom.us/docs/integrations/oauth/"
+    allowed_domains: ["api.zoom.us"]
+    keywords: ["zoom", "meetings", "video"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow: create an access token (Server-to-Server tokens last 1 hour, no refresh token), store the access token."
+      - "Server-to-Server OAuth apps cannot use the 'me' user keyword; pass a userId or email."
+    verification:
+      status: experimental
+      sources:
+        - "https://developers.zoom.us/docs/integrations/oauth/"
+        - "https://developers.zoom.us/docs/internal-apps/s2s-oauth/"
+        - "https://developers.zoom.us/docs/api/using-zoom-apis/"
+      reviewed: "2026-12-18"

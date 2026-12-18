@@ -1,0 +1,251 @@
+schema_version: 2
+providers:
+  - id: mailchimp
+    display_name: "Mailchimp Marketing API"
+    category: comms
+    kind: login_password
+    default_handle: mailchimp_main
+    docs_url: "https://mailchimp.com/developer/marketing/guides/quick-start/"
+    create_key_url: "https://us1.admin.mailchimp.com/account/api/"
+    allowed_domains: ["api.mailchimp.com"]
+    aliases: ["mailchimp_marketing"]
+    keywords: ["mailchimp", "email", "marketing", "newsletter"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    verify:
+      method: GET
+      url: "https://api.mailchimp.com/3.0/ping"
+      expected_status: [200]
+      headers: {}
+    basic_auth:
+      username_label: "Any string (ignored by Mailchimp)"
+      password_label: "Marketing API key"
+      fixed_username: "anystring"
+    support: partial
+    limitations:
+      - "Fetched docs show only api.mailchimp.com/3.0; per-data-center hosts (<dc>.api.mailchimp.com) are not confirmed on the pages read, so they are not allowed."
+    verification:
+      status: experimental
+      sources:
+        - "https://mailchimp.com/developer/marketing/guides/quick-start/"
+        - "https://mailchimp.com/developer/marketing/docs/fundamentals/"
+        - "https://mailchimp.com/developer/marketing/guides/access-user-data-oauth-2/"
+      reviewed: "2026-12-18"
+    notes: "Docs use HTTP Basic with any username and the API key as password."
+
+  - id: mailchimp_transactional
+    display_name: "Mailchimp Transactional (Mandrill)"
+    category: comms
+    kind: api_key
+    default_handle: mandrill_main
+    docs_url: "https://mailchimp.com/developer/transactional/api/"
+    allowed_domains: ["mandrillapp.com"]
+    aliases: ["mandrill"]
+    keywords: ["mandrill", "mailchimp", "transactional", "email"]
+    inject: []
+    support: unsupported
+    limitations:
+      - "The API key is sent as a `key` field in the JSON request body, not in a header, so header injection cannot authenticate requests."
+    verification:
+      status: documented
+      sources:
+        - "https://mailchimp.com/developer/transactional/api/"
+      reviewed: "2026-12-18"
+
+  - id: mailjet
+    display_name: "Mailjet"
+    category: comms
+    kind: login_password
+    default_handle: mailjet_main
+    docs_url: "https://dev.mailjet.com/email/guides/send-api-v31/"
+    allowed_domains: ["api.mailjet.com"]
+    env_var_names: ["MJ_APIKEY_PUBLIC", "MJ_APIKEY_PRIVATE"]
+    keywords: ["mailjet", "email", "transactional"]
+    inject:
+      - "header:Authorization: Basic {secret.basic}"
+    basic_auth:
+      username_label: "API Key (public)"
+      password_label: "Secret Key (private)"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://dev.mailjet.com/email/guides/send-api-v31/"
+      reviewed: "2026-12-18"
+    notes: "Basic auth with the public key as username and the private key as password."
+
+  - id: sparkpost
+    display_name: "SparkPost"
+    category: comms
+    kind: api_key
+    default_handle: sparkpost_main
+    docs_url: "https://developers.sparkpost.com/api/#header-authentication"
+    create_key_url: "https://app.sparkpost.com/account/api-keys"
+    allowed_domains: ["api.sparkpost.com", "api.eu.sparkpost.com"]
+    keywords: ["sparkpost", "email", "bird email"]
+    inject:
+      - "header:Authorization"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developers.sparkpost.com/api/"
+        - "https://developers.sparkpost.com/api/#header-authentication"
+      reviewed: "2026-12-18"
+    notes: "The Authorization header carries the bare API key (no scheme). US and EU accounts are separate; use the matching host."
+
+  - id: mailersend
+    display_name: "MailerSend"
+    category: comms
+    kind: api_key
+    default_handle: mailersend_main
+    docs_url: "https://developers.mailersend.com/general.html"
+    allowed_domains: ["api.mailersend.com"]
+    keywords: ["mailersend", "email", "transactional"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developers.mailersend.com/general.html"
+        - "https://developers.mailersend.com/api/v1/email.html"
+      reviewed: "2026-12-18"
+
+  - id: bird
+    display_name: "Bird (MessageBird)"
+    category: comms
+    kind: api_key
+    default_handle: bird_main
+    docs_url: "https://docs.bird.com/api/api-reference/getting-started"
+    allowed_domains: []
+    domain_templates:
+      - template: "<region>.platform.bird.com"
+        variable: region
+        prompt: "Your Bird API region host label (e.g. us1 for us1.platform.bird.com)?"
+        example: "us1.platform.bird.com"
+    aliases: ["messagebird"]
+    keywords: ["bird", "messagebird", "sms", "email", "omnichannel"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Only the example host us1.platform.bird.com is shown on the page read; the full list of regional hosts was not confirmed."
+      - "Targets the current Bird platform API; the legacy rest.messagebird.com API is not covered."
+    verification:
+      status: experimental
+      sources:
+        - "https://docs.bird.com/api/api-reference/getting-started"
+      reviewed: "2026-12-18"
+
+  - id: sinch
+    display_name: "Sinch SMS"
+    category: comms
+    kind: api_key
+    default_handle: sinch_sms
+    docs_url: "https://developers.sinch.com/docs/sms/api-reference/"
+    allowed_domains:
+      - "us.sms.api.sinch.com"
+      - "eu.sms.api.sinch.com"
+      - "au.sms.api.sinch.com"
+      - "br.sms.api.sinch.com"
+      - "ca.sms.api.sinch.com"
+    keywords: ["sinch", "sms", "messaging"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "Covers only the SMS API API token; other Sinch products use separate hosts and OAuth credentials."
+    verification:
+      status: documented
+      sources:
+        - "https://developers.sinch.com/docs/sms/api-reference/"
+      reviewed: "2026-12-18"
+    notes: "Use the host for the region where your Sinch account is hosted (US by default)."
+
+  - id: infobip
+    display_name: "Infobip"
+    category: comms
+    kind: api_key
+    default_handle: infobip_main
+    docs_url: "https://www.infobip.com/docs/essentials/api-essentials/api-authentication"
+    create_key_url: "https://portal.infobip.com/dev/api-keys"
+    allowed_domains: []
+    domain_templates:
+      - template: "<account>.api.infobip.com"
+        variable: account
+        prompt: "Your Infobip account base URL prefix (the part before .api.infobip.com)?"
+        example: "example.api.infobip.com"
+    keywords: ["infobip", "sms", "omnichannel", "messaging"]
+    inject:
+      - "header:Authorization: App {secret}"
+    support: partial
+    limitations:
+      - "Accounts hosted in other regions use base URLs like <account>.api-us.infobip.com, which this template does not cover."
+    verification:
+      status: documented
+      sources:
+        - "https://www.infobip.com/docs/essentials/api-essentials/api-authentication"
+      reviewed: "2026-12-18"
+    notes: "Base URL is shown on your Infobip portal homepage; API key auth uses the `App` scheme."
+
+  - id: twitch
+    display_name: "Twitch (Helix)"
+    category: comms
+    kind: oauth2
+    default_handle: twitch_main
+    docs_url: "https://dev.twitch.tv/docs/api/get-started/"
+    allowed_domains: ["api.twitch.tv"]
+    keywords: ["twitch", "helix", "streaming"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: partial
+    limitations:
+      - "OAuth flow: create a token with the vendor, store the access token."
+      - "Helix also requires a non-secret `Client-Id` header that the caller must send themselves."
+    verification:
+      status: documented
+      sources:
+        - "https://dev.twitch.tv/docs/api/get-started/"
+      reviewed: "2026-12-18"
+
+  - id: whatsapp_cloud
+    display_name: "WhatsApp Cloud API (Meta)"
+    category: comms
+    kind: api_key
+    default_handle: whatsapp_cloud_main
+    docs_url: "https://developers.facebook.com/docs/whatsapp/cloud-api/get-started"
+    allowed_domains: ["graph.facebook.com"]
+    aliases: ["whatsapp"]
+    keywords: ["whatsapp", "meta", "graph", "messaging"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    support: full
+    limitations: []
+    verification:
+      status: documented
+      sources:
+        - "https://developers.facebook.com/docs/whatsapp/cloud-api/get-started"
+      reviewed: "2026-12-18"
+    notes: "Use a system user access token; graph.facebook.com is shared with other Meta Graph APIs."
+
+  - id: pushover
+    display_name: "Pushover"
+    category: comms
+    kind: api_key
+    default_handle: pushover_main
+    docs_url: "https://pushover.net/api"
+    allowed_domains: ["api.pushover.net"]
+    keywords: ["pushover", "push", "notifications"]
+    inject: []
+    support: unsupported
+    limitations:
+      - "The application token is sent as a `token` request parameter in the POST body, not in a header or query, so injection cannot authenticate requests."
+    verification:
+      status: documented
+      sources:
+        - "https://pushover.net/api"
+      reviewed: "2026-12-18"
