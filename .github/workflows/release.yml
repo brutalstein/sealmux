@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -58,7 +58,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }} -p sealmux-cli --bin sealmux
+        run: cargo build --release --locked --target ${{ matrix.target }} -p sealmux-cli --bin sealmux
 
       - name: Package archive (${{ matrix.target }})
         shell: bash
@@ -84,6 +84,8 @@ jobs:
   publish-release:
     needs: build-release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:

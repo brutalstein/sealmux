@@ -28,8 +28,17 @@
 
 - `sealmux mcp stdio` isolates `stdout` exclusively to JSON-RPC frames (`tracing_subscriber` writes strictly to `stderr`).
 - `sidecar-browser` never receives secrets in `argv` or environment variables; usernames, passwords, TOTP codes, and mail OTPs flow strictly on demand via `need`/`provide` IPC frames over private `stdin`/`stdout` pipes.
-- Agent config file patching validates syntax before touching disk, saves one-time `.sealmux.bak` backups, and swaps files atomically via `NamedTempFile::persist`.
+- Agent config file patching validates syntax before touching disk, saves a `.sealmux.bak` backup of the file as it was before SealMux was added, and swaps files atomically via `NamedTempFile::persist`.
 - **Windows 11 Clipboard History (`Win+V`) note:** When using `--from-clipboard`, SealMux clears the active OS clipboard immediately after reading, but Windows 11 Clipboard History (if enabled by the user) may still retain prior clipboard entries. Prefer interactive hidden prompt (`sealmux add`) or `--from-stdin` when Windows Clipboard History or cloud clipboard sync is enabled.
+
+## Transport Rules
+
+- Credentials are injected only into `https://` requests. Plain `http://` targets are refused before connecting.
+- If the vault state cannot be read, the proxy answers `503 sealmux_vault_error` and MCP tools refuse to run.
+- New handles cannot contain `.` or `__`, because the placeholder syntax could not address them.
+- `CONNECT` tunnels that are not intercepted are checked against the SSRF rules but not scanned by DLP. A small window remains between the DNS check and the connection.
+- WebSocket messages are scanned one by one. A secret split across two messages is not detected.
+- Screenshots reach the agent as pixels, which DLP cannot scan. Do not point a browser session at pages that display secrets.
 
 ## DLP Scope & Known Non-Goals
 

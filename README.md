@@ -154,7 +154,7 @@ SealMux integrates across **every major AI coding agent, automation runtime, and
 
 ### Option A: One-Command Agent Multiplexer (`sealmux connect --all`)
 
-`sealmux connect --all` scans for installed tools, preserves existing comments (`//`, `/* */` in JSONC; `#` in TOML) and keys, creates an atomic pre-patch `.sealmux.bak` backup, mints a **scoped capability token per agent**, and supports clean rollback (`sealmux disconnect --all --restore`).
+`sealmux connect --all` scans for installed tools, preserves existing comments (`//`, `/* */` in JSONC; `#` in TOML) and keys, creates an atomic pre-patch `.sealmux.bak` backup, mints a **scoped capability token per agent**, and supports clean rollback (`sealmux disconnect --all --restore`). If you or the assistant edited the config after connecting, rollback removes only the SealMux entry and keeps those edits.
 
 | Agent Target | `--agent` ID | Config Path Auto-Discovered | Format Preservation | Transport |
 | :--- | :--- | :--- | :--- | :--- |
@@ -354,23 +354,23 @@ SealMux exposes **19 zero-exposure tools**, **6 MCP slash-command prompts** (`se
 | MCP Tool | Purpose | Key Parameters | Security Guard |
 | :--- | :--- | :--- | :--- |
 | `smx_list_handles` | Discover available credentials | `kind?`, `tag?` | Returns metadata & domains only — zero secret bytes |
-| `smx_list_providers` | List bundled and active local providers | *(none)* | Public metadata, support status and exact domains |
+| `smx_list_providers` | List bundled and active local providers (compact ID index when unfiltered, 20 best matches per query) | `query?`, `category?` | Public metadata, support status and exact domains |
 | `smx_get_provider` | Fetch provider details, aliases and domain templates | `id_or_query` | Distinguishes exact and fuzzy matches |
 | `smx_validate_provider_proposal` | Validate a research-backed YAML recipe offline | `yaml` | Checks domains, explicit headers, name collisions and evidence fields |
 | `smx_stage_provider_proposal` | Queue a valid recipe for review | `yaml` | Recipe stays inactive until terminal approval |
 | `smx_suggest_setup` | Resolve natural-language setup need into per-shell safe commands | `need`, `shell?` | Deterministic offline matcher; refuses `*`/bypass & never echoes pasted secrets |
-| `smx_get_command_reference` | Return generated CLI command & flag schema | `command?` | Single-source clap schema (`sealmux agent-docs generate --check`) |
+| `smx_get_command_reference` | Return generated CLI command & flag schema (command index when `command` is omitted) | `command?` | Single-source clap schema (`sealmux agent-docs generate --check`) |
 | `smx_explain_error` | Explain any `SMX-E####` code or error message offline | `code_or_message` | Deterministic error catalog with root causes & exact fix command |
 | `smx_diagnose` | Redacted local diagnostics (vault, audit chain, agents, handles) | *(none)* | Secret-free health report for assistant troubleshooting |
 | `smx_request_credential` | Ask the local human user to add/approve a missing key | `provider`, `purpose`, `handle?`, `domains?`, `scopes?` | Per-agent rate limit, 15m TTL, audit-logged; secret never returned |
 | `smx_request_status` | Poll a pending credential request | `request_id` | Cross-agent isolated; returns only `pending` \| `fulfilled { handle }` \| `declined` \| `expired` |
-| `smx_http_request` | Authenticated API calls using `{{smx:<handle>}}` | `method`, `url`, `headers?`, `body?`, `timeout_ms?` | Kill-Switch, Scope, Domain-Lock, SSRF + DNS rebinding, header-only default, outbound + 7-enc DLP |
+| `smx_http_request` | Authenticated API calls using `{{smx:<handle>}}` | `method`, `url`, `headers?`, `body?`, `timeout_ms?`, `max_body_bytes?` (default 32 KiB), `json_pointer?` | Kill-Switch, Scope, Domain-Lock, SSRF + DNS rebinding, header-only default, outbound + 7-enc DLP |
 | `smx_oauth_request` | Call APIs with auto-refreshed OAuth2 Bearer token | `handle`, `method`, `url`, `headers?`, `body?` | Single-flight 75% TTL refresh + Domain-Lock + SSRF + DLP scrub |
 | `smx_mail_list` | Search/list mailbox headers & snippets | `handle`, `folder?`, `query?`, `limit?` | XOAUTH2 / App-Password stays inside daemon + DLP scrub |
 | `smx_mail_read` | Read a single message body safely | `handle`, `uid`, `folder?` | HTML stripped & DLP-scrubbed before agent receives output |
 | `smx_mail_send` | Send email through configured SMTP | `handle`, `to[]`, `subject`, `body` | Strictly gated by `approval_tier` (`autonomous` / `log_notify` / `block`) |
 | `smx_mail_extract_otp` | Extract 4–8 digit OTP or verification URL | `handle`, `sender_contains?`, `subject_contains?`, `max_age_secs?` | Returns **only** matched code/link without exposing mailbox creds |
-| `smx_browser_action` | Interact with captured persistent web portal | `handle`, `action` (`navigate`\|`extract_text`\|`click`\|`fill`\|`eval_selector`\|`screenshot`), `url?`, `selector?`, `value?`, `auto_heal?` | Domain-Locked `sidecar-browser`; zero-LLM TOTP/mail heal on 401/logout |
+| `smx_browser_action` | Interact with captured persistent web portal | `handle`, `action` (`navigate`\|`extract_text`\|`click`\|`fill`\|`eval_selector`\|`screenshot`), `url?`, `selector?`, `value?`, `auto_heal?` | Screenshots return as images, long text is cut at 32 KiB; Domain-Locked `sidecar-browser`; zero-LLM TOTP/mail heal on 401/logout |
 | `smx_session_health` | Check TTLs, keep-alive status & human action flags | `handle?` | Surfaces `status`, `expires_at`, `needs_human` cleanly |
 
 ---
@@ -378,8 +378,8 @@ SealMux exposes **19 zero-exposure tools**, **6 MCP slash-command prompts** (`se
 ## Managing All 4 Credential Domains
 
 ```bash
-# 1. Stateless API Key (piped from stdin so nothing hits shell history)
-printf '%s' 'sk-proj-...' | sealmux add openai_prod --kind api_key --domains api.openai.com --from-stdin
+# 1. Stateless API Key (piped from a password manager, so the key never reaches shell history)
+pass show openai/prod | sealmux add openai_prod --kind api_key --domains api.openai.com --from-stdin
 
 # 2. Bulk Migration (.env, Bitwarden JSON, Chrome/Edge/Brave/Firefox CSV, Generic JSON)
 sealmux import ~/exports/bitwarden.json --format bitwarden --dry-run

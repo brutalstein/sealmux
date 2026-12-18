@@ -57,7 +57,7 @@
 ### 2. Local Egress MITM Proxy (`sealmux-proxy`) & `sealmux run`
 1. `sealmux init` mints a machine-unique ECDSA-P256 Root CA (`<vault>/ca/sealmux-root-ca.pem`), protecting its private key with AEAD envelope encryption (`sealmux-root-ca.key.enc`).
 2. `sealmux run --env OPENAI_API_KEY=smx:openai_prod -- python agent.py` spawns the child process with `__smx_ref_openai_prod__`, `HTTP(S)_PROXY`, and `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` / `REQUESTS_CA_BUNDLE`, without ever mutating global OS trust stores.
-3. `hudsucker` terminates local TLS per CONNECT host, validates agent scope + Domain-Lock + Kill-Switch, substitutes placeholders on permitted outbound requests only, aborts non-allowlisted destinations with `403`, and scrubs responses across 5 encodings.
+3. `hudsucker` terminates local TLS per CONNECT host, validates agent scope + Domain-Lock + Kill-Switch, substitutes placeholders on permitted outbound requests only, aborts non-allowlisted destinations with `403`, and scrubs responses across 7 encodings. Streamed responses (SSE, chunked) are scrubbed chunk by chunk and forwarded without waiting for the end.
 
 ### 3. Single-Flight OAuth 2.0 / 2.1 Lifecycle (`sealmux-lifecycle`)
 - Background ticker evaluates `session_needs_proactive_refresh` every 30s (`elapsed >= 0.75 * TTL` or `remaining <= 300s`).

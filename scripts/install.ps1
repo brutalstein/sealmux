@@ -36,12 +36,14 @@ if ((Test-Path ".\Cargo.toml") -and (Test-Path ".\crates\sealmux-cli\Cargo.toml"
         Push-Location ".\web-ui"
         try {
             npm ci
+            if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
             npm run build
+            if ($LASTEXITCODE -ne 0) { throw "web-ui build failed" }
         } finally {
             Pop-Location
         }
     }
-    cargo build --release -p sealmux-cli --bin sealmux
+    cargo build --release --locked -p sealmux-cli --bin sealmux
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     Copy-Item ".\target\release\sealmux.exe" $destExe -Force
 } else {
@@ -89,14 +91,16 @@ if ((Test-Path ".\Cargo.toml") -and (Test-Path ".\crates\sealmux-cli\Cargo.toml"
                 Push-Location $webUiDir
                 try {
                     npm ci
+                    if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
                     npm run build
+                    if ($LASTEXITCODE -ne 0) { throw "web-ui build failed" }
                 } finally {
                     Pop-Location
                 }
             }
             Push-Location $srcDir
             try {
-                cargo build --release -p sealmux-cli --bin sealmux
+                cargo build --release --locked -p sealmux-cli --bin sealmux
                 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
             } finally {
                 Pop-Location

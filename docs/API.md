@@ -44,6 +44,7 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
   "audit": { "entries": 120, "chain_valid": true }
 }
 ```
+  `audit.chain_valid` reuses a full check for up to 60 seconds; `POST /api/v1/audit/verify` always re-checks.
 - `POST /api/v1/killswitch` body `{"active": boolean}` → `{"active": boolean}`
 
 ### Credentials
