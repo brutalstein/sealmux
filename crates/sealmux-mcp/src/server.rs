@@ -140,6 +140,18 @@ fn provider_index_row(p: &sealmux_policy::ProviderSpec) -> Value {
     })
 }
 
+/// Say why an upstream request failed. reqwest's own text is only "error sending request".
+fn describe_send_error(e: &reqwest::Error) -> String {
+    let reason = if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "could not connect (DNS, network or TLS)"
+    } else {
+        "connection failed"
+    };
+    format!("upstream request failed: {reason}")
+}
+
 /// Read a `reqwest::Response` body in chunks up to `max_bytes` to prevent unbounded OOM buffering.
 pub async fn read_bounded_reqwest_text(
     mut resp: reqwest::Response,
@@ -1095,9 +1107,10 @@ impl SealMuxMcpServer {
             req_builder = req_builder.body(substituted.to_string());
         }
 
-        let resp = req_builder.send().await.map_err(|e| {
-            self.scrubbed_internal_error(&format!("upstream request failed: {}", e.without_url()))
-        })?;
+        let resp = req_builder
+            .send()
+            .await
+            .map_err(|e| self.scrubbed_internal_error(&describe_send_error(&e)))?;
 
         let handles = (!unique_handles.is_empty())
             .then(|| unique_handles.into_iter().collect::<Vec<_>>().join(","));
@@ -1329,9 +1342,10 @@ impl SealMuxMcpServer {
             builder = builder.body(b.clone());
         }
 
-        let resp = builder.send().await.map_err(|e| {
-            self.scrubbed_internal_error(&format!("upstream request failed: {}", e.without_url()))
-        })?;
+        let resp = builder
+            .send()
+            .await
+            .map_err(|e| self.scrubbed_internal_error(&describe_send_error(&e)))?;
 
         Ok(self
             .finish_http_response(

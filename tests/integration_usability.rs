@@ -730,6 +730,24 @@ fn no_arg_rotate_completions_did_you_mean_and_localization_work() -> anyhow::Res
         "expected localized Did-you-mean + SMX-E0003: {typo_err}"
     );
 
+    let typo_run = Command::new(&bin)
+        .env("SEALMUX_HOME", &vault_dir)
+        .env("SEALMUX_LANG", "en")
+        .args(["run", "--env", "KEY=smx:stripe_prdo", "--"])
+        .arg(&bin)
+        .arg("--version")
+        .output()?;
+    assert!(!typo_run.status.success());
+    assert!(
+        typo_run.stdout.is_empty(),
+        "the command must not start when its handle is missing"
+    );
+    let run_err = String::from_utf8_lossy(&typo_run.stderr);
+    assert!(
+        run_err.contains("--env KEY=smx:stripe_prod") && run_err.contains("[SMX-E0003]"),
+        "expected a Did-you-mean for run: {run_err}"
+    );
+
     let typo_prov_en = Command::new(&bin)
         .env("SEALMUX_HOME", &vault_dir)
         .env("SEALMUX_LANG", "en")
@@ -796,5 +814,72 @@ fn no_arg_rotate_completions_did_you_mean_and_localization_work() -> anyhow::Res
     assert_eq!(install_json["shell"], "bash");
     assert_eq!(install_json["dry_run"], true);
 
+    Ok(())
+}
+
+#[test]
+fn recovery_kit_of_another_vault_does_not_replace_the_master_key() -> anyhow::Result<()> {
+    let bin = locate_sealmux_binary()?;
+    let tmp = TempDir::new()?;
+    let vault_dir = tmp.path().join("vault");
+    let sealmux = |args: &[&str], input: &str| -> anyhow::Result<std::process::Output> {
+        let mut child = Command::new(&bin)
+            .env("SEALMUX_HOME", &vault_dir)
+            .env("SEALMUX_TEST_HOME", tmp.path())
+            .env("SEALMUX_LANG", "en")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .expect("stdin is piped")
+            .write_all(input.as_bytes())?;
+        Ok(child.wait_with_output()?)
+    };
+    let rotate = ["rotate", "demo", "--from-stdin", "--yes"];
+    assert!(
+        sealmux(&["init", "--headless", "--no-service", "--no-guided"], "")?
+            .status
+            .success()
+    );
+    let add = [
+        "add",
+        "demo",
+        "--kind",
+        "api_key",
+        "--domains",
+        "api.example.com",
+        "--from-stdin",
+        "--yes",
+    ];
+    assert!(sealmux(&add, "fake-value-12345")?.status.success());
+
+    let kit = tmp.path().join("foreign.kit");
+    let passphrase = "correct horse battery";
+    sealmux_core::export_recovery_kit(
+        &sealmux_core::MasterKey::generate()?,
+        &kit,
+        Some(passphrase),
+    )?;
+    let kit = kit.display().to_string();
+    let restore = [
+        "recovery",
+        "restore",
+        &kit,
+        "--headless",
+        "--key",
+        passphrase,
+    ];
+    let out = sealmux(&restore, "")?;
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("belongs to a different vault"), "{err}");
+    assert!(
+        sealmux(&rotate, "fake-value-67890")?.status.success(),
+        "the vault must stay usable after a refused restore"
+    );
     Ok(())
 }

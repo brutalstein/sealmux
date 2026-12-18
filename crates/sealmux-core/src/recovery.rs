@@ -48,6 +48,9 @@ pub fn generate_recovery_key() -> Result<Zeroizing<String>> {
     Ok(Zeroizing::new(grouped))
 }
 
+/// Shortest passphrase accepted for a new kit. Whoever gets the file can guess offline.
+const MIN_RECOVERY_PASSPHRASE_CHARS: usize = 12;
+
 /// Wrap `dek` with `recovery_secret` using Argon2id (`m=65536, t=3, p=4`) + XChaCha20-Poly1305
 /// and write the encrypted recovery kit atomically to `output_path`.
 pub fn export_recovery_kit(
@@ -56,7 +59,14 @@ pub fn export_recovery_kit(
     recovery_secret: Option<&str>,
 ) -> Result<Zeroizing<String>> {
     let key_material = match recovery_secret {
-        Some(s) if !s.trim().is_empty() => Zeroizing::new(s.trim().to_string()),
+        Some(s) if !s.trim().is_empty() => {
+            if s.trim().chars().count() < MIN_RECOVERY_PASSPHRASE_CHARS {
+                return Err(CoreError::Recovery(format!(
+                    "recovery passphrase must have at least {MIN_RECOVERY_PASSPHRASE_CHARS} characters; leave it empty to generate a strong key"
+                )));
+            }
+            Zeroizing::new(s.trim().to_string())
+        }
         _ => generate_recovery_key()?,
     };
 
@@ -176,5 +186,9 @@ mod tests {
 
         // Wrong recovery key must fail.
         assert!(restore_recovery_kit(&kit_path, "WRONG-RECOVERY-KEY").is_err());
+
+        let weak = dir.path().join("weak.kit");
+        assert!(export_recovery_kit(&dek, &weak, Some("y")).is_err());
+        assert!(!weak.exists());
     }
 }
