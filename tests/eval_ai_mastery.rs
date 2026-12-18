@@ -241,7 +241,7 @@ async fn deterministic_ai_mastery_eval_suite_passes_howto_and_mcp_suggest_setup(
         oauth,
         mail,
         browser,
-        http: McpAppContext::build_direct_http_client(Vec::new())?,
+        http: McpAppContext::build_direct_http_client(Vec::new(), policy.allow_loopback_for_tests)?,
     });
     let minted = issue_and_store_agent_token(
         vault.as_ref(),

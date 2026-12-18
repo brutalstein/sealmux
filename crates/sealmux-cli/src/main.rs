@@ -2419,7 +2419,8 @@ async fn cmd_mcp_stdio(
         policy,
         Some(Arc::clone(&mail)),
     ));
-    let http = McpAppContext::build_direct_http_client(Vec::new())?;
+    let http =
+        McpAppContext::build_direct_http_client(Vec::new(), policy.allow_loopback_for_tests)?;
     let ctx = Arc::new(McpAppContext {
         vault,
         dlp,

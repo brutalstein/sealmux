@@ -96,8 +96,10 @@ pub struct McpAppContext {
 
 impl McpAppContext {
     /// Build a default `reqwest::Client` configured with `no_proxy()`, `webpki-roots`, and optional DER root CAs.
+    /// DNS answers pass the SSRF guard inside the client's resolver (anti-DNS-rebinding).
     pub fn build_direct_http_client(
         extra_root_ders: Vec<Vec<u8>>,
+        allow_loopback_for_tests: bool,
     ) -> crate::error::Result<reqwest::Client> {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -123,6 +125,9 @@ impl McpAppContext {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
+            .dns_resolver(sealmux_policy::SsrfSafeResolver {
+                allow_loopback_for_tests,
+            })
             .use_preconfigured_tls(tls_cfg)
             .build()?;
         Ok(client)

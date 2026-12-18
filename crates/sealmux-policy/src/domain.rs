@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use globset::{Glob, GlobSetBuilder};
 use idna::{AsciiDenyList, domain_to_ascii_cow};
@@ -295,6 +295,20 @@ pub async fn validate_resolved_ips(
     port: u16,
     allow_loopback_for_tests: bool,
 ) -> Result<()> {
+    resolve_ssrf_safe(host, port, allow_loopback_for_tests)
+        .await
+        .map(|_| ())
+}
+
+/// Resolve `host` and return its socket addresses only if every address passes the SSRF
+/// guard. HTTP clients connect to exactly these addresses (see [`SsrfSafeResolver`]), so a
+/// DNS answer that changes between the policy check and the connect (DNS rebinding) cannot
+/// steer a request to a private address.
+pub async fn resolve_ssrf_safe(
+    host: &str,
+    port: u16,
+    allow_loopback_for_tests: bool,
+) -> Result<Vec<SocketAddr>> {
     let normalized = normalize_host(host)?;
     if let Ok(ip) = normalized.parse::<IpAddr>() {
         if let Some(reason) = resolved_ip_ssrf_reason(ip, allow_loopback_for_tests) {
@@ -303,35 +317,63 @@ pub async fn validate_resolved_ips(
                 reason: reason.to_string(),
             });
         }
-        return Ok(());
+        return Ok(vec![SocketAddr::new(ip, port)]);
     }
 
-    let addrs = tokio::net::lookup_host((normalized.as_str(), port))
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((normalized.as_str(), port))
         .await
         .map_err(|e| PolicyError::SsrfBlocked {
             host: normalized.clone(),
             reason: format!("DNS resolution failed for '{normalized}': {e}"),
-        })?;
+        })?
+        .collect();
 
-    let mut count = 0usize;
+    check_resolved_addrs(&normalized, &addrs, allow_loopback_for_tests)?;
+    Ok(addrs)
+}
+
+/// Reject an empty answer or any address the SSRF guard blocks (all-or-nothing).
+pub fn check_resolved_addrs(
+    host: &str,
+    addrs: &[SocketAddr],
+    allow_loopback_for_tests: bool,
+) -> Result<()> {
+    if addrs.is_empty() {
+        return Err(PolicyError::SsrfBlocked {
+            host: host.to_string(),
+            reason: format!("DNS resolution returned no addresses for '{host}'"),
+        });
+    }
     for addr in addrs {
-        count += 1;
         if let Some(reason) = resolved_ip_ssrf_reason(addr.ip(), allow_loopback_for_tests) {
             return Err(PolicyError::SsrfBlocked {
-                host: normalized.clone(),
+                host: host.to_string(),
                 reason: format!("{reason} (resolved to {})", addr.ip()),
             });
         }
     }
-
-    if count == 0 {
-        return Err(PolicyError::SsrfBlocked {
-            host: normalized.clone(),
-            reason: format!("DNS resolution returned no addresses for '{normalized}'"),
-        });
-    }
-
     Ok(())
+}
+
+/// `reqwest` DNS resolver that applies the SSRF guard to every answer it returns, closing the
+/// check-then-connect gap of a separate pre-flight lookup.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SsrfSafeResolver {
+    /// Allow loopback answers (local test suites only).
+    pub allow_loopback_for_tests: bool,
+}
+
+impl reqwest::dns::Resolve for SsrfSafeResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        let allow = self.allow_loopback_for_tests;
+        Box::pin(async move {
+            // Port 0: reqwest substitutes the URL's port after resolution.
+            let addrs = resolve_ssrf_safe(&host, 0, allow).await?;
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
 }
 
 /// Deterministic Domain-Lock, SSRF, HTTP method, and URL path policy evaluator.
@@ -607,5 +649,52 @@ mod tests {
 
         let res_meta = validate_resolved_ips("169.254.169.254", 80, false).await;
         assert!(matches!(res_meta, Err(PolicyError::SsrfBlocked { .. })));
+    }
+
+    #[tokio::test]
+    async fn ssrf_safe_resolver_blocks_loopback_names_at_connect_time() {
+        // `localhost` is a DNS name, so it goes through the resolver (unlike an IP literal).
+        assert!(resolve_ssrf_safe("localhost", 80, false).await.is_err());
+        let addrs = resolve_ssrf_safe("localhost", 80, true)
+            .await
+            .expect("loopback allowed in test mode");
+        assert!(addrs.iter().all(|a| a.ip().is_loopback()));
+        assert!(check_resolved_addrs("x.example", &[], true).is_err());
+        let mixed = [
+            "93.184.215.14:443".parse().unwrap(),
+            "169.254.169.254:443".parse().unwrap(),
+        ];
+        assert!(check_resolved_addrs("rebind.example", &mixed, false).is_err());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                    )
+                    .await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let client = |allow| {
+            reqwest::Client::builder()
+                .no_proxy()
+                .dns_resolver(SsrfSafeResolver {
+                    allow_loopback_for_tests: allow,
+                })
+                .build()
+                .unwrap()
+        };
+        let url = format!("http://localhost:{port}/");
+        assert!(client(false).get(&url).send().await.is_err());
+        let ok = client(true).get(&url).send().await;
+        assert!(ok.is_ok(), "{ok:?}");
     }
 }

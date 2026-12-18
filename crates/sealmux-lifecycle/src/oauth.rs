@@ -414,6 +414,8 @@ impl OAuthRefresher {
 
         let mut builder = reqwest::Client::builder()
             .no_proxy()
+            // Token endpoints are public HTTPS hosts; DNS answers pass the SSRF guard.
+            .dns_resolver(sealmux_policy::SsrfSafeResolver::default())
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .use_preconfigured_tls(build_rustls_client_config(&extra_roots)?);

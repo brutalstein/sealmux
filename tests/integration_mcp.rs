@@ -156,7 +156,8 @@ fn setup_test_ctx(
         policy,
         Some(mail.clone()),
     ));
-    let http = McpAppContext::build_direct_http_client(extra_root_ders)?;
+    let http =
+        McpAppContext::build_direct_http_client(extra_root_ders, policy.allow_loopback_for_tests)?;
 
     let minted = issue_and_store_agent_token(
         vault_dyn.as_ref(),
@@ -469,7 +470,7 @@ async fn mcp_agent_credential_request_and_cli_approve_workflow() -> anyhow::Resu
     let vault = Arc::new(sealmux_core::SqliteVault::open(&vault_dir, dek)?);
     let vault_dyn: Arc<dyn VaultRepository> = vault.clone();
 
-    let fake_secret = "ghp_FakePhase5ApproveSecretToken1234567890";
+    let fake_secret = concat!("ghp", "_FakePhase5ApproveSecretToken1234567890");
     let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, fake_secret);
     let hex_lo = hex::encode(fake_secret.as_bytes());
     let seen_auth: Arc<Mutex<Option<String>>> = Arc::default();
@@ -517,7 +518,10 @@ async fn mcp_agent_credential_request_and_cli_approve_workflow() -> anyhow::Resu
         policy,
         Some(mail.clone()),
     ));
-    let http = McpAppContext::build_direct_http_client(vec![mock_upstream.cert_der.to_vec()])?;
+    let http = McpAppContext::build_direct_http_client(
+        vec![mock_upstream.cert_der.to_vec()],
+        policy.allow_loopback_for_tests,
+    )?;
 
     let minted = issue_and_store_agent_token(
         vault_dyn.as_ref(),

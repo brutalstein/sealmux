@@ -2357,7 +2357,10 @@ async fn redteam_mail_send_blocks_raw_encoded_secrets_and_placeholders() -> anyh
         oauth,
         mail,
         browser,
-        http: sealmux_mcp::McpAppContext::build_direct_http_client(Vec::new())?,
+        http: sealmux_mcp::McpAppContext::build_direct_http_client(
+            Vec::new(),
+            policy.allow_loopback_for_tests,
+        )?,
     });
     let minted = issue_and_store_agent_token(
         vault.as_ref(),

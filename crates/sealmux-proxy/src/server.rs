@@ -64,7 +64,11 @@ pub async fn spawn_proxy_server(
         .with_root_certificates(roots)
         .with_no_client_auth();
 
-    let mut http_connector = HttpConnector::new();
+    // Every upstream DNS answer passes the SSRF guard before the connector dials it, so a
+    // rebinding answer cannot reach loopback/private/metadata addresses after the policy check.
+    let mut http_connector = HttpConnector::new_with_resolver(SsrfGuardedResolver {
+        allow_loopback_for_tests: state.policy.allow_loopback_for_tests,
+    });
     http_connector.enforce_http(false);
 
     let https_connector = hyper_rustls::HttpsConnectorBuilder::new()
@@ -94,4 +98,40 @@ pub async fn spawn_proxy_server(
         shutdown_tx: Some(shutdown_tx),
         task,
     })
+}
+
+/// `hyper-util` resolver that only returns SSRF-safe addresses (see
+/// [`sealmux_policy::resolve_ssrf_safe`]).
+#[derive(Debug, Clone, Copy)]
+pub struct SsrfGuardedResolver {
+    /// Allow loopback answers (local test suites only).
+    pub allow_loopback_for_tests: bool,
+}
+
+impl tower::Service<hyper_util::client::legacy::connect::dns::Name> for SsrfGuardedResolver {
+    type Response = std::vec::IntoIter<SocketAddr>;
+    type Error = sealmux_policy::PolicyError;
+    type Future = std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = std::result::Result<Self::Response, Self::Error>>
+                + Send,
+        >,
+    >;
+
+    fn poll_ready(
+        &mut self,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::result::Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, name: hyper_util::client::legacy::connect::dns::Name) -> Self::Future {
+        let host = name.as_str().to_string();
+        let allow = self.allow_loopback_for_tests;
+        Box::pin(async move {
+            sealmux_policy::resolve_ssrf_safe(&host, 0, allow)
+                .await
+                .map(Vec::into_iter)
+        })
+    }
 }

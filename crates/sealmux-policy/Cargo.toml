@@ -21,6 +21,7 @@ hex.workspace = true
 base64.workspace = true
 percent-encoding.workspace = true
 url.workspace = true
+reqwest.workspace = true
 idna.workspace = true
 globset.workspace = true
 aho-corasick.workspace = true
@@ -34,3 +35,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+rustls.workspace = true

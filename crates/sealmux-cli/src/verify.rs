@@ -279,6 +279,9 @@ pub async fn verify_secret_against_provider(
 
     let client = reqwest::Client::builder()
         .no_proxy()
+        .dns_resolver(sealmux_policy::SsrfSafeResolver {
+            allow_loopback_for_tests: policy.allow_loopback_for_tests,
+        })
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()
