@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -20,14 +20,14 @@ repository = "https://github.com/brutalstein/sealmux"
 authors = ["SealMux contributors"]
 
 [workspace.dependencies]
-sealmux-core = { path = "crates/sealmux-core", version = "0.1.1" }
-sealmux-policy = { path = "crates/sealmux-policy", version = "0.1.1" }
-sealmux-importers = { path = "crates/sealmux-importers", version = "0.1.1" }
-sealmux-lifecycle = { path = "crates/sealmux-lifecycle", version = "0.1.1" }
-sealmux-proxy = { path = "crates/sealmux-proxy", version = "0.1.1" }
-sealmux-mcp = { path = "crates/sealmux-mcp", version = "0.1.1" }
-sealmux-connectors = { path = "crates/sealmux-connectors", version = "0.1.1" }
-sealmux-cli = { path = "crates/sealmux-cli", version = "0.1.1" }
+sealmux-core = { path = "crates/sealmux-core", version = "0.1.2" }
+sealmux-policy = { path = "crates/sealmux-policy", version = "0.1.2" }
+sealmux-importers = { path = "crates/sealmux-importers", version = "0.1.2" }
+sealmux-lifecycle = { path = "crates/sealmux-lifecycle", version = "0.1.2" }
+sealmux-proxy = { path = "crates/sealmux-proxy", version = "0.1.2" }
+sealmux-mcp = { path = "crates/sealmux-mcp", version = "0.1.2" }
+sealmux-connectors = { path = "crates/sealmux-connectors", version = "0.1.2" }
+sealmux-cli = { path = "crates/sealmux-cli", version = "0.1.2" }
 
 anyhow = "1.0.105"
 thiserror = "2.0.21"
