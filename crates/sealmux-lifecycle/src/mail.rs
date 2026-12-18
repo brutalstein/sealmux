@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::TryStreamExt;
@@ -21,6 +22,11 @@ use zeroize::Zeroizing;
 
 use crate::error::{LifecycleError, Result};
 use crate::oauth::OAuthRefresher;
+
+/// Upper bound for one complete mail server exchange.
+const MAIL_TIMEOUT: Duration = Duration::from_secs(60);
+/// Bytes fetched per message when listing: headers and a text preview, not attachments.
+const LIST_FETCH: &str = "(UID BODY.PEEK[]<0.65536>)";
 
 static HTML_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<[^>]+>").expect("valid html tag regex"));
@@ -290,6 +296,78 @@ impl NativeImapSmtpBackend {
     }
 }
 
+/// List the newest messages of `folder`, newest first. `examine` and `PEEK` keep the mailbox
+/// read-only: an agent looking at mail must not mark it as read.
+async fn list_in_session<T>(
+    session: &mut async_imap::Session<T>,
+    folder: &str,
+    search: &str,
+    limit: usize,
+) -> Result<Vec<MailSummary>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    session
+        .examine(folder)
+        .await
+        .map_err(|e| LifecycleError::Mail(format!("IMAP examine '{folder}' failed: {e}")))?;
+
+    let uids_set = session
+        .uid_search(search)
+        .await
+        .map_err(|e| LifecycleError::Mail(format!("IMAP uid_search failed: {e}")))?;
+
+    let mut uids: Vec<u32> = uids_set.into_iter().collect();
+    uids.sort_unstable();
+    let take_n = limit.clamp(1, 50);
+    let selected: Vec<String> = uids
+        .into_iter()
+        .rev()
+        .take(take_n)
+        .map(|u| u.to_string())
+        .collect();
+
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let seq_set = selected.join(",");
+    let fetches_stream = session
+        .uid_fetch(&seq_set, LIST_FETCH)
+        .await
+        .map_err(|e| LifecycleError::Mail(format!("IMAP uid_fetch failed: {e}")))?;
+    let mut fetches: Vec<_> = fetches_stream
+        .try_collect()
+        .await
+        .map_err(|e| LifecycleError::Mail(format!("IMAP fetch stream failed: {e}")))?;
+    // Servers answer in mailbox order; callers (OTP extraction) rely on newest first.
+    fetches.sort_unstable_by_key(|f| std::cmp::Reverse(f.uid));
+
+    let parser = MessageParser::default();
+    let mut summaries = Vec::new();
+    for fetch in fetches {
+        let uid = fetch
+            .uid
+            .map(|u| u.to_string())
+            .unwrap_or_else(|| fetch.message.to_string());
+        if let Some(raw) = fetch.body()
+            && let Some(parsed) = parser.parse(raw)
+        {
+            let msg = parsed_mail_to_message(&uid, &parsed);
+            let snippet: String = msg.text_body.chars().take(160).collect();
+            summaries.push(MailSummary {
+                uid: msg.uid,
+                from: msg.from,
+                to: msg.to,
+                subject: msg.subject,
+                date: msg.date,
+                snippet,
+            });
+        }
+    }
+    Ok(summaries)
+}
+
 #[async_trait]
 impl MailBackend for NativeImapSmtpBackend {
     async fn list_messages(
@@ -307,62 +385,7 @@ impl MailBackend for NativeImapSmtpBackend {
             None => "ALL".to_string(),
         };
         let mut session = self.connect_imap(cred, oauth_token).await?;
-        session.select(&valid_folder).await.map_err(|e| {
-            LifecycleError::Mail(format!("IMAP select '{valid_folder}' failed: {e}"))
-        })?;
-
-        let uids_set = session
-            .uid_search(&search_expr)
-            .await
-            .map_err(|e| LifecycleError::Mail(format!("IMAP uid_search failed: {e}")))?;
-
-        let mut uids: Vec<u32> = uids_set.into_iter().collect();
-        uids.sort_unstable();
-        let take_n = limit.clamp(1, 50);
-        let selected: Vec<String> = uids
-            .into_iter()
-            .rev()
-            .take(take_n)
-            .map(|u| u.to_string())
-            .collect();
-
-        if selected.is_empty() {
-            let _ = session.logout().await;
-            return Ok(Vec::new());
-        }
-
-        let seq_set = selected.join(",");
-        let fetches_stream = session
-            .uid_fetch(&seq_set, "RFC822")
-            .await
-            .map_err(|e| LifecycleError::Mail(format!("IMAP uid_fetch failed: {e}")))?;
-        let fetches: Vec<_> = fetches_stream
-            .try_collect()
-            .await
-            .map_err(|e| LifecycleError::Mail(format!("IMAP fetch stream failed: {e}")))?;
-
-        let parser = MessageParser::default();
-        let mut summaries = Vec::new();
-        for fetch in fetches {
-            let uid = fetch
-                .uid
-                .map(|u| u.to_string())
-                .unwrap_or_else(|| fetch.message.to_string());
-            if let Some(raw) = fetch.body()
-                && let Some(parsed) = parser.parse(raw)
-            {
-                let msg = parsed_mail_to_message(&uid, &parsed);
-                let snippet: String = msg.text_body.chars().take(160).collect();
-                summaries.push(MailSummary {
-                    uid: msg.uid,
-                    from: msg.from,
-                    to: msg.to,
-                    subject: msg.subject,
-                    date: msg.date,
-                    snippet,
-                });
-            }
-        }
+        let summaries = list_in_session(&mut session, &valid_folder, &search_expr, limit).await?;
         let _ = session.logout().await;
         Ok(summaries)
     }
@@ -378,12 +401,12 @@ impl MailBackend for NativeImapSmtpBackend {
         let valid_folder = validate_imap_folder(folder)?;
         let valid_uid = validate_imap_uid(uid)?.to_string();
         let mut session = self.connect_imap(cred, oauth_token).await?;
-        session.select(&valid_folder).await.map_err(|e| {
-            LifecycleError::Mail(format!("IMAP select '{valid_folder}' failed: {e}"))
+        session.examine(&valid_folder).await.map_err(|e| {
+            LifecycleError::Mail(format!("IMAP examine '{valid_folder}' failed: {e}"))
         })?;
 
         let fetches_stream = session
-            .uid_fetch(&valid_uid, "RFC822")
+            .uid_fetch(&valid_uid, "(UID BODY.PEEK[])")
             .await
             .map_err(|e| LifecycleError::Mail(format!("IMAP uid_fetch failed: {e}")))?;
         let fetches: Vec<_> = fetches_stream
@@ -721,17 +744,15 @@ impl MailEngine {
             let _ = sanitize_imap_search_query(q)?;
         }
         let limit = limit.unwrap_or(20);
-        let raw_list = self
-            .backend
-            .list_messages(
-                handle,
-                &cred,
-                oauth_token.as_deref().map(|s| s.as_str()),
-                &folder,
-                query,
-                limit,
-            )
-            .await?;
+        let raw_list = within_mail_timeout(self.backend.list_messages(
+            handle,
+            &cred,
+            oauth_token.as_deref().map(|s| s.as_str()),
+            &folder,
+            query,
+            limit,
+        ))
+        .await?;
 
         let mut total_scrubbed = 0usize;
         let scrubbed: Vec<MailSummary> = raw_list
@@ -773,16 +794,14 @@ impl MailEngine {
         let (cred, oauth_token) = self.load_mail_cred_and_token(handle).await?;
         let folder = validate_imap_folder(folder.unwrap_or("INBOX"))?;
         let valid_uid = validate_imap_uid(uid)?.to_string();
-        let mut msg = self
-            .backend
-            .read_message(
-                handle,
-                &cred,
-                oauth_token.as_deref().map(|s| s.as_str()),
-                &folder,
-                &valid_uid,
-            )
-            .await?;
+        let mut msg = within_mail_timeout(self.backend.read_message(
+            handle,
+            &cred,
+            oauth_token.as_deref().map(|s| s.as_str()),
+            &folder,
+            &valid_uid,
+        ))
+        .await?;
 
         let (subj, r1) = self.dlp.scrub_text(&msg.subject);
         let (body, r2) = self.dlp.scrub_text(&msg.text_body);
@@ -884,16 +903,15 @@ impl MailEngine {
             return Err(LifecycleError::PolicyDenied(reason));
         }
 
-        self.backend
-            .send_message(
-                handle,
-                &cred,
-                oauth_token.as_deref().map(|s| s.as_str()),
-                to,
-                subject,
-                body,
-            )
-            .await?;
+        within_mail_timeout(self.backend.send_message(
+            handle,
+            &cred,
+            oauth_token.as_deref().map(|s| s.as_str()),
+            to,
+            subject,
+            body,
+        ))
+        .await?;
 
         let _ = self.vault.append_audit(NewAuditEvent {
             agent_name: agent_name.to_string(),
@@ -918,17 +936,15 @@ impl MailEngine {
         max_age_secs: Option<i64>,
     ) -> Result<OtpExtractionResult> {
         let (cred, oauth_token) = self.load_mail_cred_and_token(handle).await?;
-        let summaries = self
-            .backend
-            .list_messages(
-                handle,
-                &cred,
-                oauth_token.as_deref().map(|s| s.as_str()),
-                "INBOX",
-                subject_contains,
-                25,
-            )
-            .await?;
+        let summaries = within_mail_timeout(self.backend.list_messages(
+            handle,
+            &cred,
+            oauth_token.as_deref().map(|s| s.as_str()),
+            "INBOX",
+            subject_contains,
+            25,
+        ))
+        .await?;
 
         let sender_filter = sender_contains.map(|s| s.trim().to_ascii_lowercase());
         let subject_filter = subject_contains.map(|s| s.trim().to_ascii_lowercase());
@@ -947,16 +963,14 @@ impl MailEngine {
                 continue;
             }
 
-            let full = self
-                .backend
-                .read_message(
-                    handle,
-                    &cred,
-                    oauth_token.as_deref().map(|s| s.as_str()),
-                    "INBOX",
-                    &summary.uid,
-                )
-                .await?;
+            let full = within_mail_timeout(self.backend.read_message(
+                handle,
+                &cred,
+                oauth_token.as_deref().map(|s| s.as_str()),
+                "INBOX",
+                &summary.uid,
+            ))
+            .await?;
 
             if max_age > 0
                 && let Some(ref ts) = full.received_at
@@ -1010,6 +1024,17 @@ impl MailEngine {
             received_at: None,
         })
     }
+}
+
+async fn within_mail_timeout<T>(call: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(MAIL_TIMEOUT, call)
+        .await
+        .map_err(|_| {
+            LifecycleError::Mail(format!(
+                "mail server did not answer within {} seconds",
+                MAIL_TIMEOUT.as_secs()
+            ))
+        })?
 }
 
 fn parsed_mail_to_message(uid: &str, parsed: &mail_parser::Message<'_>) -> MailMessage {
@@ -1110,6 +1135,60 @@ fn extract_smtp_host(cred: &DecryptedCredential) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scripted IMAP server: answers each command in turn and returns what the client sent.
+    async fn scripted_imap(stream: tokio::io::DuplexStream, answers: Vec<String>) -> Vec<String> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (read, mut write) = tokio::io::split(stream);
+        let mut lines = BufReader::new(read).lines();
+        let mut seen = Vec::new();
+        for answer in answers {
+            let line = lines.next_line().await.unwrap().unwrap();
+            let (tag, command) = line.split_once(' ').unwrap();
+            seen.push(command.to_string());
+            write
+                .write_all(format!("{answer}{tag} OK done\r\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        seen
+    }
+
+    #[tokio::test]
+    async fn imap_listing_is_read_only_partial_and_newest_first() {
+        let mail = |uid: u32| {
+            let raw = format!("From: a@example.com\r\nSubject: mail {uid}\r\n\r\nbody {uid}\r\n");
+            format!(
+                "* {uid} FETCH (UID {uid} BODY[]<0> {{{}}}\r\n{raw})\r\n",
+                raw.len()
+            )
+        };
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let server = tokio::spawn(scripted_imap(
+            server,
+            vec![
+                String::new(),
+                "* 3 EXISTS\r\n".to_string(),
+                "* SEARCH 1 2 3\r\n".to_string(),
+                format!("{}{}", mail(2), mail(3)),
+            ],
+        ));
+        let mut session = async_imap::Client::new(client)
+            .login("user", "placeholder")
+            .await
+            .map_err(|(e, _)| e)
+            .unwrap();
+        let listed = list_in_session(&mut session, "INBOX", "ALL", 2)
+            .await
+            .unwrap();
+
+        let uids: Vec<_> = listed.iter().map(|m| m.uid.as_str()).collect();
+        assert_eq!(uids, ["3", "2"]);
+        assert_eq!(listed[0].subject, "mail 3");
+        let commands = server.await.unwrap();
+        assert!(commands[1].starts_with("EXAMINE"), "{commands:?}");
+        assert!(commands[3].contains("BODY.PEEK[]<0.65536>"), "{commands:?}");
+    }
 
     #[test]
     fn imap_validators_block_command_injection_wildcards_and_bad_uids() {

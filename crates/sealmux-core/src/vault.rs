@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use secrecy::{SecretBox, SecretString};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -270,6 +270,10 @@ impl SqliteVault {
     fn configure_and_migrate(&self) -> Result<()> {
         let dek = &self.dek;
         self.with_connection(|conn| {
+            // Every transaction here reads, then writes. A deferred one fails at once with
+            // SQLITE_BUSY when another process (daemon, `sealmux run`, stdio MCP) wrote in
+            // between, which silently dropped audit entries; immediate waits for busy_timeout.
+            conn.set_transaction_behavior(TransactionBehavior::Immediate);
             if cfg!(feature = "sqlcipher") {
                 let key_hex = Zeroizing::new(hex::encode(dek.as_bytes()));
                 conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", *key_hex))?;
@@ -415,7 +419,17 @@ impl VaultRepository for SqliteVault {
 
             let (id, version, created_at) = match existing {
                 Some((id, old_ver, created)) => (id, old_ver + 1, created),
-                None => (uuid::Uuid::new_v4().to_string(), 1, now.clone()),
+                None => {
+                    // Handles saved by older versions stay updatable; new ones must be
+                    // addressable, and `.` / `__` separate the field in a placeholder.
+                    if input.handle.contains('.') || input.handle.contains("__") {
+                        return Err(CoreError::Validation(format!(
+                            "invalid handle '{}': '.' and '__' are reserved for field selectors like {{{{smx:handle.field}}}}; use single '_' or '-'",
+                            input.handle
+                        )));
+                    }
+                    (uuid::Uuid::new_v4().to_string(), 1, now.clone())
+                }
             };
 
             let aad = EnvelopeAad::new(&id, &input.handle, version);
@@ -832,6 +846,7 @@ impl VaultRepository for SqliteVault {
 
     fn append_audit(&self, event: NewAuditEvent) -> Result<AuditEntry> {
         let timestamp = now_rfc3339();
+        let action = event.action.clone();
         self.with_connection(|conn| {
             let tx = conn.transaction()?;
 
@@ -895,6 +910,8 @@ impl VaultRepository for SqliteVault {
                 entry_hash,
             })
         })
+        // Callers finish their operation regardless, so a lost entry must at least be visible.
+        .inspect_err(|e| tracing::error!(%action, error = %e, "audit entry was not recorded"))
     }
 
     fn query_audit(&self, query: &AuditQuery) -> Result<(Vec<AuditEntry>, usize)> {
@@ -1824,5 +1841,59 @@ mod tests {
         vault.set_kill_switch(true).expect("ks on");
         assert!(vault.get_kill_switch().expect("ks active"));
         assert!(vault.check_integrity().expect("integrity"));
+    }
+
+    #[test]
+    fn rejects_new_handles_that_placeholders_cannot_address() {
+        let (_dir, vault) = sample_vault();
+        for handle in ["api.prod", "api__prod"] {
+            let err = vault
+                .upsert_credential(NewCredential {
+                    handle: handle.to_string(),
+                    allowed_domains: vec!["api.example.com".to_string()],
+                    injection_policy: InjectionPolicy::default(),
+                    tags: Vec::new(),
+                    provider_id: None,
+                    account_label: None,
+                    payload: CredentialPayload::ApiKey {
+                        value: "placeholder".to_string(),
+                        header_template: None,
+                    },
+                })
+                .expect_err("ambiguous handle");
+            assert!(err.to_string().contains("invalid handle"), "{err}");
+        }
+    }
+
+    #[test]
+    fn concurrent_vault_handles_never_lose_audit_entries() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let key = MasterKey::generate().expect("dek");
+        let vaults: Vec<_> = (0..4)
+            .map(|_| SqliteVault::open(dir.path(), key.clone()).expect("open"))
+            .collect();
+
+        std::thread::scope(|scope| {
+            for vault in &vaults {
+                scope.spawn(move || {
+                    for _ in 0..25 {
+                        vault
+                            .append_audit(NewAuditEvent {
+                                agent_name: "writer".to_string(),
+                                action: "test".to_string(),
+                                handle: None,
+                                target_host: None,
+                                decision: AuditDecision::Allow,
+                                reason: "ok".to_string(),
+                            })
+                            .expect("audit append");
+                    }
+                });
+            }
+        });
+
+        let report = vaults[0].verify_audit_chain().expect("verify");
+        assert!(report.valid, "{:?}", report.issues);
+        assert_eq!(report.total_entries, 100);
     }
 }

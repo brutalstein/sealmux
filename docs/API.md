@@ -35,7 +35,7 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
 - `GET /api/v1/status` →
 ```json
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "vault": { "unlocked": true, "cipher_mode": "sqlite+aead_envelope", "unsealer": "os-keyring", "credentials_count": 4, "path": "C:/Users/me/.sealmux/vault.db" },
   "kill_switch": { "active": false },
   "agents": { "connected": 3, "detected": 5, "total": 8 },
@@ -44,6 +44,7 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
   "audit": { "entries": 120, "chain_valid": true }
 }
 ```
+  `audit.chain_valid` reuses a full check for up to 60 seconds; `POST /api/v1/audit/verify` always re-checks.
 - `POST /api/v1/killswitch` body `{"active": boolean}` → `{"active": boolean}`
 
 ### Credentials

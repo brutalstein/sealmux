@@ -6,26 +6,33 @@ use base64::engine::general_purpose::STANDARD as B64;
 use bytes::Bytes;
 use http::header::{
     CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderName, HeaderValue, PROXY_AUTHORIZATION,
-    TRANSFER_ENCODING,
+    TRANSFER_ENCODING, UPGRADE,
 };
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hudsucker::futures::stream;
+use hudsucker::hyper::body::Body as _;
+use hudsucker::hyper_util::client::legacy;
+use hudsucker::tokio_tungstenite::tungstenite::Message;
 use hudsucker::{
-    Body, HttpContext, HttpHandler, RequestOrResponse, decode_request, decode_response,
+    Body, HttpContext, HttpHandler, RequestOrResponse, WebSocketContext, WebSocketHandler,
+    decode_request, decode_response,
 };
 use sealmux_core::{AuditDecision, NewAuditEvent, VaultRepository};
 use sealmux_policy::{
-    AgentRateLimiter, AuthenticatedAgent, DlpEngine, DlpScrubber, DomainPolicy, KillSwitch,
-    PlaceholderLocation, PolicyError, ProviderRegistry, authenticate_agent_token,
-    extract_placeholders, extract_url_placeholder_locations, normalize_host, ssrf_block_reason,
-    substitute_placeholders, sync_external_vault_changes, validate_placeholder_location,
+    AgentRateLimiter, AuthenticatedAgent, DlpEngine, DlpScrubber, DlpStream, DomainPolicy,
+    KillSwitch, PlaceholderLocation, PolicyError, ProviderRegistry, ScrubReport,
+    authenticate_agent_token, check_resolved_addrs, extract_placeholders,
+    extract_url_placeholder_locations, normalize_host, ssrf_block_reason, substitute_placeholders,
+    sync_external_vault_changes, validate_placeholder_location,
 };
 use secrecy::SecretString;
 use serde_json::json;
 
 const AGENT_TOKEN_HEADER: &str = "x-sealmux-agent-token";
 
-/// Maximum HTTP request/response payload size buffered by the MITM egress proxy (16 MiB).
+/// Maximum HTTP payload size buffered by the MITM egress proxy (16 MiB). Larger requests are
+/// rejected; larger or unsized responses are scrubbed as a stream.
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 /// Failure mode when reading a bounded HTTP body.
@@ -119,6 +126,45 @@ impl SealMuxProxyHandler {
         });
     }
 
+    /// Reason to refuse `host` when its DNS answer contains an address the SSRF guard blocks.
+    /// An unresolvable name is left to fail at connect time.
+    async fn blocked_dns_answer(&self, host: &str) -> Option<String> {
+        // Plain HTTP(S) is also checked inside the connector. hudsucker dials raw tunnels and
+        // WebSockets itself, so for those two an answer that changes after this is not seen.
+        let addrs: Vec<_> = tokio::net::lookup_host((host, 0)).await.ok()?.collect();
+        check_resolved_addrs(host, &addrs, self.state.policy.allow_loopback_for_tests)
+            .err()
+            .map(|e| e.to_string())
+    }
+
+    fn deny_ssrf(&self, action: &str, host: String, reason: &str) -> RequestOrResponse {
+        self.record_audit(
+            "proxy",
+            action,
+            None,
+            Some(host),
+            AuditDecision::Deny,
+            reason,
+        );
+        Self::json_error_response(StatusCode::FORBIDDEN, "sealmux_ssrf_blocked", None, reason)
+            .into()
+    }
+
+    fn record_scrub(&self, report: &ScrubReport) {
+        let handles = report.handles.keys().cloned().collect::<Vec<_>>().join(",");
+        self.record_audit(
+            "proxy",
+            "dlp_response_scrub",
+            Some(handles),
+            self.connect_authority.clone(),
+            AuditDecision::Scrubbed,
+            format!(
+                "redacted {} reflected secret occurrences",
+                report.total_redactions
+            ),
+        );
+    }
+
     fn json_error_response(
         status: StatusCode,
         error_code: &str,
@@ -173,11 +219,20 @@ impl HttpHandler for SealMuxProxyHandler {
         _ctx: &HttpContext,
         req: Request<Body>,
     ) -> RequestOrResponse {
-        let _ = sync_external_vault_changes(
+        if let Err(e) = sync_external_vault_changes(
             self.state.vault.as_ref(),
             &self.state.kill_switch,
             &self.state.dlp,
-        );
+        ) {
+            // Without a current kill-switch and secret list nothing may leave.
+            return Self::json_error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "sealmux_vault_error",
+                None,
+                &format!("vault state could not be verified: {e}"),
+            )
+            .into();
+        }
 
         if self.state.kill_switch.is_active() {
             self.record_audit(
@@ -259,6 +314,10 @@ impl HttpHandler for SealMuxProxyHandler {
                     reason,
                 )
                 .into();
+            }
+
+            if let Some(reason) = self.blocked_dns_answer(&normalized_host).await {
+                return self.deny_ssrf("proxy_connect", normalized_host, &reason);
             }
 
             if let Some(tok) = extract_token_from_headers(&parts.headers) {
@@ -488,6 +547,28 @@ impl HttpHandler for SealMuxProxyHandler {
         };
 
         let full_url = build_effective_url(&parts, self.connect_authority.as_deref());
+        // The upstream connector only checks DNS names, and hudsucker dials WebSockets without it.
+        let host = match parts.uri.host().map(normalize_host) {
+            Some(Ok(host)) => host,
+            _ => {
+                return Self::json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "sealmux_invalid_target",
+                    None,
+                    "proxy request has no valid target host",
+                )
+                .into();
+            }
+        };
+        if let Some(reason) = ssrf_block_reason(&host, self.state.policy.allow_loopback_for_tests) {
+            return self.deny_ssrf("proxy_passthrough", host, reason);
+        }
+        if parts.headers.contains_key(UPGRADE)
+            && let Some(reason) = self.blocked_dns_answer(&host).await
+        {
+            return self.deny_ssrf("proxy_websocket", host, &reason);
+        }
+
         let mut located_refs = extract_url_placeholder_locations(&full_url);
 
         let header_entries: Vec<(HeaderName, String)> = parts
@@ -937,8 +1018,12 @@ impl HttpHandler for SealMuxProxyHandler {
             .into();
         }
 
-        parts.headers.remove(TRANSFER_ENCODING);
-        if let Ok(len_val) = HeaderValue::from_str(&out_bytes.len().to_string()) {
+        // A bodyless GET stays without a length: some servers reject `Content-Length: 0` on it.
+        let declared_body = parts.headers.remove(TRANSFER_ENCODING).is_some()
+            || parts.headers.contains_key(CONTENT_LENGTH);
+        if (declared_body || !out_bytes.is_empty())
+            && let Ok(len_val) = HeaderValue::from_str(&out_bytes.len().to_string())
+        {
             parts.headers.insert(CONTENT_LENGTH, len_val);
         }
 
@@ -963,31 +1048,8 @@ impl HttpHandler for SealMuxProxyHandler {
         };
 
         let (mut parts, body) = res.into_parts();
-        let collected = match collect_body_limited(body, MAX_BODY_BYTES).await {
-            Ok(b) => b,
-            Err(BodyCollectError::TooLarge(limit)) => {
-                let reason = format!(
-                    "upstream response body exceeded maximum allowed proxy buffer size ({limit} bytes)"
-                );
-                self.record_audit(
-                    "proxy",
-                    "proxy_response_too_large",
-                    None,
-                    self.connect_authority.clone(),
-                    AuditDecision::Error,
-                    &reason,
-                );
-                return Self::json_error_response(
-                    StatusCode::BAD_GATEWAY,
-                    "sealmux_response_too_large",
-                    None,
-                    &reason,
-                );
-            }
-            Err(BodyCollectError::Read(_)) => Bytes::new(),
-        };
 
-        let mut total_report = sealmux_policy::ScrubReport::default();
+        let mut total_report = ScrubReport::default();
 
         // Scrub response headers losslessly (preserving multi-value headers and scanning raw bytes)
         let old_headers = std::mem::take(&mut parts.headers);
@@ -1012,6 +1074,50 @@ impl HttpHandler for SealMuxProxyHandler {
         }
         parts.headers = new_headers;
 
+        // Small bodies of known length keep their Content-Length. Everything else (token
+        // streams, large downloads) is scrubbed on the fly instead of being held back.
+        let buffered = body.is_end_stream()
+            || body
+                .size_hint()
+                .exact()
+                .is_some_and(|len| len <= MAX_BODY_BYTES as u64);
+        if !buffered {
+            if total_report.was_scrubbed() {
+                self.record_scrub(&total_report);
+            }
+            parts.headers.remove(CONTENT_LENGTH);
+            let state = StreamState {
+                body,
+                scrubber: self.state.dlp.stream_scrubber(),
+                report: ScrubReport::default(),
+                handler: self.clone(),
+                done: false,
+            };
+            let stream = stream::unfold(state, StreamState::next);
+            return Response::from_parts(parts, Body::from_stream(stream));
+        }
+
+        let collected = match collect_body_limited(body, MAX_BODY_BYTES).await {
+            Ok(b) => b,
+            Err(err) => {
+                let reason = format!("upstream response body could not be read: {err:?}");
+                self.record_audit(
+                    "proxy",
+                    "proxy_response_incomplete",
+                    None,
+                    self.connect_authority.clone(),
+                    AuditDecision::Error,
+                    &reason,
+                );
+                return Self::json_error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "sealmux_upstream_read_error",
+                    None,
+                    &reason,
+                );
+            }
+        };
+
         // Scrub response body bytes
         let (scrubbed_body, body_rep) = self.state.dlp.scrub_bytes(&collected);
         let final_bytes = if body_rep.was_scrubbed() {
@@ -1026,26 +1132,126 @@ impl HttpHandler for SealMuxProxyHandler {
         };
 
         if total_report.was_scrubbed() {
-            let handles_list = total_report
-                .handles
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(",");
-            self.record_audit(
-                "proxy",
-                "dlp_response_scrub",
-                Some(handles_list),
-                self.connect_authority.clone(),
-                AuditDecision::Scrubbed,
-                format!(
-                    "redacted {} reflected secret occurrences",
-                    total_report.total_redactions
-                ),
-            );
+            self.record_scrub(&total_report);
         }
 
         Response::from_parts(parts, Body::from(Full::new(final_bytes)))
+    }
+
+    async fn handle_error(&mut self, _ctx: &HttpContext, err: legacy::Error) -> Response<Body> {
+        let mut reason = err.to_string();
+        let mut source = std::error::Error::source(&err);
+        while let Some(cause) = source {
+            reason = format!("{reason}: {cause}");
+            source = cause.source();
+        }
+        let (reason, _) = self.state.dlp.scrub_text(&reason);
+        Self::json_error_response(
+            StatusCode::BAD_GATEWAY,
+            "sealmux_upstream_unreachable",
+            None,
+            &reason,
+        )
+    }
+}
+
+/// Upstream body that is DLP-scrubbed while it is forwarded.
+struct StreamState {
+    body: Body,
+    scrubber: DlpStream,
+    report: ScrubReport,
+    handler: SealMuxProxyHandler,
+    done: bool,
+}
+
+impl StreamState {
+    async fn next(mut self) -> Option<(std::result::Result<Bytes, std::io::Error>, StreamState)> {
+        while !self.done {
+            if self.handler.state.kill_switch.is_active() {
+                self.done = true;
+                return Some((
+                    Err(std::io::Error::other("SEALMUX_KILL_SWITCH_ACTIVE")),
+                    self,
+                ));
+            }
+            let (bytes, report) = match self.body.frame().await {
+                Some(Ok(frame)) => match frame.into_data() {
+                    Ok(chunk) => self.scrubber.push(&chunk),
+                    Err(_trailers) => continue,
+                },
+                Some(Err(err)) => {
+                    // Abort the client's transfer too: a cut-off body must not look complete.
+                    self.done = true;
+                    return Some((Err(std::io::Error::other(err.to_string())), self));
+                }
+                None => {
+                    self.done = true;
+                    self.scrubber.finish()
+                }
+            };
+            self.report.merge(report);
+            if !bytes.is_empty() {
+                return Some((Ok(Bytes::from(bytes)), self));
+            }
+        }
+        None
+    }
+}
+
+impl Drop for StreamState {
+    /// One audit entry per stream, also when the client disconnects early.
+    fn drop(&mut self) {
+        if self.report.was_scrubbed() {
+            self.handler.record_scrub(&self.report);
+        }
+    }
+}
+
+impl WebSocketHandler for SealMuxProxyHandler {
+    // shortcut: each message is scanned on its own; a secret split over two messages is not seen.
+    async fn handle_message(
+        &mut self,
+        ctx: &WebSocketContext,
+        message: Message,
+    ) -> Option<Message> {
+        if self.state.kill_switch.is_active() {
+            return Some(Message::Close(None));
+        }
+        let payload: &[u8] = match &message {
+            Message::Text(text) => text.as_bytes(),
+            Message::Binary(bytes) => bytes,
+            _ => return Some(message),
+        };
+        match ctx {
+            WebSocketContext::ClientToServer { dst, .. } => {
+                let report = self.state.dlp.scan_outbound(payload, &HashSet::new());
+                if !report.was_scrubbed() {
+                    return Some(message);
+                }
+                self.record_audit(
+                    "proxy",
+                    "proxy_websocket",
+                    report.handles.keys().next().cloned(),
+                    dst.host().map(str::to_string),
+                    AuditDecision::Deny,
+                    "outbound DLP blocked secret material in a WebSocket message",
+                );
+                Some(Message::Close(None))
+            }
+            WebSocketContext::ServerToClient { .. } => {
+                let (scrubbed, report) = self.state.dlp.scrub_bytes(payload);
+                if !report.was_scrubbed() {
+                    return Some(message);
+                }
+                self.record_scrub(&report);
+                Some(match message {
+                    Message::Text(_) => {
+                        Message::text(String::from_utf8_lossy(&scrubbed).into_owned())
+                    }
+                    _ => Message::binary(scrubbed),
+                })
+            }
+        }
     }
 }
 
@@ -1117,7 +1323,9 @@ fn build_effective_url(parts: &http::request::Parts, connect_authority: Option<&
         .map(|pq| pq.as_str())
         .unwrap_or("/");
     if let Some(auth) = connect_authority {
-        return format!("https://{auth}{path_and_query}");
+        // hudsucker also serves cleartext HTTP inside a CONNECT tunnel.
+        let scheme = parts.uri.scheme_str().unwrap_or("https");
+        return format!("{scheme}://{auth}{path_and_query}");
     }
     if parts.uri.scheme().is_some() && parts.uri.authority().is_some() {
         return parts.uri.to_string();

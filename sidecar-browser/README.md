@@ -4,12 +4,12 @@ Playwright-driven Chromium sidecar for SealMux. Speaks JSON Lines (v1) over `std
 
 ## Requirements
 
-- Node.js `>= 24`
+- Node.js `>= 22`
 - Chromium installed via Playwright:
 
 ```bash
 cd sidecar-browser
-npm install
+npm ci
 npx playwright install chromium
 ```
 

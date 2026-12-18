@@ -21,7 +21,7 @@ use crate::error::{LifecycleError, Result};
 use crate::mail::MailEngine;
 use crate::totp::generate_totp_now;
 
-const SIDECAR_INSTALL_HINT: &str = "Optional Playwright browser sidecar is not installed. Run `sealmux capture --yes <url> --handle <handle>` to install it on first use (or build manually: cd sidecar-browser && npm install && npm run build && npx playwright install chromium).";
+const SIDECAR_INSTALL_HINT: &str = "Optional Playwright browser sidecar is not installed. Run `sealmux capture --yes <url> --handle <handle>` to install it on first use (or build manually: cd sidecar-browser && npm ci && npm run build && npx playwright install chromium).";
 
 /// Extensible trait for keeping persistent sessions alive.
 #[async_trait]
@@ -486,6 +486,19 @@ impl BrowserSidecarCoordinator {
     }
 
     async fn invoke_sidecar(&self, handle: &str, cmd: &str, params: Value) -> Result<Value> {
+        // The sidecar enforces `timeout_ms` itself; this only catches a sidecar that hangs.
+        // Dropping the future kills the process (`kill_on_drop`).
+        let command_ms = params["timeout_ms"].as_u64().unwrap_or(0);
+        let deadline = std::time::Duration::from_millis(command_ms.saturating_add(30_000));
+        tokio::time::timeout(deadline, self.run_sidecar(handle, cmd, params))
+            .await
+            .map_err(|_| LifecycleError::Sidecar {
+                code: "timeout".to_string(),
+                message: format!("browser sidecar did not answer within {deadline:?}"),
+            })?
+    }
+
+    async fn run_sidecar(&self, handle: &str, cmd: &str, params: Value) -> Result<Value> {
         let node = which::which("node").map_err(|_| {
             LifecycleError::SidecarUnavailable(format!(
                 "Node.js runtime not found. {SIDECAR_INSTALL_HINT}"
@@ -502,7 +515,18 @@ impl BrowserSidecarCoordinator {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .kill_on_drop(true)
             .spawn()?;
+
+        // An unread pipe blocks the sidecar once its buffer is full.
+        if let Some(stderr) = child.stderr.take() {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    tracing::debug!("sidecar stderr: {line}");
+                }
+            });
+        }
 
         let mut stdin = child.stdin.take().ok_or_else(|| LifecycleError::Sidecar {
             code: "internal".to_string(),
@@ -873,6 +897,8 @@ impl AuthHealer for BrowserSidecarCoordinator {
     }
 }
 
+/// The working directory is never searched: a project could plant a script there, and the sidecar
+/// receives login secrets.
 fn discover_sidecar_script_for_vault(vault_dir: Option<&Path>) -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("SEALMUX_SIDECAR_PATH") {
         let p = PathBuf::from(explicit);
@@ -883,10 +909,6 @@ fn discover_sidecar_script_for_vault(vault_dir: Option<&Path>) -> Option<PathBuf
     let mut candidates = Vec::new();
     if let Some(vdir) = vault_dir {
         candidates.push(vdir.join("sidecar-browser/dist/cli.js"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("sidecar-browser/dist/cli.js"));
-        candidates.push(cwd.join("../sidecar-browser/dist/cli.js"));
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -899,9 +921,6 @@ fn discover_sidecar_script_for_vault(vault_dir: Option<&Path>) -> Option<PathBuf
 
 fn discover_recipes_dir() -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("recipes/web-healers"));
-    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {

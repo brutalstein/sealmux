@@ -9,6 +9,7 @@ use percent_encoding::{AsciiSet, CONTROLS, NON_ALPHANUMERIC, utf8_percent_encode
 use sealmux_core::{Result as CoreResult, VaultRepository};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// RFC 3986 `encodeURIComponent`-style percent-encoding set leaving `-_.!~*'()` unencoded.
 const URI_COMPONENT_SET: &AsciiSet = &CONTROLS
@@ -73,6 +74,9 @@ pub trait DlpScrubber: Send + Sync {
 struct CompiledScrubber {
     automaton: Option<AhoCorasick>,
     pattern_handles: Vec<String>,
+    /// Patterns in byte order, so "is this tail the start of a secret?" is a binary search.
+    sorted_patterns: Vec<Zeroizing<Vec<u8>>>,
+    longest_pattern: usize,
 }
 
 impl CompiledScrubber {
@@ -80,6 +84,8 @@ impl CompiledScrubber {
         Self {
             automaton: None,
             pattern_handles: Vec::new(),
+            sorted_patterns: Vec::new(),
+            longest_pattern: 0,
         }
     }
 
@@ -109,11 +115,34 @@ impl CompiledScrubber {
             .match_kind(MatchKind::LeftmostLongest)
             .build(&patterns)
             .ok();
+        let longest_pattern = patterns.iter().map(Vec::len).max().unwrap_or(0);
+        patterns.sort_unstable();
 
         Self {
             automaton,
             pattern_handles,
+            sorted_patterns: patterns.into_iter().map(Zeroizing::new).collect(),
+            longest_pattern,
         }
+    }
+
+    /// Offset of the earliest tail of `input` that could still grow into a secret
+    /// (`input.len()` when none can).
+    fn undecided_from(&self, input: &[u8]) -> usize {
+        let first = input
+            .len()
+            .saturating_sub(self.longest_pattern.saturating_sub(1));
+        (first..input.len())
+            .find(|&start| {
+                let tail = &input[start..];
+                let at = self
+                    .sorted_patterns
+                    .partition_point(|p| p.as_slice() <= tail);
+                self.sorted_patterns
+                    .get(at)
+                    .is_some_and(|p| p.starts_with(tail))
+            })
+            .unwrap_or(input.len())
     }
 
     fn scrub_bytes(&self, input: &[u8]) -> (Vec<u8>, ScrubReport) {
@@ -193,6 +222,14 @@ impl DlpEngine {
         Ok(())
     }
 
+    /// Start scrubbing a response that arrives in chunks (SSE, NDJSON).
+    pub fn stream_scrubber(&self) -> DlpStream {
+        DlpStream {
+            scrubber: self.inner.load_full(),
+            pending: Zeroizing::new(Vec::new()),
+        }
+    }
+
     /// Scan an outbound payload (`input`) for any stored secret encoding belonging to a handle
     /// NOT in `allowed_handles`. Used before dispatching HTTP proxy or MCP requests.
     pub fn scan_outbound(&self, input: &[u8], allowed_handles: &HashSet<String>) -> ScrubReport {
@@ -209,6 +246,42 @@ impl DlpEngine {
             }
         }
         report
+    }
+}
+
+/// Incremental scrubber with the same output as [`DlpScrubber::scrub_bytes`] on the whole body.
+///
+/// Only bytes that could still be the start of a secret are held back, so streamed tokens reach
+/// the client immediately while a secret split across chunks is still redacted.
+pub struct DlpStream {
+    scrubber: Arc<CompiledScrubber>,
+    pending: Zeroizing<Vec<u8>>,
+}
+
+impl DlpStream {
+    /// Add a chunk and return every byte that is now safe to forward.
+    pub fn push(&mut self, chunk: &[u8]) -> (Vec<u8>, ScrubReport) {
+        self.pending.extend_from_slice(chunk);
+        let mut cut = self.scrubber.undecided_from(&self.pending);
+        if let Some(ac) = &self.scrubber.automaton {
+            for mat in ac.find_iter(self.pending.as_slice()) {
+                if mat.start() >= cut {
+                    break;
+                }
+                // A finished secret may reach past the cut: redact it in one piece.
+                cut = cut.max(mat.end());
+            }
+        }
+        let out = self.scrubber.scrub_bytes(&self.pending[..cut]);
+        self.pending.drain(..cut);
+        out
+    }
+
+    /// Flush the held-back tail once the upstream body has ended.
+    pub fn finish(&mut self) -> (Vec<u8>, ScrubReport) {
+        let out = self.scrubber.scrub_bytes(&self.pending);
+        self.pending.clear();
+        out
     }
 }
 
@@ -257,6 +330,40 @@ fn generate_secret_variants(secret: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_scrubber_matches_whole_body_scrub_for_every_chunk_size() {
+        let engine = DlpEngine::new();
+        engine.rebuild(&[
+            ("one".to_string(), SecretString::from("tok-abcabcabd-1")),
+            (
+                "two".to_string(),
+                SecretString::from("tok-abcabcabd-1-longer"),
+            ),
+        ]);
+        let body = "data: tok-abcabc tok-abcabcabd-1 x tok-abcabcabd-1-longer\n\ntok-abcabcabd-1-long tok-abc";
+        let (expected, report) = engine.scrub_bytes(body.as_bytes());
+        assert!(report.total_redactions >= 3);
+
+        for size in 1..=body.len() {
+            let mut stream = engine.stream_scrubber();
+            let mut out = Vec::new();
+            let mut redactions = 0;
+            for chunk in body.as_bytes().chunks(size) {
+                let (bytes, r) = stream.push(chunk);
+                out.extend(bytes);
+                redactions += r.total_redactions;
+            }
+            let (bytes, r) = stream.finish();
+            out.extend(bytes);
+            assert_eq!(out, expected, "chunk size {size}");
+            assert_eq!(redactions + r.total_redactions, report.total_redactions);
+        }
+
+        // Text that cannot start a secret is forwarded at once.
+        let mut stream = engine.stream_scrubber();
+        assert_eq!(stream.push(b"data: hello\n\n").0, b"data: hello\n\n");
+    }
 
     #[test]
     fn scrubs_all_five_encodings_without_corrupting_benign_text() {

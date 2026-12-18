@@ -107,6 +107,14 @@ pub async fn run_add(vault_dir: &Path, args: AddCommandArgs) -> Result<i32> {
         );
     }
 
+    if let Some(id) = args.provider.as_deref()
+        && registry.get(id).is_none()
+    {
+        bail!(
+            "Unknown provider `{id}`. Find its ID with `sealmux providers search {id}`, or leave out --provider and pass --domains. [SMX-E0019]"
+        );
+    }
+
     let provider_shortcut = args.target.as_deref().and_then(|t| registry.get(t));
 
     // Preserve 100% backward-compatible direct CLI behavior when explicit handle + flags are supplied.
@@ -297,6 +305,11 @@ async fn run_explicit_add(
                 .as_deref()
                 .and_then(|id| registry.get(id))
                 .and_then(ProviderSpec::enrollment_headers),
+            allowed_query_params: detected_provider
+                .as_deref()
+                .and_then(|id| registry.get(id))
+                .map(ProviderSpec::enrollment_query_params)
+                .unwrap_or_default(),
             ..Default::default()
         },
         tags: args.tags.clone(),
@@ -714,6 +727,10 @@ pub async fn run_add_wizard_with_io(
                 allowed_headers: chosen_provider
                     .as_ref()
                     .and_then(ProviderSpec::enrollment_headers),
+                allowed_query_params: chosen_provider
+                    .as_ref()
+                    .map(ProviderSpec::enrollment_query_params)
+                    .unwrap_or_default(),
                 ..Default::default()
             },
             tags: args.tags.clone(),

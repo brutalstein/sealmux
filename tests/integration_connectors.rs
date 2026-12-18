@@ -386,6 +386,64 @@ fn connect_with_skill_installs_and_disconnect_restore_rolls_back_byte_for_byte()
 }
 
 #[test]
+fn restore_keeps_edits_made_after_connect() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().join("home");
+    let vault_dir = tmp.path().join("vault");
+    fs::create_dir_all(home.join(".codex"))?;
+    fs::create_dir_all(&vault_dir)?;
+    let vault = SqliteVault::open(&vault_dir, MasterKey::generate()?)?;
+    let ctx = DiscoveryContext {
+        home_dir: home.clone(),
+        app_data_dir: None,
+        project_dir: None,
+        mcp_url: "http://127.0.0.1:47821/mcp".to_string(),
+        proxy_url: "http://127.0.0.1:47822".to_string(),
+        ca_path: vault_dir.join("ca").join("sealmux-root-ca.pem"),
+        binary_path: PathBuf::from("/usr/local/bin/sealmux"),
+    };
+    let registry = ConnectorRegistry::new();
+    let opts = ConnectOptions::default();
+    let claude = registry.get(AgentKind::ClaudeCode);
+    let claude_json = home.join(".claude.json");
+    let read = || -> anyhow::Result<serde_json::Value> {
+        Ok(serde_json::from_slice(&fs::read(&claude_json)?)?)
+    };
+
+    // SealMux created the file, then the assistant stored its own state in it.
+    claude.connect(&ctx, &vault, &opts)?;
+    let mut live = read()?;
+    live["numStartups"] = 7.into();
+    fs::write(&claude_json, live.to_string())?;
+    claude.disconnect(&ctx, &vault, true)?;
+    assert_eq!(read()?["numStartups"], 7);
+    assert!(read()?["mcpServers"].get("sealmux").is_none());
+
+    // A new connection backs up today's file, and an untouched one still rolls back exactly.
+    let before = b"{ \"numStartups\": 8 }".to_vec();
+    fs::write(&claude_json, &before)?;
+    claude.connect(&ctx, &vault, &opts)?;
+    let out = claude.disconnect(&ctx, &vault, true)?;
+    assert!(out.restored_from.is_some());
+    assert_eq!(fs::read(&claude_json)?, before);
+
+    // Same rule for TOML: a setting added after connect survives the rollback.
+    let codex = registry.get(AgentKind::Codex);
+    let config = home.join(".codex").join("config.toml");
+    fs::write(&config, "model = \"a\"\n")?;
+    codex.connect(&ctx, &vault, &opts)?;
+    let edited = fs::read_to_string(&config)?.replace("model = \"a\"", "model = \"b\"");
+    fs::write(&config, edited)?;
+    codex.disconnect(&ctx, &vault, true)?;
+    let after = fs::read_to_string(&config)?;
+    assert!(
+        after.contains("model = \"b\"") && !after.contains("sealmux"),
+        "{after}"
+    );
+    Ok(())
+}
+
+#[test]
 fn project_scoped_skills_stay_inside_the_project() -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path().join("home");

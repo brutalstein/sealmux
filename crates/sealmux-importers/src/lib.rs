@@ -152,7 +152,7 @@ pub fn apply_import(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sealmux_core::{MasterKey, SqliteVault};
+    use sealmux_core::{CredentialPayload, MasterKey, SqliteVault};
 
     #[test]
     fn bitwarden_import_with_totp_multiple_uris_and_idempotency() {
@@ -236,10 +236,15 @@ UNKNOWN_CUSTOM=secret-value-xyz
             SqliteVault::open_in_memory(dir.path(), MasterKey::generate().unwrap()).unwrap();
 
         let csv_data =
-            "name,url,username,password\nLinear,https://linear.app/login,dev@acme.io,pass12345\n";
+            "name,url,username,password\nLinear,https://linear.app/login,dev@acme.io, pass12345 \n";
         let csv_plan = BrowserCsvImporter.parse(csv_data, &[]).unwrap();
         assert_eq!(csv_plan.credentials.len(), 1);
         assert_eq!(csv_plan.credentials[0].allowed_domains, vec!["linear.app"]);
+        let CredentialPayload::LoginPassword { password, .. } = &csv_plan.credentials[0].payload
+        else {
+            panic!("expected a login credential");
+        };
+        assert_eq!(password, " pass12345 ");
         let csv_rep = apply_import(&vault, csv_plan, false).unwrap();
         assert_eq!(csv_rep.created, 1);
 

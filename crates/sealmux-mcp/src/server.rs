@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,6 +45,100 @@ const CREDENTIAL_REQUEST_WINDOW_SECS: i64 = 900;
 
 /// Maximum HTTP response payload size buffered by MCP outbound HTTP tools (16 MiB).
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Default response body size handed to the model (32 KiB, roughly 8k tokens).
+const DEFAULT_MODEL_BODY_BYTES: usize = 32 * 1024;
+
+/// Response headers that only browsers and CDNs act on; they cost the model tokens.
+const NOISE_HEADERS: &[&str] = &[
+    "accept-ch",
+    "alt-svc",
+    "cf-cache-status",
+    "cf-ray",
+    "connection",
+    "content-security-policy",
+    "content-security-policy-report-only",
+    "cross-origin-embedder-policy",
+    "cross-origin-opener-policy",
+    "cross-origin-resource-policy",
+    "expect-ct",
+    "keep-alive",
+    "nel",
+    "permissions-policy",
+    "referrer-policy",
+    "report-to",
+    "reporting-endpoints",
+    "server-timing",
+    "strict-transport-security",
+    "transfer-encoding",
+    "vary",
+    "via",
+    "x-content-type-options",
+    "x-dns-prefetch-control",
+    "x-download-options",
+    "x-frame-options",
+    "x-permitted-cross-domain-policies",
+    "x-xss-protection",
+];
+
+/// Select `pointer` from a scrubbed JSON body and cut the result to `max_bytes`.
+fn shape_body(body: String, pointer: Option<&str>, max_bytes: usize) -> Value {
+    let mut out = json!({});
+    let mut text = body;
+    if let Some(pointer) = pointer {
+        let selected = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v.pointer(pointer).map(Value::to_string));
+        out["json_pointer_matched"] = json!(selected.is_some());
+        if let Some(selected) = selected {
+            text = selected;
+        }
+    }
+    if text.len() > max_bytes {
+        let mut end = max_bytes;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        out["body_truncated"] = json!(true);
+        out["body_total_bytes"] = json!(text.len());
+        out["hint"] = json!(
+            "Narrow the request (pagination, field filters, json_pointer) or raise max_body_bytes."
+        );
+        text.truncate(end);
+    }
+    out["body"] = json!(text);
+    out
+}
+
+/// Bound a browser result for the model. A screenshot comes back separately, to be sent as an
+/// image: base64 inside JSON would reach the model as several hundred thousand text tokens.
+fn shape_browser_outcome(mut outcome: Value) -> (Value, Option<String>) {
+    let output = &mut outcome["output"];
+    if let Some(Value::String(png)) = output.get_mut("png_base64").map(Value::take) {
+        *output = json!({ "screenshot": "attached image" });
+        return (outcome, Some(png));
+    }
+    let text = output
+        .get("text")
+        .and_then(Value::as_str)
+        .map_or_else(|| output.to_string(), str::to_string);
+    if text.len() > DEFAULT_MODEL_BODY_BYTES {
+        *output = shape_body(text, None, DEFAULT_MODEL_BODY_BYTES);
+        output["hint"] = json!("Pass a narrower selector to read the rest.");
+    }
+    (outcome, None)
+}
+
+fn provider_index_row(p: &sealmux_policy::ProviderSpec) -> Value {
+    json!({
+        "id": p.id,
+        "display_name": p.display_name,
+        "category": p.category,
+        "kind": p.kind.as_str(),
+        "allowed_domains": p.allowed_domains,
+        "support": p.support,
+    })
+}
 
 /// Read a `reqwest::Response` body in chunks up to `max_bytes` to prevent unbounded OOM buffering.
 pub async fn read_bounded_reqwest_text(
@@ -169,6 +263,10 @@ pub struct HttpRequestParams {
     pub body: Option<String>,
     /// Optional request timeout in milliseconds.
     pub timeout_ms: Option<u64>,
+    /// Maximum response body bytes to return (default 32768).
+    pub max_body_bytes: Option<usize>,
+    /// Return only this part of a JSON response, as an RFC 6901 pointer (e.g. `/data/0/id`).
+    pub json_pointer: Option<String>,
 }
 
 /// Parameters for `smx_oauth_request`.
@@ -185,6 +283,10 @@ pub struct OAuthRequestParams {
     pub headers: HashMap<String, String>,
     /// Optional UTF-8 request body.
     pub body: Option<String>,
+    /// Maximum response body bytes to return (default 32768).
+    pub max_body_bytes: Option<usize>,
+    /// Return only this part of a JSON response, as an RFC 6901 pointer (e.g. `/data/0/id`).
+    pub json_pointer: Option<String>,
 }
 
 /// Parameters for `smx_mail_list`.
@@ -263,7 +365,14 @@ pub struct SessionHealthParams {
 
 /// Parameters for `smx_list_providers`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-pub struct ListProvidersParams {}
+pub struct ListProvidersParams {
+    /// Service name or keyword (e.g. `stripe`, `vector database`).
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Exact category (e.g. `ai`); call without filters to see the categories.
+    #[serde(default)]
+    pub category: Option<String>,
+}
 
 /// Parameters for `smx_suggest_setup`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -294,7 +403,7 @@ pub struct ProviderProposalParams {
 /// Parameters for `smx_get_command_reference`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct GetCommandReferenceParams {
-    /// Optional CLI subcommand name/path (e.g. `"add"`, `"login"`, `"providers show"`). Omit for full CLI schema.
+    /// Optional CLI subcommand name/path (e.g. `"add"`, `"login"`, `"providers show"`). Omit for the command index.
     #[serde(default)]
     pub command: Option<String>,
 }
@@ -417,11 +526,15 @@ impl SealMuxMcpServer {
         tool_name: &str,
         handle: Option<&str>,
     ) -> std::result::Result<AuthenticatedAgent, ErrorData> {
-        let _ = sealmux_policy::sync_external_vault_changes(
+        // Without a current kill-switch and secret list no tool may run.
+        sealmux_policy::sync_external_vault_changes(
             self.ctx.vault.as_ref(),
             &self.ctx.kill_switch,
             &self.ctx.dlp,
-        );
+        )
+        .map_err(|e| {
+            ErrorData::internal_error(format!("vault state could not be verified: {e}"), None)
+        })?;
 
         if self.ctx.kill_switch.is_active() {
             self.audit(
@@ -509,10 +622,86 @@ impl SealMuxMcpServer {
     }
 
     fn scrubbed_json_result(&self, val: serde_json::Value) -> CallToolResult {
-        let serialized = serde_json::to_string(&val).unwrap_or_else(|_| "{}".to_string());
-        let (scrubbed, _) = self.ctx.dlp.scrub_text(&serialized);
-        let parsed: serde_json::Value = serde_json::from_str(&scrubbed).unwrap_or(val);
-        CallToolResult::structured(parsed)
+        scrub_json(&self.ctx.dlp, &val)
+    }
+
+    /// Scrub, shape, and audit an upstream response for the model.
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_http_response(
+        &self,
+        resp: reqwest::Response,
+        agent: &AuthenticatedAgent,
+        tool: &str,
+        handle: Option<String>,
+        target_host: String,
+        json_pointer: Option<&str>,
+        max_body_bytes: Option<usize>,
+    ) -> CallToolResult {
+        let status = resp.status().as_u16();
+        let mut headers: BTreeMap<String, String> = BTreeMap::new();
+        let mut report = sealmux_policy::ScrubReport::default();
+        for (name, value) in resp.headers() {
+            if NOISE_HEADERS.contains(&name.as_str()) {
+                continue;
+            }
+            let value = if name == reqwest::header::SET_COOKIE {
+                // Session cookies are credentials too.
+                "[SEALMUX_REDACTED:set-cookie]".to_string()
+            } else {
+                let (scrubbed, rep) = self.ctx.dlp.scrub_bytes(value.as_bytes());
+                report.merge(rep);
+                String::from_utf8_lossy(&scrubbed).into_owned()
+            };
+            headers
+                .entry(name.to_string())
+                .and_modify(|all| {
+                    all.push_str(", ");
+                    all.push_str(&value);
+                })
+                .or_insert(value);
+        }
+
+        let body = match read_bounded_reqwest_text(resp, MAX_BODY_BYTES).await {
+            Ok(text) => text,
+            Err(reason) => {
+                self.audit(
+                    &agent.record.agent_name,
+                    tool,
+                    handle,
+                    Some(target_host),
+                    AuditDecision::Error,
+                    &reason,
+                );
+                return self.scrubbed_tool_error(json!({
+                    "error": "sealmux_response_too_large",
+                    "reason": reason,
+                }));
+            }
+        };
+        let (body, body_report) = self.ctx.dlp.scrub_text(&body);
+        report.merge(body_report);
+
+        self.audit(
+            &agent.record.agent_name,
+            tool,
+            handle,
+            Some(target_host),
+            if report.was_scrubbed() {
+                AuditDecision::Scrubbed
+            } else {
+                AuditDecision::Allow
+            },
+            format!("status={status} scrubbed={}", report.total_redactions),
+        );
+
+        let max_bytes = max_body_bytes
+            .unwrap_or(DEFAULT_MODEL_BODY_BYTES)
+            .min(MAX_BODY_BYTES);
+        let mut out = shape_body(body, json_pointer, max_bytes);
+        out["status"] = json!(status);
+        out["headers"] = json!(headers);
+        out["scrubbed_count"] = json!(report.total_redactions);
+        CallToolResult::structured(out)
     }
 
     /// List accessible credential handles and non-secret metadata (zero secret values).
@@ -614,19 +803,19 @@ impl SealMuxMcpServer {
 
         let parsed_url = url::Url::parse(&params.url)
             .map_err(|e| ErrorData::invalid_params(format!("invalid URL: {e}"), None))?;
-        let target_host = parsed_url
+        let host = parsed_url
             .host_str()
-            .and_then(|h| sealmux_policy::normalize_host(h).ok());
+            .and_then(|h| sealmux_policy::normalize_host(h).ok())
+            .ok_or_else(|| ErrorData::invalid_params("URL has no valid host", None))?;
+        let target_host = Some(host.clone());
 
         // Enforce SSRF guard even for credential-less requests
-        if let Some(ref h) = target_host
-            && let Some(reason) = ssrf_block_reason(h, self.ctx.policy.allow_loopback_for_tests)
-        {
+        if let Some(reason) = ssrf_block_reason(&host, self.ctx.policy.allow_loopback_for_tests) {
             self.audit(
                 &agent.record.agent_name,
                 "smx_http_request",
                 unique_handles.iter().next().cloned(),
-                Some(h.clone()),
+                target_host,
                 AuditDecision::Deny,
                 reason,
             );
@@ -781,17 +970,15 @@ impl SealMuxMcpServer {
             )]));
         }
 
-        if !self.ctx.policy.allow_loopback_for_tests
-            && let Some(ref h) = target_host
-        {
+        if !self.ctx.policy.allow_loopback_for_tests {
             let port = final_parsed.port_or_known_default().unwrap_or(443);
-            if let Err(err) = sealmux_policy::validate_resolved_ips(h, port, false).await {
+            if let Err(err) = sealmux_policy::validate_resolved_ips(&host, port, false).await {
                 let reason = err.to_string();
                 self.audit(
                     &agent.record.agent_name,
                     "smx_http_request",
                     unique_handles.iter().next().cloned(),
-                    Some(h.clone()),
+                    target_host,
                     AuditDecision::Deny,
                     &reason,
                 );
@@ -912,65 +1099,19 @@ impl SealMuxMcpServer {
             self.scrubbed_internal_error(&format!("upstream request failed: {}", e.without_url()))
         })?;
 
-        let status = resp.status().as_u16();
-        let mut resp_headers = HashMap::new();
-        let mut total_scrub_report = sealmux_policy::ScrubReport::default();
-
-        for (k, v) in resp.headers() {
-            let (scrubbed_bytes, rep) = self.ctx.dlp.scrub_bytes(v.as_bytes());
-            total_scrub_report.merge(rep);
-            let val_str = String::from_utf8_lossy(&scrubbed_bytes).into_owned();
-            resp_headers.insert(k.to_string(), val_str);
-        }
-
-        let body_text = match read_bounded_reqwest_text(resp, MAX_BODY_BYTES).await {
-            Ok(text) => text,
-            Err(reason) => {
-                self.audit(
-                    &agent.record.agent_name,
-                    "smx_http_request",
-                    unique_handles.iter().next().cloned(),
-                    target_host,
-                    AuditDecision::Error,
-                    &reason,
-                );
-                return Ok(self.scrubbed_tool_error(json!({
-                    "error": "sealmux_response_too_large",
-                    "reason": reason,
-                })));
-            }
-        };
-        let (scrubbed_body, body_rep) = self.ctx.dlp.scrub_text(&body_text);
-        total_scrub_report.merge(body_rep);
-
-        let decision = if total_scrub_report.was_scrubbed() {
-            AuditDecision::Scrubbed
-        } else {
-            AuditDecision::Allow
-        };
-        let handles_str = if unique_handles.is_empty() {
-            None
-        } else {
-            Some(unique_handles.into_iter().collect::<Vec<_>>().join(","))
-        };
-        self.audit(
-            &agent.record.agent_name,
-            "smx_http_request",
-            handles_str,
-            target_host,
-            decision,
-            format!(
-                "status={status} scrubbed={}",
-                total_scrub_report.total_redactions
-            ),
-        );
-
-        Ok(CallToolResult::structured(json!({
-            "status": status,
-            "headers": resp_headers,
-            "body": scrubbed_body,
-            "scrubbed_count": total_scrub_report.total_redactions,
-        })))
+        let handles = (!unique_handles.is_empty())
+            .then(|| unique_handles.into_iter().collect::<Vec<_>>().join(","));
+        Ok(self
+            .finish_http_response(
+                resp,
+                &agent,
+                "smx_http_request",
+                handles,
+                host,
+                params.json_pointer.as_deref(),
+                params.max_body_bytes,
+            )
+            .await)
     }
 
     /// Execute an OAuth-authenticated HTTP request using a managed `oauth2` handle.
@@ -1192,55 +1333,17 @@ impl SealMuxMcpServer {
             self.scrubbed_internal_error(&format!("upstream request failed: {}", e.without_url()))
         })?;
 
-        let status = resp.status().as_u16();
-        let mut resp_headers = HashMap::new();
-        let mut total_scrub = sealmux_policy::ScrubReport::default();
-        for (k, v) in resp.headers() {
-            let (scrubbed_bytes, rep) = self.ctx.dlp.scrub_bytes(v.as_bytes());
-            total_scrub.merge(rep);
-            let val_str = String::from_utf8_lossy(&scrubbed_bytes).into_owned();
-            resp_headers.insert(k.to_string(), val_str);
-        }
-        let raw_body = match read_bounded_reqwest_text(resp, MAX_BODY_BYTES).await {
-            Ok(text) => text,
-            Err(reason) => {
-                self.audit(
-                    &agent.record.agent_name,
-                    "smx_oauth_request",
-                    Some(params.handle.clone()),
-                    Some(target.normalized_host),
-                    AuditDecision::Error,
-                    &reason,
-                );
-                return Ok(self.scrubbed_tool_error(json!({
-                    "error": "sealmux_response_too_large",
-                    "handle": params.handle,
-                    "reason": reason,
-                })));
-            }
-        };
-        let (scrubbed_body, body_rep) = self.ctx.dlp.scrub_text(&raw_body);
-        total_scrub.merge(body_rep);
-
-        self.audit(
-            &agent.record.agent_name,
-            "smx_oauth_request",
-            Some(params.handle),
-            Some(target.normalized_host),
-            if total_scrub.was_scrubbed() {
-                AuditDecision::Scrubbed
-            } else {
-                AuditDecision::Allow
-            },
-            format!("status={status} scrubbed={}", total_scrub.total_redactions),
-        );
-
-        Ok(CallToolResult::structured(json!({
-            "status": status,
-            "headers": resp_headers,
-            "body": scrubbed_body,
-            "scrubbed_count": total_scrub.total_redactions,
-        })))
+        Ok(self
+            .finish_http_response(
+                resp,
+                &agent,
+                "smx_oauth_request",
+                Some(params.handle),
+                target.normalized_host,
+                params.json_pointer.as_deref(),
+                params.max_body_bytes,
+            )
+            .await)
     }
 
     /// List email message summaries for a managed `mail_account` handle (DLP-scrubbed).
@@ -1291,7 +1394,24 @@ impl SealMuxMcpServer {
             )
             .await
         {
-            Ok(msg) => Ok(self.scrubbed_json_result(serde_json::to_value(msg).unwrap_or_default())),
+            Ok(mut msg) => {
+                // The text part already carries the content; markup only costs tokens.
+                if !msg.text_body.trim().is_empty() {
+                    msg.html_body = None;
+                }
+                let text = shape_body(
+                    std::mem::take(&mut msg.text_body),
+                    None,
+                    DEFAULT_MODEL_BODY_BYTES,
+                );
+                let mut out = serde_json::to_value(msg).unwrap_or_default();
+                out["text_body"] = text["body"].clone();
+                if text["body_truncated"] == true {
+                    out["text_truncated"] = json!(true);
+                    out["text_total_bytes"] = text["body_total_bytes"].clone();
+                }
+                Ok(self.scrubbed_json_result(out))
+            }
             Err(e) => Ok(self.scrubbed_tool_error_text(&e.to_string())),
         }
     }
@@ -1378,7 +1498,13 @@ impl SealMuxMcpServer {
             .await
         {
             Ok(outcome) => {
-                Ok(self.scrubbed_json_result(serde_json::to_value(outcome).unwrap_or_default()))
+                let (shaped, screenshot) =
+                    shape_browser_outcome(serde_json::to_value(outcome).unwrap_or_default());
+                let mut result = self.scrubbed_json_result(shaped);
+                if let Some(png) = screenshot {
+                    result.content.push(ContentBlock::image(png, "image/png"));
+                }
+                Ok(result)
             }
             Err(e) => Ok(self.scrubbed_tool_error_text(&e.to_string())),
         }
@@ -1447,29 +1573,39 @@ impl SealMuxMcpServer {
 
     /// List bundled and active local provider metadata.
     #[tool(
-        description = "List supported providers with IDs, display names, default domains, docs URLs, and scope presets (never exposes secrets)"
+        description = "Find supported providers. With query or category: matches with domains. Without filters: ids and categories only. Use smx_get_provider for full details of one"
     )]
     pub async fn smx_list_providers(
         &self,
         req_ctx: RequestContext<RoleServer>,
-        Parameters(_params): Parameters<ListProvidersParams>,
+        Parameters(params): Parameters<ListProvidersParams>,
     ) -> std::result::Result<CallToolResult, ErrorData> {
         let agent = self.authorize_tool(&req_ctx, "smx_list_providers", None)?;
         let reg = self.provider_registry();
-        let providers: Vec<Value> = reg
-            .list()
+        let query = params.query.as_deref().map(str::trim).unwrap_or_default();
+        let category = params
+            .category
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+
+        let matches: Vec<_> = if query.is_empty() {
+            reg.list().collect()
+        } else {
+            reg.search(query)
+        };
+        // Search results are ranked; the tail is noise.
+        let limit = if query.is_empty() { usize::MAX } else { 20 };
+        let providers: Vec<Value> = matches
+            .into_iter()
+            .filter(|p| category.is_empty() || p.category.eq_ignore_ascii_case(category))
+            .take(limit)
             .map(|p| {
-                json!({
-                    "id": p.id,
-                    "display_name": p.display_name,
-                    "kind": p.kind.as_str(),
-                    "allowed_domains": p.allowed_domains,
-                    "docs_url": p.docs_url,
-                    "has_verify": p.verify.is_some(),
-                    "scope_presets": p.scope_presets,
-                    "support": p.support,
-                    "domain_templates": p.domain_templates,
-                })
+                if query.is_empty() && category.is_empty() {
+                    json!({ "id": p.id, "category": p.category })
+                } else {
+                    provider_index_row(p)
+                }
             })
             .collect();
 
@@ -1699,7 +1835,7 @@ impl SealMuxMcpServer {
 
     /// Return generated clap CLI command, flag, type, and example metadata (full or filtered).
     #[tool(
-        description = "Read the machine-generated SealMux CLI command & flag reference schema (optionally filtered to one command)"
+        description = "Read the SealMux CLI reference: flags and examples of one `command`, or the command index when omitted"
     )]
     pub async fn smx_get_command_reference(
         &self,
@@ -1716,7 +1852,19 @@ impl SealMuxMcpServer {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            None => schema,
+            None => {
+                let commands: Vec<Value> = schema["commands"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|c| json!({ "command": c["full_command"], "about": c["about"] }))
+                    .collect();
+                json!({
+                    "schema_version": schema["schema_version"],
+                    "commands": commands,
+                    "hint": "Pass `command` for the flags and examples of one command.",
+                })
+            }
             Some(filter) => {
                 let norm = filter
                     .strip_prefix("sealmux ")
@@ -2210,7 +2358,7 @@ impl ServerHandler for SealMuxMcpServer {
                     .with_mime_type("text/markdown"),
                 Resource::new(PROVIDERS_RESOURCE_URI, "SealMux Provider Registry")
                     .with_description(
-                        "Full non-secret YAML provider registry (IDs, aliases, categories, key URLs, narrow domains, domain templates)",
+                        "Provider index (IDs, names, categories, narrow domains); call smx_get_provider for the full recipe of one provider",
                     )
                     .with_mime_type("application/json"),
                 Resource::new(COMMANDS_RESOURCE_URI, "SealMux CLI Command Schema")
@@ -2242,7 +2390,8 @@ impl ServerHandler for SealMuxMcpServer {
                 std::future::ready(Ok(ReadResourceResult::new(vec![content]).into()))
             }
             PROVIDERS_RESOURCE_URI => {
-                let providers: Vec<_> = ProviderRegistry::builtin().list().collect();
+                let reg = self.provider_registry();
+                let providers: Vec<_> = reg.list().map(provider_index_row).collect();
                 let payload = json!({ "schema_version": "1", "providers": providers }).to_string();
                 let content = ResourceContents::text(payload, PROVIDERS_RESOURCE_URI)
                     .with_mime_type("application/json");
@@ -2266,6 +2415,15 @@ impl ServerHandler for SealMuxMcpServer {
                 None,
             ))),
         }
+    }
+}
+
+fn scrub_json(dlp: &DlpEngine, val: &Value) -> CallToolResult {
+    let (scrubbed, _) = dlp.scrub_text(&val.to_string());
+    match serde_json::from_str(&scrubbed) {
+        Ok(parsed) => CallToolResult::structured(parsed),
+        // A redaction can break the JSON syntax (a numeric secret): keep the scrubbed text.
+        Err(_) => CallToolResult::success(vec![ContentBlock::text(scrubbed)]),
     }
 }
 
@@ -2328,4 +2486,38 @@ where
         .await
         .map_err(|e| McpServerError::Transport(format!("io server exited with error: {e}")))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redaction_that_breaks_json_never_falls_back_to_the_raw_value() {
+        let dlp = DlpEngine::new();
+        dlp.rebuild(&[("pin".to_string(), SecretString::from("90817263540918"))]);
+        let result = scrub_json(&dlp, &json!({ "account": 90_817_263_540_918_u64 }));
+        let dump = serde_json::to_string(&result).unwrap();
+        assert!(!dump.contains("90817263540918"), "{dump}");
+        assert!(dump.contains("SEALMUX_REDACTED:pin"));
+    }
+
+    #[test]
+    fn browser_results_never_flood_the_model() {
+        let png = "A".repeat(2_000_000);
+        let (shaped, image) =
+            shape_browser_outcome(json!({ "output": { "png_base64": png }, "status": 200 }));
+        assert_eq!(image.map(|i| i.len()), Some(2_000_000));
+        assert!(shaped.to_string().len() < 200);
+        assert_eq!(shaped["status"], 200);
+
+        let (shaped, image) =
+            shape_browser_outcome(json!({ "output": { "text": "x".repeat(100_000) } }));
+        assert!(image.is_none());
+        assert_eq!(shaped["output"]["body_truncated"], true);
+        assert!(shaped.to_string().len() < DEFAULT_MODEL_BODY_BYTES + 512);
+
+        let small = json!({ "output": { "clicked": true } });
+        assert_eq!(shape_browser_outcome(small.clone()).0, small);
+    }
 }

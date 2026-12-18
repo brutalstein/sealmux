@@ -12,7 +12,7 @@ pub mod provider_validation;
 pub mod providers;
 pub mod token;
 
-pub use dlp::{DlpEngine, DlpScrubber, ScrubReport};
+pub use dlp::{DlpEngine, DlpScrubber, DlpStream, ScrubReport};
 pub use domain::{
     DomainPolicy, SsrfSafeResolver, ValidatedTarget, check_resolved_addrs, host_matches_pattern,
     normalize_host, resolve_ssrf_safe, resolved_ip_ssrf_reason, ssrf_block_reason,

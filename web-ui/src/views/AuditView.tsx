@@ -74,7 +74,9 @@ export function AuditView({ client, onAuditVerified }: AuditViewProps) {
       return;
     }
     const timer = window.setInterval(() => {
-      void loadAudit();
+      if (!document.hidden) {
+        void loadAudit();
+      }
     }, AUTO_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [autoRefresh, loadAudit]);

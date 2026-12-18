@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
@@ -144,9 +144,30 @@ pub struct DaemonAppState {
     pub ca_path: PathBuf,
     pub discovery_ctx: DiscoveryContext,
     pub ui_auth: Arc<UiAuthStore>,
+    audit_chain_check: Mutex<Option<(Instant, bool)>>,
 }
 
+/// How long `GET /status` reuses one audit-chain verification.
+const AUDIT_CHAIN_CHECK_TTL: Duration = Duration::from_secs(60);
+
 impl DaemonAppState {
+    /// Audit-chain validity for the polled status view. A check re-hashes the whole log while it
+    /// holds the vault connection, so each poll must not repeat it; `/audit/verify` always does.
+    fn audit_chain_valid(&self) -> sealmux_core::Result<bool> {
+        let mut last = self
+            .audit_chain_check
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, valid)) = *last
+            && at.elapsed() < AUDIT_CHAIN_CHECK_TTL
+        {
+            return Ok(valid);
+        }
+        let valid = self.mcp.vault.verify_audit_chain()?.valid;
+        *last = Some((Instant::now(), valid));
+        Ok(valid)
+    }
+
     /// Synchronize KillSwitch and DLP scrubber from SQLite when `data_version` changes.
     pub fn sync_external_vault_changes(&self) -> anyhow::Result<bool> {
         Ok(sealmux_policy::sync_external_vault_changes(
@@ -223,6 +244,7 @@ impl DaemonAppState {
             ca_path,
             discovery_ctx,
             ui_auth: Arc::new(UiAuthStore::default()),
+            audit_chain_check: Mutex::new(None),
         }))
     }
 }
@@ -701,8 +723,14 @@ async fn api_status(
         .map_err(|e| ApiError::internal(e.to_string()))?;
     let agent_statuses =
         ConnectorRegistry::new().discover_all(&state.discovery_ctx, Some(vault.as_ref()));
-    let audit_verify = vault
-        .verify_audit_chain()
+    let chain_valid = state
+        .audit_chain_valid()
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let (_, audit_entries) = vault
+        .query_audit(&AuditQuery {
+            limit: 1,
+            ..Default::default()
+        })
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
     let detected_agents = agent_statuses.iter().filter(|a| a.detected).count();
@@ -762,8 +790,8 @@ async fn api_status(
             "ca_path": state.ca_path.to_string_lossy().to_string(),
         },
         "audit": {
-            "entries": audit_verify.total_entries,
-            "chain_valid": audit_verify.valid,
+            "entries": audit_entries,
+            "chain_valid": chain_valid,
         }
     })))
 }
@@ -911,10 +939,10 @@ async fn api_create_credential(
     let payload = CredentialPayload::from_kind_and_json(req.kind, req.secret)
         .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()))?;
 
-    let allowed_headers = req.provider_id.as_deref().and_then(|id| {
+    let spec = req.provider_id.as_deref().and_then(|id| {
         crate::wizard::load_provider_registry(&state.vault_dir)
             .get(id)
-            .and_then(sealmux_policy::ProviderSpec::enrollment_headers)
+            .cloned()
     });
     let meta = state
         .mcp
@@ -928,8 +956,13 @@ async fn api_create_credential(
                 header_template: None,
                 approval_tier: req.approval_tier,
                 allow_body_injection: req.allow_body_injection,
-                allowed_query_params: Vec::new(),
-                allowed_headers,
+                allowed_query_params: spec
+                    .as_ref()
+                    .map(sealmux_policy::ProviderSpec::enrollment_query_params)
+                    .unwrap_or_default(),
+                allowed_headers: spec
+                    .as_ref()
+                    .and_then(sealmux_policy::ProviderSpec::enrollment_headers),
             },
             tags: req.tags,
             provider_id: req.provider_id,
@@ -1305,6 +1338,10 @@ async fn api_approve_request(
                 allowed_headers: reg
                     .get(&pending.provider)
                     .and_then(sealmux_policy::ProviderSpec::enrollment_headers),
+                allowed_query_params: reg
+                    .get(&pending.provider)
+                    .map(sealmux_policy::ProviderSpec::enrollment_query_params)
+                    .unwrap_or_default(),
                 ..Default::default()
             },
             tags: vec![format!("agent_request:{}", pending.agent_name)],

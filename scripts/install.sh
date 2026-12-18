@@ -56,8 +56,9 @@ verify_sha256() {
 }
 
 main() {
-  local target tmpdir archive_name base_url
+  local target archive_name base_url
   target="$(detect_target)"
+  # Not local: the EXIT trap runs after main returns.
   tmpdir="$(mktemp -d)"
   trap 'rm -rf "$tmpdir"' EXIT
 
@@ -69,7 +70,7 @@ main() {
     if [ -d "./web-ui" ] && [ ! -f "./web-ui/dist/index.html" ] && command -v npm >/dev/null 2>&1; then
       (cd web-ui && npm ci && npm run build)
     fi
-    cargo build --release -p sealmux-cli --bin sealmux
+    cargo build --release --locked -p sealmux-cli --bin sealmux
     install -m 0755 ./target/release/sealmux "$INSTALL_DIR/sealmux"
   else
     command -v curl >/dev/null 2>&1 || err "curl is required"
@@ -97,7 +98,7 @@ main() {
       if [ -d "${tmpdir}/src/web-ui" ] && [ ! -f "${tmpdir}/src/web-ui/dist/index.html" ] && command -v npm >/dev/null 2>&1; then
         (cd "${tmpdir}/src/web-ui" && npm ci && npm run build)
       fi
-      (cd "${tmpdir}/src" && cargo build --release -p sealmux-cli --bin sealmux)
+      (cd "${tmpdir}/src" && cargo build --release --locked -p sealmux-cli --bin sealmux)
       install -m 0755 "${tmpdir}/src/target/release/sealmux" "$INSTALL_DIR/sealmux"
     else
       err "Failed to download release archive from ${base_url}, and git/cargo are not available for source build."
@@ -118,6 +119,12 @@ main() {
   esac
 
   log "Installed sealmux at ${INSTALL_DIR}/sealmux ($("${INSTALL_DIR}/sealmux" --version))"
+
+  # An update must also reach the background service that is already registered.
+  if [ -f "$HOME/.config/systemd/user/sealmux.service" ] || [ -f "$HOME/Library/LaunchAgents/io.sealmux.daemon.plist" ]; then
+    log "Restarting the background service with the new version..."
+    "${INSTALL_DIR}/sealmux" service restart || log "Could not restart it; run: sealmux service restart"
+  fi
 
   if [ "$RUN_INIT" = "0" ]; then
     if grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then

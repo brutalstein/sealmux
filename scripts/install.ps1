@@ -30,20 +30,32 @@ $target = "$arch-pc-windows-msvc"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $destExe = Join-Path $InstallDir "sealmux.exe"
 
+# Windows cannot overwrite a running executable, but it can rename it.
+function Install-Binary([string]$Source) {
+    Get-ChildItem -Path $InstallDir -Filter "sealmux.exe.old-*" -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    if (Test-Path $destExe) {
+        Move-Item $destExe "$destExe.old-$([System.Guid]::NewGuid().ToString('N'))" -Force
+    }
+    Copy-Item $Source $destExe -Force
+}
+
 if ((Test-Path ".\Cargo.toml") -and (Test-Path ".\crates\sealmux-cli\Cargo.toml")) {
     Write-Log "Detected local SealMux checkout; building release binary..."
     if ((Test-Path ".\web-ui") -and -not (Test-Path ".\web-ui\dist\index.html") -and (Get-Command npm -ErrorAction SilentlyContinue)) {
         Push-Location ".\web-ui"
         try {
             npm ci
+            if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
             npm run build
+            if ($LASTEXITCODE -ne 0) { throw "web-ui build failed" }
         } finally {
             Pop-Location
         }
     }
-    cargo build --release -p sealmux-cli --bin sealmux
+    cargo build --release --locked -p sealmux-cli --bin sealmux
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-    Copy-Item ".\target\release\sealmux.exe" $destExe -Force
+    Install-Binary ".\target\release\sealmux.exe"
 } else {
     $archiveName = "sealmux-$target.zip"
     $baseUrl = if ($Version -eq "latest") {
@@ -78,7 +90,7 @@ if ((Test-Path ".\Cargo.toml") -and (Test-Path ".\crates\sealmux-cli\Cargo.toml"
             Write-Log "Verified SHA-256 checksum for $archiveName."
 
             Expand-Archive -Path $zipPath -DestinationPath $tmpDir -Force
-            Copy-Item (Join-Path $tmpDir "sealmux.exe") $destExe -Force
+            Install-Binary (Join-Path $tmpDir "sealmux.exe")
         } elseif ((Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
             Write-Log "Cloning https://github.com/$Repo.git and building from source..."
             $srcDir = Join-Path $tmpDir "src"
@@ -89,19 +101,21 @@ if ((Test-Path ".\Cargo.toml") -and (Test-Path ".\crates\sealmux-cli\Cargo.toml"
                 Push-Location $webUiDir
                 try {
                     npm ci
+                    if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
                     npm run build
+                    if ($LASTEXITCODE -ne 0) { throw "web-ui build failed" }
                 } finally {
                     Pop-Location
                 }
             }
             Push-Location $srcDir
             try {
-                cargo build --release -p sealmux-cli --bin sealmux
+                cargo build --release --locked -p sealmux-cli --bin sealmux
                 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
             } finally {
                 Pop-Location
             }
-            Copy-Item (Join-Path $srcDir "target\release\sealmux.exe") $destExe -Force
+            Install-Binary (Join-Path $srcDir "target\release\sealmux.exe")
         } else {
             throw "Failed to download release archive from $baseUrl, and git/cargo are not available to build from source."
         }
@@ -122,6 +136,20 @@ if ($parts -notcontains $InstallDir) {
 
 $ver = & $destExe --version
 Write-Log "Installed $ver at $destExe"
+
+# An update must also reach the background service that is already registered.
+$task = Get-ScheduledTask -TaskName "SealMuxDaemon" -ErrorAction SilentlyContinue
+if ($task) {
+    Write-Log "Restarting the background service with the new version..."
+    Stop-ScheduledTask -TaskName "SealMuxDaemon" -ErrorAction SilentlyContinue
+    $oldArgs = [string]$task.Actions[0].Arguments
+    $serviceArgs = @("service", "install")
+    if ($oldArgs -match '--vault "([^"]+)"') { $serviceArgs += @("--vault", $Matches[1]) }
+    if ($oldArgs -match '--port (\d+)') { $serviceArgs += @("--port", $Matches[1]) }
+    if ($oldArgs -match '--proxy-port (\d+)') { $serviceArgs += @("--proxy-port", $Matches[1]) }
+    & $destExe @serviceArgs
+    if ($LASTEXITCODE -ne 0) { Write-Log "Could not restart it; run: sealmux service install" }
+}
 
 if (-not $SkipInit) {
     Write-Log "Next steps:"
