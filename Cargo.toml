@@ -165,6 +165,7 @@ time.workspace = true
 url.workspace = true
 axum.workspace = true
 futures.workspace = true
+hudsucker.workspace = true
 rmcp.workspace = true
 serde.workspace = true
 serde_norway.workspace = true

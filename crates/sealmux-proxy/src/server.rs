@@ -71,6 +71,8 @@ pub async fn spawn_proxy_server(
     });
     http_connector.enforce_http(false);
 
+    let websocket_connector =
+        hudsucker::tokio_tungstenite::Connector::Rustls(Arc::new(rustls_config.clone()));
     let https_connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(rustls_config)
         .https_or_http()
@@ -84,7 +86,9 @@ pub async fn spawn_proxy_server(
         .with_listener(listener)
         .with_ca(ca)
         .with_http_connector(https_connector)
-        .with_http_handler(handler)
+        .with_http_handler(handler.clone())
+        .with_websocket_handler(handler)
+        .with_websocket_connector(websocket_connector)
         .with_graceful_shutdown(async move {
             let _ = shutdown_rx.await;
         })

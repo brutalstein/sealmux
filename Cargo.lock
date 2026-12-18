@@ -3219,6 +3219,7 @@ dependencies = [
  "hex",
  "http",
  "http-body-util",
+ "hudsucker",
  "hyper",
  "hyper-util",
  "percent-encoding",

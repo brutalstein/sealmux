@@ -11,9 +11,10 @@ use hyper_util::server::conn::auto::Builder as HyperServerBuilder;
 use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::ServerConfig;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
 
 static CRYPTO_INIT: Once = Once::new();
 
@@ -40,6 +41,39 @@ impl MockTlsServer {
     where
         F: Fn(Request<Bytes>) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = Response<Bytes>> + Send + 'static,
+    {
+        let handler = Arc::new(handler);
+        Self::spawn_raw(move |tls_stream| {
+            let handler = Arc::clone(&handler);
+            async move {
+                let io = TokioIo::new(tls_stream);
+                let svc = service_fn(move |req: Request<Incoming>| {
+                    let handler = Arc::clone(&handler);
+                    async move {
+                        let (parts, body) = req.into_parts();
+                        let bytes = body
+                            .collect()
+                            .await
+                            .map(|c| c.to_bytes())
+                            .unwrap_or_default();
+                        let resp = handler(Request::from_parts(parts, bytes)).await;
+                        Ok::<_, std::convert::Infallible>(resp.map(Full::new))
+                    }
+                });
+                let _ = HyperServerBuilder::new(TokioExecutor::new())
+                    .serve_connection(io, svc)
+                    .await;
+            }
+        })
+        .await
+    }
+
+    /// Spawn a local TLS server on `127.0.0.1:0` that hands each decrypted connection to
+    /// `handler` (chunk timing, WebSockets, broken responses).
+    pub async fn spawn_raw<F, Fut>(handler: F) -> anyhow::Result<Self>
+    where
+        F: Fn(TlsStream<TcpStream>) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         init_rustls_ring();
 
@@ -78,19 +112,7 @@ impl MockTlsServer {
                         let handler = Arc::clone(&handler);
                         tokio::spawn(async move {
                             let Ok(tls_stream) = acceptor.accept(tcp).await else { return; };
-                            let io = TokioIo::new(tls_stream);
-                            let svc = service_fn(move |req: Request<Incoming>| {
-                                let handler = Arc::clone(&handler);
-                                async move {
-                                    let (parts, body) = req.into_parts();
-                                    let bytes = body.collect().await.map(|c| c.to_bytes()).unwrap_or_default();
-                                    let resp = handler(Request::from_parts(parts, bytes)).await;
-                                    Ok::<_, std::convert::Infallible>(resp.map(Full::new))
-                                }
-                            });
-                            let _ = HyperServerBuilder::new(TokioExecutor::new())
-                                .serve_connection(io, svc)
-                                .await;
+                            handler(tls_stream).await;
                         });
                     }
                 }
