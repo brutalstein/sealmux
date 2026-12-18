@@ -35,7 +35,7 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
 - `GET /api/v1/status` →
 ```json
 {
-  "version": "0.2.1",
+  "version": "0.2.2",
   "vault": { "unlocked": true, "cipher_mode": "sqlite+aead_envelope", "unsealer": "os-keyring", "credentials_count": 4, "path": "C:/Users/me/.sealmux/vault.db" },
   "kill_switch": { "active": false },
   "agents": { "connected": 3, "detected": 5, "total": 8 },

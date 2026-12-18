@@ -883,3 +883,49 @@ fn recovery_kit_of_another_vault_does_not_replace_the_master_key() -> anyhow::Re
     );
     Ok(())
 }
+
+#[test]
+fn daemon_waits_for_the_previous_process_to_release_its_ports() -> anyhow::Result<()> {
+    let bin = locate_sealmux_binary()?;
+    let tmp = TempDir::new()?;
+    let envs = [
+        ("SEALMUX_HOME", tmp.path().join("vault")),
+        ("SEALMUX_TEST_HOME", tmp.path().to_path_buf()),
+    ];
+    let init = Command::new(&bin)
+        .envs(envs.clone())
+        .args(["init", "--headless", "--no-service", "--no-guided"])
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(init.status.success());
+
+    let old_http = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let old_proxy = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let addr = old_http.local_addr()?;
+    let mut daemon = Command::new(&bin)
+        .envs(envs)
+        .args(["daemon", "--headless", "--port", &addr.port().to_string()])
+        .args(["--proxy-port", &old_proxy.local_addr()?.port().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    drop((old_http, old_proxy));
+
+    let mut reachable = false;
+    for _ in 0..100 {
+        if daemon.try_wait()?.is_some() {
+            break;
+        }
+        if std::net::TcpStream::connect(addr).is_ok() {
+            reachable = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    assert!(reachable, "the daemon must start once the ports are free");
+    Ok(())
+}

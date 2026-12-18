@@ -2958,7 +2958,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sealmux-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -3001,7 +3001,7 @@ dependencies = [
 
 [[package]]
 name = "sealmux-connectors"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -3020,7 +3020,7 @@ dependencies = [
 
 [[package]]
 name = "sealmux-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3052,7 +3052,7 @@ dependencies = [
 
 [[package]]
 name = "sealmux-importers"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "csv",
@@ -3070,7 +3070,7 @@ dependencies = [
 
 [[package]]
 name = "sealmux-lifecycle"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "async-imap",
@@ -3111,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "sealmux-mcp"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -3140,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "sealmux-policy"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3173,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "sealmux-proxy"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "sealmux-suite"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "anyhow",
  "axum",

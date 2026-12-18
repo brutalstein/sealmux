@@ -313,6 +313,19 @@ pub fn build_daemon_router(
         .merge(ui_router)
 }
 
+/// A restarted service can start before the old process has released its ports. Task Scheduler
+/// does not retry a daemon that exits, so wait here. After 10 seconds the real bind reports it.
+async fn wait_for_free_port(addr: SocketAddr) {
+    for _ in 0..40 {
+        match TcpListener::bind(addr).await {
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            _ => return,
+        }
+    }
+}
+
 /// Start daemon services (HTTP MCP/UI server, MITM egress proxy, OAuth refresher loop, browser
 /// keep-alive loop) until `shutdown_rx` or Ctrl-C fires.
 pub async fn run_daemon(
@@ -368,6 +381,9 @@ pub async fn run_daemon(
         default_agent_token: None,
     });
     let proxy_bind = SocketAddr::new(parsed_ip, proxy_port);
+    let http_bind = SocketAddr::new(parsed_ip, port);
+    wait_for_free_port(proxy_bind).await;
+    wait_for_free_port(http_bind).await;
     let proxy_handle = sealmux_proxy::spawn_proxy_server(
         proxy_bind,
         ca_material.into_authority()?,
@@ -419,7 +435,6 @@ pub async fn run_daemon(
     });
 
     // 4. Unified HTTP server (/mcp + /api/v1/* + Web UI)
-    let http_bind = SocketAddr::new(parsed_ip, port);
     let listener = TcpListener::bind(http_bind).await?;
     let router = build_daemon_router(Arc::clone(&state), AgentRateLimiter::new(), ct.clone());
 
