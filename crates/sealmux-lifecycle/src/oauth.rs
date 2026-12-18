@@ -861,11 +861,16 @@ impl OAuthRefresher {
             }
         };
 
-        let expires_in = tok.expires_in.unwrap_or(3600).max(1);
+        // Without `expires_in` assume one hour only if a refresh is possible. A token with
+        // neither (GitHub OAuth apps) does not expire and must not be reported as expired.
+        let expires_in = tok
+            .expires_in
+            .or_else(|| tok.refresh_token.is_some().then_some(3600))
+            .map(|secs| secs.max(1));
         let now_dt = OffsetDateTime::now_utc();
-        let expires_dt = now_dt + time::Duration::seconds(expires_in);
+        let expires_at =
+            expires_in.map(|secs| format_rfc3339(now_dt + time::Duration::seconds(secs)));
         let now_str = format_rfc3339(now_dt);
-        let expires_str = format_rfc3339(expires_dt);
 
         let final_scopes = if let Some(s) = tok.scope {
             s.split_whitespace().map(str::to_string).collect()
@@ -890,7 +895,7 @@ impl OAuthRefresher {
                 client_secret: client_secret.map(str::to_string),
                 access_token: Some(tok.access_token),
                 refresh_token: tok.refresh_token,
-                expires_in: Some(expires_in),
+                expires_in,
                 scopes: final_scopes,
                 token_url_override: Some(recipe.token_url.clone()),
             },
@@ -899,7 +904,7 @@ impl OAuthRefresher {
         let session = self.vault.upsert_session(SessionRecord {
             credential_id: meta.id.clone(),
             status: SessionStatus::Active,
-            expires_at: Some(expires_str),
+            expires_at,
             last_refreshed_at: Some(now_str.clone()),
             last_heartbeat_at: None,
             heartbeat_interval_secs: 0,
@@ -1159,6 +1164,24 @@ impl OAuthRefresher {
                         || status == reqwest::StatusCode::UNAUTHORIZED)
                         && is_invalid_grant
                     {
+                        // Another SealMux process may have rotated this refresh token first;
+                        // then its stored result is the valid one.
+                        if let Some(winner) = self.vault.get_credential_by_handle(handle)?
+                            && let CredentialPayload::Oauth2 {
+                                access_token: Some(access_token),
+                                refresh_token: Some(stored),
+                                expires_in,
+                                ..
+                            } = winner.payload()
+                            && stored != refresh_token
+                        {
+                            return Ok(OAuthTokenResponse {
+                                access_token: access_token.clone(),
+                                refresh_token: Some(stored.clone()),
+                                expires_in: *expires_in,
+                                scope: None,
+                            });
+                        }
                         let msg = serde_json::from_str::<OAuthErrorResponse>(&body)
                             .ok()
                             .and_then(|e| e.error_description.or(Some(e.error)))

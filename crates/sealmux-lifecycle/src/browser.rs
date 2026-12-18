@@ -486,6 +486,19 @@ impl BrowserSidecarCoordinator {
     }
 
     async fn invoke_sidecar(&self, handle: &str, cmd: &str, params: Value) -> Result<Value> {
+        // The sidecar enforces `timeout_ms` itself; this only catches a sidecar that hangs.
+        // Dropping the future kills the process (`kill_on_drop`).
+        let command_ms = params["timeout_ms"].as_u64().unwrap_or(0);
+        let deadline = std::time::Duration::from_millis(command_ms.saturating_add(30_000));
+        tokio::time::timeout(deadline, self.run_sidecar(handle, cmd, params))
+            .await
+            .map_err(|_| LifecycleError::Sidecar {
+                code: "timeout".to_string(),
+                message: format!("browser sidecar did not answer within {deadline:?}"),
+            })?
+    }
+
+    async fn run_sidecar(&self, handle: &str, cmd: &str, params: Value) -> Result<Value> {
         let node = which::which("node").map_err(|_| {
             LifecycleError::SidecarUnavailable(format!(
                 "Node.js runtime not found. {SIDECAR_INSTALL_HINT}"
@@ -502,7 +515,18 @@ impl BrowserSidecarCoordinator {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .kill_on_drop(true)
             .spawn()?;
+
+        // An unread pipe blocks the sidecar once its buffer is full.
+        if let Some(stderr) = child.stderr.take() {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    tracing::debug!("sidecar stderr: {line}");
+                }
+            });
+        }
 
         let mut stdin = child.stdin.take().ok_or_else(|| LifecycleError::Sidecar {
             code: "internal".to_string(),

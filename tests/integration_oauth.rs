@@ -494,3 +494,107 @@ async fn device_flow_and_loopback_save_identity_client_config_and_refresh() {
         other => panic!("unexpected payload {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn token_without_expiry_stays_active_and_lost_refresh_race_uses_the_stored_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(SqliteVault::open(dir.path(), MasterKey::generate().unwrap()).unwrap());
+
+    // First grant: no `expires_in`, no refresh token. Refresh: another process wins the race.
+    let other_process = Arc::clone(&vault);
+    let token = move |Form(form): Form<HashMap<String, String>>| {
+        let vault = Arc::clone(&other_process);
+        async move {
+            if form["grant_type"] != "refresh_token" {
+                return (
+                    StatusCode::OK,
+                    Json(serde_json::json!({ "access_token": "at-no-expiry" })),
+                );
+            }
+            store_oauth(&vault, "at-winner", "rt-winner");
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "invalid_grant" })),
+            )
+        }
+    };
+    let app = Router::new().route("/oauth/token", post(token)).route(
+        "/device/code",
+        post(|| async {
+            Json(serde_json::json!({
+                "device_code": "dev", "user_code": "AB-12", "interval": 1,
+                "verification_uri": "http://127.0.0.1/device"
+            }))
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let mut registry = OAuthRecipeRegistry::load(None).unwrap();
+    registry.register(OAuthRecipe {
+        provider: "mock".to_string(),
+        token_url: format!("http://{addr}/oauth/token"),
+        device_authorization_url: Some(format!("http://{addr}/device/code")),
+        allowed_domains: vec!["127.0.0.1".to_string()],
+        ..Default::default()
+    });
+    let refresher = OAuthRefresher::new(vault.clone(), DlpEngine::new(), registry, vec![]).unwrap();
+
+    let device = refresher
+        .request_device_code("mock", "cid", &[])
+        .await
+        .unwrap();
+    let (meta, session) = refresher
+        .complete_device_flow(
+            Some("no_expiry"),
+            "mock",
+            "cid",
+            None,
+            &device,
+            None,
+            vec![],
+            std::time::Duration::from_secs(5),
+            &DomainPolicy::with_loopback_for_tests(true),
+        )
+        .await
+        .unwrap();
+    assert_eq!(session.expires_at, None);
+    assert_eq!(refresher.run_proactive_refresh_tick().await.unwrap(), 0);
+    let token = refresher
+        .ensure_fresh_access_token(&meta.handle, false)
+        .await
+        .unwrap();
+    assert_eq!(&*token, "at-no-expiry");
+
+    fn store_oauth(vault: &SqliteVault, access: &str, refresh: &str) {
+        vault
+            .upsert_credential(sealmux_core::NewCredential {
+                handle: "raced".to_string(),
+                allowed_domains: vec!["127.0.0.1".to_string()],
+                injection_policy: Default::default(),
+                tags: vec![],
+                provider_id: None,
+                account_label: None,
+                payload: sealmux_core::CredentialPayload::Oauth2 {
+                    provider: "mock".to_string(),
+                    client_id: "cid".to_string(),
+                    client_secret: None,
+                    access_token: Some(access.to_string()),
+                    refresh_token: Some(refresh.to_string()),
+                    expires_in: Some(3600),
+                    scopes: vec![],
+                    token_url_override: None,
+                },
+            })
+            .unwrap();
+    }
+    store_oauth(&vault, "at-old", "rt-old");
+    let token = refresher
+        .ensure_fresh_access_token("raced", true)
+        .await
+        .unwrap();
+    assert_eq!(&*token, "at-winner");
+}
