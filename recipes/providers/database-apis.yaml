@@ -1,0 +1,135 @@
+# Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
+providers:
+  - id: neon
+    display_name: "Neon"
+    category: data
+    kind: api_key
+    default_handle: neon_personal
+    docs_url: "https://neon.com/docs/reference/api-reference"
+    allowed_domains: ["api.neon.tech"]
+    env_var_names: ["NEON_API_KEY"]
+    keywords: ["neon","postgres","database"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    verify:
+      method: GET
+      url: "https://api.neon.tech/api/v2/projects"
+      expected_status: [200]
+
+  - id: turso
+    display_name: "Turso Platform API"
+    category: data
+    kind: api_key
+    default_handle: turso_personal
+    docs_url: "https://docs.turso.tech/api-reference/introduction"
+    allowed_domains: ["api.turso.tech"]
+    env_var_names: ["TURSO_API_TOKEN"]
+    keywords: ["turso","sqlite","database"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Platform token only; database-specific hosts and database tokens require separate credentials."
+
+  - id: qdrant
+    display_name: "Qdrant Cloud Management"
+    category: data
+    kind: api_key
+    default_handle: qdrant_personal
+    docs_url: "https://qdrant.tech/documentation/cloud-automation/cloud-api/"
+    allowed_domains: ["api.cloud.qdrant.io"]
+    env_var_names: ["QDRANT_CLOUD_API_KEY"]
+    keywords: ["qdrant","vector","database"]
+    inject:
+      - "header:Authorization: apikey {secret}"
+    notes: "Management key only; cluster database keys require an exact cluster hostname."
+
+  - id: cockroach_cloud
+    display_name: "CockroachDB Cloud"
+    category: data
+    kind: api_key
+    default_handle: cockroach_cloud_personal
+    docs_url: "https://www.cockroachlabs.com/docs/cockroachcloud/cloud-api"
+    allowed_domains: ["api.cockroachlabs.cloud"]
+    env_var_names: ["COCKROACH_API_KEY"]
+    keywords: ["cockroach_cloud","sql","database"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: convex
+    display_name: "Convex Management API"
+    category: data
+    kind: api_key
+    default_handle: convex_personal
+    docs_url: "https://docs.convex.dev/management-api"
+    allowed_domains: ["api.convex.dev"]
+    env_var_names: ["CONVEX_ACCESS_TOKEN"]
+    keywords: ["convex","database","backend"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Management access token only; deployment admin keys must be locked separately."
+
+  - id: upstash_qstash
+    display_name: "Upstash QStash"
+    category: data
+    kind: api_key
+    default_handle: upstash_qstash_personal
+    docs_url: "https://upstash.com/docs/qstash/overall/getstarted"
+    allowed_domains: ["qstash.upstash.io"]
+    env_var_names: ["QSTASH_TOKEN"]
+    keywords: ["upstash_qstash","queue","messaging"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "QStash token only, not Redis REST token or signing key."
+
+  - id: astra
+    display_name: "Astra DB DevOps API"
+    category: data
+    kind: api_key
+    default_handle: astra_personal
+    docs_url: "https://docs.datastax.com/en/astra-db-serverless/api-reference/devops-api.html"
+    allowed_domains: ["api.astra.datastax.com"]
+    env_var_names: ["ASTRA_DB_APPLICATION_TOKEN"]
+    keywords: ["astra","database","cassandra"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "DevOps API only; data endpoints require exact tenant hostnames."
+
+  - id: elastic_cloud
+    display_name: "Elastic Cloud"
+    category: data
+    kind: api_key
+    default_handle: elastic_cloud_personal
+    docs_url: "https://www.elastic.co/docs/api/doc/cloud/"
+    allowed_domains: ["api.elastic-cloud.com"]
+    env_var_names: ["EC_API_KEY"]
+    keywords: ["elastic_cloud","search","database"]
+    inject:
+      - "header:Authorization: ApiKey {secret}"
+
+  - id: aiven
+    display_name: "Aiven"
+    category: data
+    kind: api_key
+    default_handle: aiven_personal
+    docs_url: "https://api.aiven.io/doc/"
+    allowed_domains: ["api.aiven.io"]
+    env_var_names: ["AIVEN_TOKEN"]
+    keywords: ["aiven","database","cloud"]
+    inject:
+      - "header:Authorization: aivenv1 {secret}"
+    verify:
+      method: GET
+      url: "https://api.aiven.io/v1/project"
+      expected_status: [200]
+
+  - id: baserow
+    display_name: "Baserow Cloud"
+    category: data
+    kind: api_key
+    default_handle: baserow_personal
+    docs_url: "https://baserow.io/api-docs"
+    allowed_domains: ["api.baserow.io"]
+    env_var_names: ["BASEROW_TOKEN"]
+    keywords: ["baserow","database","spreadsheet"]
+    inject:
+      - "header:Authorization: Token {secret}"
+

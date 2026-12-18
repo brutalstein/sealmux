@@ -1,0 +1,211 @@
+# Explicit header-authenticated API credentials. See docs/PROVIDER_EXPANSION.md.
+providers:
+  - id: snyk
+    display_name: "Snyk"
+    category: cloud
+    kind: api_key
+    default_handle: snyk_personal
+    docs_url: "https://docs.snyk.io/snyk-api"
+    allowed_domains: ["api.snyk.io"]
+    env_var_names: ["SNYK_TOKEN"]
+    keywords: ["snyk","security","dependencies"]
+    inject:
+      - "header:Authorization: token {secret}"
+
+  - id: virustotal
+    display_name: "VirusTotal"
+    category: cloud
+    kind: api_key
+    default_handle: virustotal_personal
+    docs_url: "https://docs.virustotal.com/"
+    allowed_domains: ["www.virustotal.com"]
+    env_var_names: ["VIRUSTOTAL_API_KEY"]
+    keywords: ["virustotal","security","malware"]
+    inject:
+      - "header:x-apikey: {secret}"
+
+  - id: abuseipdb
+    display_name: "AbuseIPDB"
+    category: cloud
+    kind: api_key
+    default_handle: abuseipdb_personal
+    docs_url: "https://docs.abuseipdb.com/"
+    allowed_domains: ["api.abuseipdb.com"]
+    env_var_names: ["ABUSEIPDB_API_KEY"]
+    keywords: ["abuseipdb","security","network"]
+    inject:
+      - "header:Key: {secret}"
+
+  - id: hibp
+    display_name: "Have I Been Pwned"
+    category: cloud
+    kind: api_key
+    default_handle: hibp_personal
+    docs_url: "https://haveibeenpwned.com/API/v3"
+    allowed_domains: ["haveibeenpwned.com"]
+    env_var_names: ["HIBP_API_KEY"]
+    keywords: ["hibp","security","breaches"]
+    inject:
+      - "header:hibp-api-key: {secret}"
+    notes: "Supply a documented non-secret User-Agent header. Use only authorized lookups."
+
+  - id: greynoise
+    display_name: "GreyNoise"
+    category: cloud
+    kind: api_key
+    default_handle: greynoise_personal
+    docs_url: "https://docs.greynoise.io/"
+    allowed_domains: ["api.greynoise.io"]
+    env_var_names: ["GREYNOISE_API_KEY"]
+    keywords: ["greynoise","security","network"]
+    inject:
+      - "header:key: {secret}"
+
+  - id: urlscan
+    display_name: "urlscan.io"
+    category: cloud
+    kind: api_key
+    default_handle: urlscan_personal
+    docs_url: "https://urlscan.io/docs/api/"
+    allowed_domains: ["urlscan.io"]
+    env_var_names: ["URLSCAN_API_KEY"]
+    keywords: ["urlscan","security","web"]
+    inject:
+      - "header:API-Key: {secret}"
+
+  - id: new_relic
+    display_name: "New Relic NerdGraph"
+    category: cloud
+    kind: api_key
+    default_handle: new_relic_personal
+    docs_url: "https://docs.newrelic.com/docs/apis/nerdgraph/get-started/introduction-new-relic-nerdgraph/"
+    allowed_domains: ["api.newrelic.com"]
+    env_var_names: ["NEW_RELIC_API_KEY"]
+    keywords: ["new_relic","observability","graphql"]
+    inject:
+      - "header:API-Key: {secret}"
+    notes: "User API key for NerdGraph; EU accounts use the documented EU host. Not an ingest key."
+
+  - id: honeycomb
+    display_name: "Honeycomb"
+    category: cloud
+    kind: api_key
+    default_handle: honeycomb_personal
+    docs_url: "https://docs.honeycomb.io/api/"
+    allowed_domains: ["api.honeycomb.io"]
+    env_var_names: ["HONEYCOMB_API_KEY"]
+    keywords: ["honeycomb","observability","tracing"]
+    inject:
+      - "header:X-Honeycomb-Team: {secret}"
+    notes: "US API host; EU keys need the exact EU API host."
+
+  - id: axiom
+    display_name: "Axiom"
+    category: cloud
+    kind: api_key
+    default_handle: axiom_personal
+    docs_url: "https://axiom.co/docs/restapi/introduction"
+    allowed_domains: ["api.axiom.co"]
+    env_var_names: ["AXIOM_TOKEN"]
+    keywords: ["axiom","observability","logs"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: grafana_cloud
+    display_name: "Grafana Cloud API"
+    category: cloud
+    kind: api_key
+    default_handle: grafana_cloud_personal
+    docs_url: "https://grafana.com/docs/grafana-cloud/learn-and-build/developer-resources/api-reference/cloud-api/"
+    allowed_domains: ["grafana.com"]
+    env_var_names: ["GRAFANA_CLOUD_API_TOKEN"]
+    keywords: ["grafana_cloud","monitoring","cloud"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Cloud API access policy token only, not Grafana instance service account credentials."
+
+  - id: rollbar
+    display_name: "Rollbar"
+    category: cloud
+    kind: api_key
+    default_handle: rollbar_personal
+    docs_url: "https://docs.rollbar.com/reference"
+    allowed_domains: ["api.rollbar.com"]
+    env_var_names: ["ROLLBAR_ACCESS_TOKEN"]
+    keywords: ["rollbar","errors","monitoring"]
+    inject:
+      - "header:X-Rollbar-Access-Token: {secret}"
+
+  - id: pagerduty
+    display_name: "PagerDuty"
+    category: cloud
+    kind: api_key
+    default_handle: pagerduty_personal
+    docs_url: "https://developer.pagerduty.com/"
+    allowed_domains: ["api.pagerduty.com"]
+    env_var_names: ["PAGERDUTY_API_TOKEN"]
+    keywords: ["pagerduty","incidents","alerts"]
+    inject:
+      - "header:Authorization: Token token={secret}"
+
+  - id: statuspage
+    display_name: "Atlassian Statuspage"
+    category: cloud
+    kind: api_key
+    default_handle: statuspage_personal
+    docs_url: "https://developer.statuspage.io/"
+    allowed_domains: ["api.statuspage.io"]
+    env_var_names: ["STATUSPAGE_API_KEY"]
+    keywords: ["statuspage","uptime","status"]
+    inject:
+      - "header:Authorization: OAuth {secret}"
+
+  - id: checkly
+    display_name: "Checkly"
+    category: cloud
+    kind: api_key
+    default_handle: checkly_personal
+    docs_url: "https://www.checklyhq.com/docs/api/"
+    allowed_domains: ["api.checklyhq.com"]
+    env_var_names: ["CHECKLY_API_KEY"]
+    keywords: ["checkly","monitoring","testing"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+    notes: "Supply the non-secret x-checkly-account header separately."
+
+  - id: launchdarkly
+    display_name: "LaunchDarkly REST API"
+    category: cloud
+    kind: api_key
+    default_handle: launchdarkly_personal
+    docs_url: "https://launchdarkly.com/docs/api"
+    allowed_domains: ["app.launchdarkly.com"]
+    env_var_names: ["LAUNCHDARKLY_ACCESS_TOKEN"]
+    keywords: ["launchdarkly","feature","flags"]
+    inject:
+      - "header:Authorization: {secret}"
+
+  - id: plausible
+    display_name: "Plausible Analytics"
+    category: cloud
+    kind: api_key
+    default_handle: plausible_personal
+    docs_url: "https://plausible.io/docs/stats-api"
+    allowed_domains: ["plausible.io"]
+    env_var_names: ["PLAUSIBLE_API_KEY"]
+    keywords: ["plausible","analytics","stats"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+
+  - id: fathom
+    display_name: "Fathom Analytics"
+    category: cloud
+    kind: api_key
+    default_handle: fathom_personal
+    docs_url: "https://usefathom.com/api"
+    allowed_domains: ["api.usefathom.com"]
+    env_var_names: ["FATHOM_API_TOKEN"]
+    keywords: ["fathom","analytics","stats"]
+    inject:
+      - "header:Authorization: Bearer {secret}"
+

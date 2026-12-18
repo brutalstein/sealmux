@@ -439,6 +439,42 @@ const BUILTIN_PROVIDER_YAMLS: &[(&str, &str)] = &[
         "recipes/providers/extended-apis.yaml",
         include_str!("../../../recipes/providers/extended-apis.yaml"),
     ),
+    (
+        "recipes/providers/ai-apis.yaml",
+        include_str!("../../../recipes/providers/ai-apis.yaml"),
+    ),
+    (
+        "recipes/providers/cloud-apis.yaml",
+        include_str!("../../../recipes/providers/cloud-apis.yaml"),
+    ),
+    (
+        "recipes/providers/database-apis.yaml",
+        include_str!("../../../recipes/providers/database-apis.yaml"),
+    ),
+    (
+        "recipes/providers/search-data-apis.yaml",
+        include_str!("../../../recipes/providers/search-data-apis.yaml"),
+    ),
+    (
+        "recipes/providers/payment-apis.yaml",
+        include_str!("../../../recipes/providers/payment-apis.yaml"),
+    ),
+    (
+        "recipes/providers/productivity-apis.yaml",
+        include_str!("../../../recipes/providers/productivity-apis.yaml"),
+    ),
+    (
+        "recipes/providers/communication-apis.yaml",
+        include_str!("../../../recipes/providers/communication-apis.yaml"),
+    ),
+    (
+        "recipes/providers/security-observability-apis.yaml",
+        include_str!("../../../recipes/providers/security-observability-apis.yaml"),
+    ),
+    (
+        "recipes/providers/media-design-apis.yaml",
+        include_str!("../../../recipes/providers/media-design-apis.yaml"),
+    ),
 ];
 
 /// Merged registry of built-in and user-supplied provider definitions.
@@ -1385,6 +1421,186 @@ key_patterns:
             reg.infer_domains_for_env_key("CUSTOM_UNMAPPED_KEY")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn expanded_providers_are_registered_with_narrow_header_only_rules() {
+        let (reg, warnings) = ProviderRegistry::load_with_diagnostics(None);
+        assert!(
+            warnings.is_empty(),
+            "builtin provider warnings: {warnings:?}"
+        );
+        let expected = [
+            "cerebras",
+            "fireworks",
+            "deepinfra",
+            "sambanova",
+            "siliconflow",
+            "voyage",
+            "jina",
+            "assemblyai",
+            "deepgram",
+            "ai21",
+            "fal",
+            "runway",
+            "luma",
+            "stability",
+            "novita",
+            "hyperbolic",
+            "featherless",
+            "cartesia",
+            "gladia",
+            "revai",
+            "heygen",
+            "synthesia",
+            "hume",
+            "langsmith",
+            "llamacloud",
+            "digitalocean",
+            "hetzner",
+            "vultr",
+            "render",
+            "railway",
+            "linode",
+            "scaleway",
+            "fastly",
+            "bunny",
+            "koyeb",
+            "heroku",
+            "cloudsmith",
+            "civo",
+            "ngrok",
+            "terraform_cloud",
+            "pulumi",
+            "buildkite",
+            "circleci",
+            "sonarcloud",
+            "npm",
+            "neon",
+            "turso",
+            "qdrant",
+            "cockroach_cloud",
+            "convex",
+            "upstash_qstash",
+            "astra",
+            "elastic_cloud",
+            "aiven",
+            "baserow",
+            "firecrawl",
+            "apify",
+            "browserbase",
+            "serper",
+            "bright_data",
+            "parallel",
+            "linkup",
+            "youcom",
+            "coinmarketcap",
+            "coingecko",
+            "finnhub",
+            "newsapi",
+            "ipinfo",
+            "paddle",
+            "lemon_squeezy",
+            "polar",
+            "square",
+            "mollie",
+            "paystack",
+            "flutterwave",
+            "mercado_pago",
+            "wise",
+            "gocardless",
+            "clickup",
+            "asana",
+            "monday",
+            "todoist",
+            "box",
+            "calendly",
+            "miro",
+            "coda",
+            "typeform",
+            "surveymonkey",
+            "gitbook",
+            "intercom",
+            "attio",
+            "harvest",
+            "clockify",
+            "wrike",
+            "make",
+            "contentful",
+            "webflow",
+            "segment",
+            "x_api",
+            "brevo",
+            "postmark",
+            "mailerlite",
+            "kit",
+            "loops",
+            "customerio",
+            "telnyx",
+            "knock",
+            "courier",
+            "novu",
+            "snyk",
+            "virustotal",
+            "abuseipdb",
+            "hibp",
+            "greynoise",
+            "urlscan",
+            "new_relic",
+            "honeycomb",
+            "axiom",
+            "grafana_cloud",
+            "rollbar",
+            "pagerduty",
+            "statuspage",
+            "checkly",
+            "launchdarkly",
+            "plausible",
+            "fathom",
+            "unsplash",
+            "pexels",
+            "vimeo",
+            "shotstack",
+            "creatomate",
+            "bannerbear",
+            "cloudconvert",
+            "pdfco",
+            "removebg",
+        ];
+        assert!(reg.list().count() >= 188);
+        for id in expected {
+            let spec = reg
+                .get(id)
+                .unwrap_or_else(|| panic!("missing provider {id}"));
+            assert!(!spec.allowed_domains.is_empty(), "{id}: missing domains");
+            assert!(!spec.env_var_names.is_empty(), "{id}: missing env names");
+            for host in &spec.allowed_domains {
+                assert!(!host.contains('*'), "{id}: wildcard domain");
+                crate::domain::validate_domain_pattern(host).expect("valid hostname");
+            }
+            let rules = spec.parsed_inject_rules();
+            assert_eq!(rules.len(), 1, "{id}: expected one header rule");
+            match &rules[0] {
+                InjectRule::Header {
+                    name,
+                    value_template,
+                } => {
+                    assert!(!name.is_empty(), "{id}: missing header name");
+                    assert!(value_template.contains("{secret}"), "{id}: missing placeholder");
+                }
+                _ => panic!("{id}: unexpected non-header injection"),
+            }
+            if let Some(verify) = &spec.verify {
+                assert_eq!(verify.method, "GET", "{id}: verification must be read-only");
+                let url = url::Url::parse(&verify.url).expect("valid verify URL");
+                assert_eq!(url.scheme(), "https");
+                assert!(
+                    spec.allowed_domains
+                        .iter()
+                        .any(|host| Some(host.as_str()) == url.host_str())
+                );
+            }
+        }
     }
 
     #[test]
