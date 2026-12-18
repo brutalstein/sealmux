@@ -110,6 +110,25 @@ fn shape_body(body: String, pointer: Option<&str>, max_bytes: usize) -> Value {
     out
 }
 
+/// Bound a browser result for the model. A screenshot comes back separately, to be sent as an
+/// image: base64 inside JSON would reach the model as several hundred thousand text tokens.
+fn shape_browser_outcome(mut outcome: Value) -> (Value, Option<String>) {
+    let output = &mut outcome["output"];
+    if let Some(Value::String(png)) = output.get_mut("png_base64").map(Value::take) {
+        *output = json!({ "screenshot": "attached image" });
+        return (outcome, Some(png));
+    }
+    let text = output
+        .get("text")
+        .and_then(Value::as_str)
+        .map_or_else(|| output.to_string(), str::to_string);
+    if text.len() > DEFAULT_MODEL_BODY_BYTES {
+        *output = shape_body(text, None, DEFAULT_MODEL_BODY_BYTES);
+        output["hint"] = json!("Pass a narrower selector to read the rest.");
+    }
+    (outcome, None)
+}
+
 fn provider_index_row(p: &sealmux_policy::ProviderSpec) -> Value {
     json!({
         "id": p.id,
@@ -1479,7 +1498,13 @@ impl SealMuxMcpServer {
             .await
         {
             Ok(outcome) => {
-                Ok(self.scrubbed_json_result(serde_json::to_value(outcome).unwrap_or_default()))
+                let (shaped, screenshot) =
+                    shape_browser_outcome(serde_json::to_value(outcome).unwrap_or_default());
+                let mut result = self.scrubbed_json_result(shaped);
+                if let Some(png) = screenshot {
+                    result.content.push(ContentBlock::image(png, "image/png"));
+                }
+                Ok(result)
             }
             Err(e) => Ok(self.scrubbed_tool_error_text(&e.to_string())),
         }
@@ -2475,5 +2500,24 @@ mod tests {
         let dump = serde_json::to_string(&result).unwrap();
         assert!(!dump.contains("90817263540918"), "{dump}");
         assert!(dump.contains("SEALMUX_REDACTED:pin"));
+    }
+
+    #[test]
+    fn browser_results_never_flood_the_model() {
+        let png = "A".repeat(2_000_000);
+        let (shaped, image) =
+            shape_browser_outcome(json!({ "output": { "png_base64": png }, "status": 200 }));
+        assert_eq!(image.map(|i| i.len()), Some(2_000_000));
+        assert!(shaped.to_string().len() < 200);
+        assert_eq!(shaped["status"], 200);
+
+        let (shaped, image) =
+            shape_browser_outcome(json!({ "output": { "text": "x".repeat(100_000) } }));
+        assert!(image.is_none());
+        assert_eq!(shaped["output"]["body_truncated"], true);
+        assert!(shaped.to_string().len() < DEFAULT_MODEL_BODY_BYTES + 512);
+
+        let small = json!({ "output": { "clicked": true } });
+        assert_eq!(shape_browser_outcome(small.clone()).0, small);
     }
 }

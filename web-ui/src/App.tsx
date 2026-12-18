@@ -133,10 +133,17 @@ export function App({ client: injectedClient, initialTab = "dashboard" }: AppPro
     }
     setStatusLoading(true);
     void refreshStatus();
-    const timer = window.setInterval(() => {
-      void refreshStatus();
-    }, STATUS_POLL_MS);
-    return () => window.clearInterval(timer);
+    const pollIfVisible = () => {
+      if (!document.hidden) {
+        void refreshStatus();
+      }
+    };
+    const timer = window.setInterval(pollIfVisible, STATUS_POLL_MS);
+    document.addEventListener("visibilitychange", pollIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", pollIfVisible);
+    };
   }, [authState, refreshStatus]);
 
   const handleRetrySessionCheck = async () => {
