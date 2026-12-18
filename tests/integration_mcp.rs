@@ -958,3 +958,115 @@ async fn mcp_ai_mastery_tools_prompts_resources_and_scope_denial() -> anyhow::Re
     http_srv.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn mcp_tools_stay_within_the_model_token_budget_and_never_return_raw_secrets()
+-> anyhow::Result<()> {
+    const PIN: &str = "90817263540918";
+    let big_body = json!({
+        "items": (0..5000).map(|i| json!({ "id": i, "name": "çok" })).collect::<Vec<_>>(),
+    })
+    .to_string();
+    let upstream_body = big_body.clone();
+    let upstream = MockTlsServer::spawn(move |_req| {
+        let body = upstream_body.clone();
+        async move {
+            http::Response::builder()
+                .header("content-type", "application/json")
+                .header("set-cookie", "sid=session-cookie-value")
+                .header("strict-transport-security", "max-age=1")
+                .header("x-ratelimit-remaining", "41")
+                .body(bytes::Bytes::from(body))
+                .unwrap()
+        }
+    })
+    .await?;
+    let (_tmp, ctx, vault, token) = setup_test_ctx(vec![upstream.cert_der.to_vec()])?;
+    let agent_rec = vault
+        .find_agent_token_by_hash(&sealmux_core::crypto::sha256_hex(token.as_bytes()))?
+        .expect("token persisted");
+    let agent = sealmux_policy::AuthenticatedAgent { record: agent_rec };
+    vault.upsert_credential(NewCredential {
+        handle: "numeric_pin".to_string(),
+        payload: CredentialPayload::ApiKey {
+            value: PIN.to_string(),
+            header_template: None,
+        },
+        allowed_domains: vec!["127.0.0.1".to_string()],
+        injection_policy: InjectionPolicy::default(),
+        tags: vec![PIN.to_string()],
+        provider_id: None,
+        account_label: None,
+    })?;
+
+    let (client_stream, server_stream) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(serve_mcp_io(ctx, agent, server_stream));
+    let client = rmcp::serve_client((), client_stream).await?;
+    let call = async |tool: &'static str, args: Value| {
+        client
+            .call_tool(
+                CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await
+    };
+    let size = |v: &Value| v.to_string().len();
+
+    // Fixed cost of having SealMux connected, and the two formerly unbounded listings.
+    let tools = serde_json::to_value(client.list_all_tools().await?)?;
+    assert!(
+        size(&tools) < 20_000,
+        "tools/list is {} bytes",
+        size(&tools)
+    );
+    let all = call_result_json(&call("smx_list_providers", json!({})).await?)?;
+    assert!(
+        size(&all) < 24_000,
+        "provider index is {} bytes",
+        size(&all)
+    );
+    let commands = call_result_json(&call("smx_get_command_reference", json!({})).await?)?;
+    assert!(
+        size(&commands) < 8_000,
+        "command index is {} bytes",
+        size(&commands)
+    );
+
+    let found = call_result_json(&call("smx_list_providers", json!({ "query": "stripe" })).await?)?;
+    assert_eq!(found["providers"][0]["id"], "stripe");
+    assert_eq!(
+        found["providers"][0]["allowed_domains"][0],
+        "api.stripe.com"
+    );
+
+    // Large bodies are cut on a character boundary and say so; headers are trimmed.
+    let url = format!("https://{}/items", upstream.addr);
+    let cut = call_result_json(
+        &call(
+            "smx_http_request",
+            json!({ "method": "GET", "url": url, "max_body_bytes": 1000 }),
+        )
+        .await?,
+    )?;
+    assert_eq!(cut["body_truncated"], true);
+    assert_eq!(cut["body_total_bytes"], big_body.len());
+    assert!(big_body.starts_with(cut["body"].as_str().unwrap()));
+    assert!(cut["body"].as_str().unwrap().len() <= 1000);
+    assert_eq!(cut["headers"]["x-ratelimit-remaining"], "41");
+    assert!(cut["headers"].get("strict-transport-security").is_none());
+    assert!(!cut.to_string().contains("session-cookie-value"));
+
+    let picked = call_result_json(
+        &call(
+            "smx_http_request",
+            json!({ "method": "GET", "url": url, "json_pointer": "/items/4999/id" }),
+        )
+        .await?,
+    )?;
+    assert_eq!(picked["body"], "4999");
+    assert_eq!(picked["json_pointer_matched"], true);
+    assert!(picked.get("body_truncated").is_none());
+
+    let handles = call("smx_list_handles", json!({})).await?;
+    assert!(!serde_json::to_string(&handles)?.contains(PIN));
+    Ok(())
+}
