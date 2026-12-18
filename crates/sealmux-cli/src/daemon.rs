@@ -911,10 +911,10 @@ async fn api_create_credential(
     let payload = CredentialPayload::from_kind_and_json(req.kind, req.secret)
         .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", e.to_string()))?;
 
-    let allowed_headers = req.provider_id.as_deref().and_then(|id| {
+    let spec = req.provider_id.as_deref().and_then(|id| {
         crate::wizard::load_provider_registry(&state.vault_dir)
             .get(id)
-            .and_then(sealmux_policy::ProviderSpec::enrollment_headers)
+            .cloned()
     });
     let meta = state
         .mcp
@@ -928,8 +928,13 @@ async fn api_create_credential(
                 header_template: None,
                 approval_tier: req.approval_tier,
                 allow_body_injection: req.allow_body_injection,
-                allowed_query_params: Vec::new(),
-                allowed_headers,
+                allowed_query_params: spec
+                    .as_ref()
+                    .map(sealmux_policy::ProviderSpec::enrollment_query_params)
+                    .unwrap_or_default(),
+                allowed_headers: spec
+                    .as_ref()
+                    .and_then(sealmux_policy::ProviderSpec::enrollment_headers),
             },
             tags: req.tags,
             provider_id: req.provider_id,
@@ -1305,6 +1310,10 @@ async fn api_approve_request(
                 allowed_headers: reg
                     .get(&pending.provider)
                     .and_then(sealmux_policy::ProviderSpec::enrollment_headers),
+                allowed_query_params: reg
+                    .get(&pending.provider)
+                    .map(sealmux_policy::ProviderSpec::enrollment_query_params)
+                    .unwrap_or_default(),
                 ..Default::default()
             },
             tags: vec![format!("agent_request:{}", pending.agent_name)],

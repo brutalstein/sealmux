@@ -297,6 +297,11 @@ async fn run_explicit_add(
                 .as_deref()
                 .and_then(|id| registry.get(id))
                 .and_then(ProviderSpec::enrollment_headers),
+            allowed_query_params: detected_provider
+                .as_deref()
+                .and_then(|id| registry.get(id))
+                .map(ProviderSpec::enrollment_query_params)
+                .unwrap_or_default(),
             ..Default::default()
         },
         tags: args.tags.clone(),
@@ -714,6 +719,10 @@ pub async fn run_add_wizard_with_io(
                 allowed_headers: chosen_provider
                     .as_ref()
                     .and_then(ProviderSpec::enrollment_headers),
+                allowed_query_params: chosen_provider
+                    .as_ref()
+                    .map(ProviderSpec::enrollment_query_params)
+                    .unwrap_or_default(),
                 ..Default::default()
             },
             tags: args.tags.clone(),

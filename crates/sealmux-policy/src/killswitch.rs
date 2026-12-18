@@ -74,8 +74,9 @@ impl KillSwitch {
 
     /// Disengage the emergency kill-switch and persist + audit the event.
     pub fn resume(&self, vault: &dyn VaultRepository, actor: &str) -> Result<()> {
-        self.active.store(false, Ordering::SeqCst);
+        // Persist first: if the write fails, traffic stays blocked.
         vault.set_kill_switch(false)?;
+        self.active.store(false, Ordering::SeqCst);
         vault.append_audit(NewAuditEvent {
             agent_name: actor.to_string(),
             action: "kill_switch".to_string(),

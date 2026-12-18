@@ -157,6 +157,15 @@ pub fn host_matches_pattern(normalized_host: &str, raw_pattern: &str) -> bool {
     }
 }
 
+/// Loopback hosts pass the SSRF guard only in local test policies, where plain `http` is fine.
+fn is_local_test_host(normalized_host: &str) -> bool {
+    normalized_host == "localhost"
+        || normalized_host.ends_with(".localhost")
+        || normalized_host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 /// Check SSRF rules on a normalized host. Returns `Some(reason)` when blocked.
 pub fn ssrf_block_reason(
     normalized_host: &str,
@@ -476,6 +485,13 @@ impl DomainPolicy {
             });
         }
 
+        if parsed.scheme() == "http" && !is_local_test_host(&normalized_host) {
+            return Err(PolicyError::DomainDenied {
+                handle: handle.to_string(),
+                reason: "credentials are only sent over https".to_string(),
+            });
+        }
+
         if allowed_domains.is_empty()
             || !allowed_domains
                 .iter()
@@ -594,6 +610,28 @@ mod tests {
                 &policy,
             );
             assert!(res.is_err(), "expected SSRF guard to block {target}");
+        }
+    }
+
+    #[test]
+    fn credentials_are_never_sent_over_cleartext_http() {
+        let domains = vec!["api.openai.com".to_string()];
+        for policy in [
+            DomainPolicy::strict(),
+            DomainPolicy::with_loopback_for_tests(true),
+        ] {
+            let eval = |url: &str| {
+                policy.evaluate_url(
+                    "openai_prod",
+                    url,
+                    "GET",
+                    &domains,
+                    &InjectionPolicy::default(),
+                )
+            };
+            assert!(eval("https://api.openai.com/v1/models").is_ok());
+            let err = eval("http://api.openai.com/v1/models").unwrap_err();
+            assert!(err.to_string().contains("only sent over https"), "{err}");
         }
     }
 

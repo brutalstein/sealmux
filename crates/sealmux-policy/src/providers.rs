@@ -456,6 +456,18 @@ impl ProviderSpec {
         )
     }
 
+    /// Query parameters to pin on a newly enrolled credential. Request-time checks only know the
+    /// built-in registry, so a user recipe's query rule must travel with the credential.
+    pub fn enrollment_query_params(&self) -> Vec<String> {
+        self.parsed_inject_rules()
+            .into_iter()
+            .filter_map(|rule| match rule {
+                InjectRule::Query { param, .. } => Some(param),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Parse `inject:` rules into strongly-typed `InjectRule` values.
     /// If `inject` is empty, defaults to `Authorization: Bearer {secret}`.
     /// `support: unsupported` recipes never yield rules (fail closed).
@@ -523,6 +535,13 @@ struct CompiledPattern {
 struct CompiledProvider {
     spec: ProviderSpec,
     patterns: Vec<CompiledPattern>,
+}
+
+impl CompiledProvider {
+    fn new(spec: ProviderSpec, warnings: &mut Vec<ProviderLoadWarning>) -> Self {
+        let patterns = compile_patterns(&spec, warnings);
+        Self { spec, patterns }
+    }
 }
 
 /// Non-fatal diagnostic emitted when loading user YAML files in `~/.sealmux/providers/`.
@@ -594,15 +613,24 @@ impl ProviderRegistry {
 
     /// Load built-in providers merged with optional user YAML files, returning non-fatal
     /// warnings with file path and line numbers for invalid user files or regexes.
+    ///
+    /// The compiled built-ins are reused, so a call costs only the user files.
     pub fn load_with_diagnostics(user_dir: Option<&Path>) -> (Self, Vec<ProviderLoadWarning>) {
-        let mut specs_by_id: BTreeMap<String, ProviderSpec> = BTreeMap::new();
-        let mut ordered_ids: Vec<String> = Vec::new();
+        match user_dir {
+            Some(dir) => Self::builtin().with_user_recipes(dir),
+            None => Self::compile_builtin(),
+        }
+    }
+
+    fn compile_builtin() -> (Self, Vec<ProviderLoadWarning>) {
+        let mut providers: Vec<CompiledProvider> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         let mut warnings = Vec::new();
 
         for (virtual_path, content) in BUILTIN_PROVIDER_YAMLS {
             let path = Path::new(virtual_path);
             for spec in parse_recipe_file(path, content, &mut warnings) {
-                if specs_by_id.contains_key(&spec.id) {
+                if seen.contains(&spec.id) {
                     warnings.push(ProviderLoadWarning {
                         file: path.to_path_buf(),
                         line: None,
@@ -611,81 +639,87 @@ impl ProviderRegistry {
                     continue;
                 }
                 if accept_spec(path, &spec, RecipeOrigin::Builtin, &mut warnings) {
-                    ordered_ids.push(spec.id.clone());
-                    specs_by_id.insert(spec.id.clone(), spec);
+                    seen.insert(spec.id.clone());
+                    providers.push(CompiledProvider::new(spec, &mut warnings));
                 }
             }
         }
-        let builtin_ids: HashSet<String> = specs_by_id.keys().cloned().collect();
+        (Self::from_compiled(providers, &mut warnings), warnings)
+    }
 
-        if let Some(dir) = user_dir
-            && dir.is_dir()
-            && let Ok(entries) = std::fs::read_dir(dir)
-        {
-            let mut yaml_paths: Vec<PathBuf> = entries
-                .filter_map(|e| e.ok().map(|entry| entry.path()))
-                .filter(|path| {
-                    path.is_file()
-                        && matches!(
-                            path.extension().and_then(|s| s.to_str()),
-                            Some("yaml") | Some("yml")
-                        )
-                })
-                .collect();
-            yaml_paths.sort();
+    fn with_user_recipes(&self, dir: &Path) -> (Self, Vec<ProviderLoadWarning>) {
+        let mut warnings = Vec::new();
+        let mut yaml_paths: Vec<PathBuf> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.is_file()
+                    && matches!(
+                        path.extension().and_then(|s| s.to_str()),
+                        Some("yaml") | Some("yml")
+                    )
+            })
+            .collect();
+        yaml_paths.sort();
 
-            let mut user_ids: HashSet<String> = HashSet::new();
-            for path in yaml_paths {
-                let mut content = String::new();
-                if let Err(err) = std::fs::File::open(&path).and_then(|file| {
-                    file.take(MAX_RECIPE_FILE_BYTES as u64 + 1)
-                        .read_to_string(&mut content)
-                }) {
+        let mut providers = self.providers.clone();
+        let mut user_ids: HashSet<String> = HashSet::new();
+        for path in yaml_paths {
+            let mut content = String::new();
+            if let Err(err) = std::fs::File::open(&path).and_then(|file| {
+                file.take(MAX_RECIPE_FILE_BYTES as u64 + 1)
+                    .read_to_string(&mut content)
+            }) {
+                warnings.push(ProviderLoadWarning {
+                    file: path,
+                    line: None,
+                    message: format!("failed to read provider YAML: {err}"),
+                });
+                continue;
+            }
+            for spec in parse_recipe_file(&path, &content, &mut warnings) {
+                if !user_ids.insert(spec.id.clone()) {
                     warnings.push(ProviderLoadWarning {
-                        file: path,
+                        file: path.clone(),
                         line: None,
-                        message: format!("failed to read provider YAML: {err}"),
+                        message: format!(
+                            "provider `{}` is defined more than once in user recipes; keeping the first",
+                            spec.id
+                        ),
                     });
                     continue;
                 }
-                for spec in parse_recipe_file(&path, &content, &mut warnings) {
-                    if !user_ids.insert(spec.id.clone()) {
-                        warnings.push(ProviderLoadWarning {
-                            file: path.clone(),
-                            line: None,
-                            message: format!(
-                                "provider `{}` is defined more than once in user recipes; keeping the first",
-                                spec.id
-                            ),
-                        });
-                        continue;
-                    }
-                    let replaces_builtin = builtin_ids.contains(&spec.id);
-                    if replaces_builtin && !spec.override_builtin {
-                        warnings.push(ProviderLoadWarning {
-                            file: path.clone(),
-                            line: None,
-                            message: format!(
-                                "provider `{}` is built in; set `override_builtin: true` to replace it (user recipe ignored)",
-                                spec.id
-                            ),
-                        });
-                        continue;
-                    }
-                    if !accept_spec(&path, &spec, RecipeOrigin::User, &mut warnings) {
-                        continue;
-                    }
-                    if !replaces_builtin {
-                        ordered_ids.push(spec.id.clone());
-                    }
-                    specs_by_id.insert(spec.id.clone(), spec);
+                let replaces = self.providers.iter().position(|p| p.spec.id == spec.id);
+                if replaces.is_some() && !spec.override_builtin {
+                    warnings.push(ProviderLoadWarning {
+                        file: path.clone(),
+                        line: None,
+                        message: format!(
+                            "provider `{}` is built in; set `override_builtin: true` to replace it (user recipe ignored)",
+                            spec.id
+                        ),
+                    });
+                    continue;
+                }
+                if !accept_spec(&path, &spec, RecipeOrigin::User, &mut warnings) {
+                    continue;
+                }
+                let compiled = CompiledProvider::new(spec, &mut warnings);
+                match replaces {
+                    Some(idx) => providers[idx] = compiled,
+                    None => providers.push(compiled),
                 }
             }
         }
+        (Self::from_compiled(providers, &mut warnings), warnings)
+    }
 
-        for issue in
-            validate_registry_collisions(ordered_ids.iter().filter_map(|id| specs_by_id.get(id)))
-        {
+    fn from_compiled(
+        providers: Vec<CompiledProvider>,
+        warnings: &mut Vec<ProviderLoadWarning>,
+    ) -> Self {
+        for issue in validate_registry_collisions(providers.iter().map(|p| &p.spec)) {
             warnings.push(ProviderLoadWarning {
                 file: PathBuf::from(format!("provider:{}", issue.provider)),
                 line: None,
@@ -693,16 +727,9 @@ impl ProviderRegistry {
             });
         }
 
-        let mut providers = Vec::with_capacity(ordered_ids.len());
         let mut index_by_id = BTreeMap::new();
         let mut index_by_name = BTreeMap::new();
-
-        for id in ordered_ids {
-            let Some(spec) = specs_by_id.remove(&id) else {
-                continue;
-            };
-            let patterns = compile_patterns(&spec, &mut warnings);
-            let idx = providers.len();
+        for (idx, CompiledProvider { spec, .. }) in providers.iter().enumerate() {
             index_by_id.insert(spec.id.to_ascii_lowercase(), idx);
             for name in [&spec.id, &spec.display_name]
                 .into_iter()
@@ -713,17 +740,12 @@ impl ProviderRegistry {
                     index_by_name.entry(key).or_insert(idx);
                 }
             }
-            providers.push(CompiledProvider { spec, patterns });
         }
-
-        (
-            Self {
-                providers,
-                index_by_id,
-                index_by_name,
-            },
-            warnings,
-        )
+        Self {
+            providers,
+            index_by_id,
+            index_by_name,
+        }
     }
 
     /// Iterate over all loaded providers in deterministic registry order.
@@ -1060,6 +1082,7 @@ pub fn propose_handle(base: &str, existing_handles: &[&str]) -> String {
     }
     if sanitized.len() > 56 {
         sanitized.truncate(56);
+        sanitized.truncate(sanitized.trim_end_matches('_').len());
     }
 
     let existing: HashSet<String> = existing_handles

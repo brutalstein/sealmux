@@ -2725,6 +2725,10 @@ fn cmd_approve(
             allowed_headers: reg
                 .get(&pending.provider)
                 .and_then(sealmux_policy::ProviderSpec::enrollment_headers),
+            allowed_query_params: reg
+                .get(&pending.provider)
+                .map(sealmux_policy::ProviderSpec::enrollment_query_params)
+                .unwrap_or_default(),
             ..Default::default()
         },
         tags: vec![format!("agent_request:{}", pending.agent_name)],
