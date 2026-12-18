@@ -370,7 +370,11 @@ impl CredentialPayload {
         };
 
         match self {
-            Self::ApiKey { value, .. } => push_if_sensitive(value),
+            Self::ApiKey { value, .. } => {
+                push_if_sensitive(value);
+                // Key-as-Basic-username providers send `base64(key ":")` on the wire.
+                push_if_sensitive(&http_basic_value(value, ""));
+            }
             Self::Oauth2 {
                 client_secret,
                 access_token,
@@ -400,8 +404,15 @@ impl CredentialPayload {
                     push_if_sensitive(t);
                 }
             }
-            Self::LoginPassword { password, totp, .. } => {
+            Self::LoginPassword {
+                username,
+                password,
+                totp,
+                ..
+            } => {
                 push_if_sensitive(password);
+                // The derived HTTP Basic value is sent on the wire, so DLP must know it too.
+                push_if_sensitive(&http_basic_value(username, password));
                 if let Some(t) = totp {
                     push_if_sensitive(t);
                 }
@@ -416,12 +427,17 @@ impl CredentialPayload {
         out
     }
 
-    /// Resolve a placeholder field selector (e.g., `None`, `"api_key"`, `"bearer"`, `"password"`, `"access_token"`, or KV key).
+    /// Resolve a placeholder field selector (e.g., `None`, `"api_key"`, `"bearer"`, `"password"`,
+    /// `"basic"` (HTTP Basic `base64(username:password)`), `"basic_user"` (API key as Basic
+    /// username with empty password), `"access_token"`, or KV key).
     pub fn resolve_field(&self, selector: Option<&str>) -> Option<SecretString> {
         let sel = selector.map(|s| s.trim()).filter(|s| !s.is_empty());
         match (self, sel) {
             (Self::ApiKey { value, .. }, None | Some("value" | "api_key" | "token")) => {
                 Some(SecretString::from(value.as_str()))
+            }
+            (Self::ApiKey { value, .. }, Some("basic_user")) => {
+                Some(SecretString::from(http_basic_value(value, "")))
             }
             (Self::ApiKey { value, .. }, Some("bearer")) => {
                 Some(SecretString::from(format!("Bearer {value}")))
@@ -445,6 +461,12 @@ impl CredentialPayload {
             (Self::LoginPassword { password, .. }, None | Some("password" | "value")) => {
                 Some(SecretString::from(password.as_str()))
             }
+            (
+                Self::LoginPassword {
+                    username, password, ..
+                },
+                Some("basic"),
+            ) => Some(SecretString::from(http_basic_value(username, password))),
             (Self::LoginPassword { username, .. }, Some("username")) => {
                 Some(SecretString::from(username.as_str()))
             }
@@ -484,6 +506,12 @@ impl CredentialPayload {
             _ => None,
         }
     }
+}
+
+/// RFC 7617 HTTP Basic credential value: `base64(username ":" password)` (no `Basic ` prefix).
+pub fn http_basic_value(username: &str, password: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
 }
 
 /// Non-secret metadata record for a stored credential.
@@ -900,4 +928,44 @@ pub fn now_rfc3339() -> String {
     time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basic_selectors_encode_rfc7617_and_are_covered_by_dlp() {
+        let login = CredentialPayload::LoginPassword {
+            username: "api".to_string(),
+            password: "key-0123456789abcdef".to_string(),
+            totp: None,
+            login_url: None,
+        };
+        let basic = login.resolve_field(Some("basic")).expect("basic selector");
+        assert_eq!(basic.expose_secret(), "YXBpOmtleS0wMTIzNDU2Nzg5YWJjZGVm");
+        let dlp: Vec<String> = login
+            .extract_dlp_secrets()
+            .iter()
+            .map(|s| s.expose_secret().to_string())
+            .collect();
+        assert!(dlp.contains(&"YXBpOmtleS0wMTIzNDU2Nzg5YWJjZGVm".to_string()));
+
+        let key = CredentialPayload::ApiKey {
+            value: "sk_test_abcdef123456".to_string(),
+            header_template: None,
+        };
+        let user = key.resolve_field(Some("basic_user")).expect("basic_user");
+        assert_eq!(
+            user.expose_secret(),
+            http_basic_value("sk_test_abcdef123456", "")
+        );
+        assert!(
+            key.extract_dlp_secrets()
+                .iter()
+                .any(|s| s.expose_secret() == user.expose_secret())
+        );
+        // `basic` is not a valid selector for an API key: never guess a username.
+        assert!(key.resolve_field(Some("basic")).is_none());
+    }
 }
