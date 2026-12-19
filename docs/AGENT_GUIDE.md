@@ -23,3 +23,18 @@ SealMux guarantees **zero plaintext secret exposure**: you will never see, recei
    - Pass `{{smx:<handle>}}` in provider-declared HTTP headers via `smx_http_request` (or use `smx_oauth_request`, `smx_mail_*`, `smx_browser_action`).
    - Responses are cut at 32 KiB by default (`body_truncated: true`). Prefer pagination, field filters or `json_pointer` (for example `/data/0/id`) over raising `max_body_bytes`.
    - Placeholders default to HTTP headers. URL path substitution is blocked. Request bodies require explicit credential-level opt-in.
+
+5. **Work on a server (`ssh_server` handles):**
+   - `smx_ssh_exec` runs one shell command and returns `exit_code`, `stdout`, `stderr`, `truncated` and `timed_out`. It runs as root when the entry allows `sudo`; pass `as_root: false` to stay the login user. Every call is a new session, so `cd` and variables do not carry over.
+   - Read a file with `cat /path`. Write one with `cat > /path` and `stdin`. Each output stream is cut at 32 KiB, so use `tail`, `grep` or `sed -n`.
+   - The default timeout is 60 seconds, the maximum 600. Start longer work with `nohup ... &` or `systemd-run` and check on it later. After `timed_out: true` the command may still be running.
+   - Never put a secret in `command` or `stdin`. Map a variable to a placeholder: `"secret_env": {"PGPASSWORD": "{{smx:my_db.password}}"}`. The user must have allowed that entry on that server.
+   - You can damage the server. Look before you delete, and ask the user before an action that cannot be undone.
+
+6. **Use personal records (`kv_bundle` handles):**
+   - `smx_list_handles` shows the field names, never the values. Use a value as `{{smx:<handle>.<field>}}`.
+   - A record works nowhere until the user allows it. Call `smx_request_access` with the hosts in `domains` or the server handles in `servers`, then poll `smx_request_status`.
+   - Nothing stored yet? Call `smx_request_credential` with provider `record` (or `ssh` for a server). Never ask for personal data in chat.
+   - Fields named `field_1`, `field_2` had labels that SealMux does not know. Ask the user what they are for, not what they contain.
+
+7. **Keep the vault tidy:** entries tagged `auto_named` got their name from SealMux. Rename and describe them once with `smx_organize`. Every agent sees names and descriptions, so never put personal data in them.

@@ -20,6 +20,10 @@ pub enum LifecycleError {
     #[error("mail error: {0}")]
     Mail(String),
 
+    /// SSH connection, login or command failure.
+    #[error("ssh error: {0}")]
+    Ssh(String),
+
     /// RFC 6238 TOTP parsing or generation failure.
     #[error("totp error: {0}")]
     Totp(String),

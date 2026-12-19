@@ -13,8 +13,8 @@ use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
 use sealmux_core::{
-    CredentialPayload, InjectionPolicy, MasterKey, NewCredential, SessionRecord, SessionStatus,
-    VaultRepository, now_rfc3339,
+    AUTO_NAME_TAG, CredentialPayload, InjectionPolicy, MasterKey, NewCredential, SessionRecord,
+    SessionStatus, SudoMode, VaultRepository, now_rfc3339,
 };
 use sealmux_lifecycle::{
     BrowserSidecarCoordinator, MailEngine, MockMailBackend, OAuthRecipeRegistry, OAuthRefresher,
@@ -216,7 +216,7 @@ async fn mcp_stdio_transport_enforces_pure_jsonrpc_and_zero_exposure() -> anyhow
 
     let tools = client.list_all_tools().await?;
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-    assert_eq!(names.len(), 19);
+    assert_eq!(names.len(), 22);
     for expected in [
         "smx_list_handles",
         "smx_list_providers",
@@ -237,6 +237,9 @@ async fn mcp_stdio_transport_enforces_pure_jsonrpc_and_zero_exposure() -> anyhow
         "smx_mail_extract_otp",
         "smx_browser_action",
         "smx_session_health",
+        "smx_ssh_exec",
+        "smx_organize",
+        "smx_request_access",
     ] {
         assert!(names.contains(&expected), "missing tool {expected}");
     }
@@ -380,7 +383,7 @@ async fn mcp_streamable_http_injects_secrets_and_scrubs_responses() -> anyhow::R
     let client = rmcp::serve_client((), transport).await?;
 
     let tools = client.list_all_tools().await?;
-    assert_eq!(tools.len(), 19);
+    assert_eq!(tools.len(), 22);
 
     // 1. smx_http_request: injects API key and scrubs response echo.
     let http_args = json!({
@@ -1106,5 +1109,202 @@ async fn refused_http_request_is_read_before_the_answer() -> anyhow::Result<()> 
         );
     }
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn agents_name_and_request_records_without_seeing_them() -> anyhow::Result<()> {
+    const ADDRESS: &str = "Example Street 12 Flat 3";
+    const HOST: &str = "198.51.100.77";
+    let (_tmp, ctx, vault, _) = setup_test_ctx(vec![])?;
+    let store = |handle: &str, tags: &[&str], label: Option<&str>, payload| {
+        vault.upsert_credential(NewCredential {
+            handle: handle.to_string(),
+            allowed_domains: vec![],
+            injection_policy: InjectionPolicy::default(),
+            tags: tags.iter().map(|t| (*t).to_string()).collect(),
+            provider_id: None,
+            account_label: label.map(str::to_string),
+            payload,
+        })
+    };
+    let record = || CredentialPayload::KvBundle {
+        fields: [("address".to_string(), ADDRESS.to_string())].into(),
+    };
+    store("record", &[AUTO_NAME_TAG], None, record())?;
+    store("owner_named", &[], None, record())?;
+    store("private_diary", &[AUTO_NAME_TAG], None, record())?;
+    store(
+        "work_key",
+        &[],
+        Some("owner@example.com"),
+        CredentialPayload::ApiKey {
+            value: "work-key-value-123".to_string(),
+            header_template: None,
+        },
+    )?;
+    store(
+        "box",
+        &[],
+        None,
+        CredentialPayload::SshServer {
+            host: HOST.to_string(),
+            port: 22,
+            username: "ubuntu".to_string(),
+            private_key: None,
+            passphrase: None,
+            password: Some("box-password-123".to_string()),
+            sudo: SudoMode::Passwordless,
+            sudo_password: None,
+            host_key: None,
+        },
+    )?;
+
+    // This agent may use everything here except `private_diary`.
+    let minted = issue_and_store_agent_token(
+        ctx.vault.as_ref(),
+        "scoped-agent",
+        ["record", "home", "owner_named", "work_key", "box"]
+            .map(str::to_string)
+            .to_vec(),
+        vec!["*".to_string()],
+        200,
+    )?;
+    let record = vault
+        .find_agent_token_by_hash(&sealmux_core::crypto::sha256_hex(
+            minted.token.expose_secret().as_bytes(),
+        ))?
+        .expect("token persisted");
+    let agent = sealmux_policy::AuthenticatedAgent { record };
+    let (client_stream, server_stream) = tokio::io::duplex(64 * 1024);
+    let server_ctx = Arc::clone(&ctx);
+    tokio::spawn(async move { serve_mcp_io(server_ctx, agent, server_stream).await });
+    let client = rmcp::serve_client((), client_stream).await?;
+    let call = |tool: &'static str, args: Value| {
+        let client = &client;
+        async move {
+            let args = args.as_object().expect("object").clone();
+            client
+                .call_tool(CallToolRequestParams::new(tool).with_arguments(args))
+                .await
+        }
+    };
+
+    let list = call("smx_list_handles", json!({})).await?;
+    let text = serde_json::to_string(&list)?;
+    for hidden in [
+        ADDRESS,
+        HOST,
+        "owner@example.com",
+        "private_diary",
+        "ubuntu",
+    ] {
+        assert!(!text.contains(hidden), "list shows {hidden}");
+    }
+    let list = call_result_json(&list)?;
+    let handles = list["handles"].as_array().expect("handles");
+    let of = |name: &str| {
+        handles
+            .iter()
+            .find(|h| h["handle"] == name)
+            .expect("handle")
+    };
+    assert_eq!(of("record")["fields"], json!(["address"]));
+    assert_eq!(of("box")["kind"], "ssh_server");
+
+    // Naming: only automatic names, never a taken one, never outside the token's scope.
+    let rename = |from: &str, to: &str| json!({ "handle": from, "new_handle": to });
+    for (from, to) in [("owner_named", "home"), ("record", "work_key")] {
+        let refused = call("smx_organize", rename(from, to)).await?;
+        assert_eq!(refused.is_error, Some(true), "{from} -> {to}");
+    }
+    assert!(
+        call("smx_organize", rename("record", "elsewhere"))
+            .await
+            .is_err()
+    );
+    assert!(
+        call("smx_organize", rename("private_diary", "home"))
+            .await
+            .is_err()
+    );
+    let args = json!({ "handle": "record", "new_handle": "home", "description": "Home\naddress" });
+    let named = call_result_json(&call("smx_organize", args).await?)?;
+    assert_eq!(
+        named,
+        json!({ "handle": "home", "description": "Home address" })
+    );
+    let again = call(
+        "smx_organize",
+        json!({ "handle": "home", "description": "x" }),
+    )
+    .await?;
+    assert_eq!(again.is_error, Some(true), "a name is chosen once");
+    let home = vault.get_credential_by_handle("home")?.expect("renamed");
+    assert_eq!(
+        home.payload()
+            .resolve_field(Some("address"))
+            .expect("kept")
+            .expose_secret(),
+        ADDRESS
+    );
+
+    // Access is asked for, never taken.
+    let ask = |args: Value| call("smx_request_access", args);
+    let why = "fill in an order";
+    for bad in [
+        json!({ "handle": "home", "purpose": why }),
+        json!({ "handle": "box", "purpose": why, "domains": ["shop.example.com"] }),
+        json!({ "handle": "work_key", "purpose": why, "domains": ["evil.example.com"] }),
+        json!({ "handle": "home", "purpose": why, "servers": ["work_key"] }),
+        json!({ "handle": "home", "purpose": why, "servers": ["private_diary"] }),
+    ] {
+        assert!(ask(bad.clone()).await.is_err(), "{bad}");
+    }
+    let asked = ask(json!({
+        "handle": "home", "purpose": why, "domains": ["shop.example.com"], "servers": ["box"]
+    }))
+    .await?;
+    let asked = call_result_json(&asked)?;
+    assert_eq!(asked["status"], "pending");
+    let home = vault
+        .get_credential_by_handle("home")?
+        .expect("still there");
+    assert!(home.meta.allowed_domains.is_empty());
+    assert!(home.meta.injection_policy.allowed_servers.is_empty());
+
+    let request = json!({ "provider": "record", "purpose": why, "scopes": ["server:work_key"] });
+    assert!(call("smx_request_credential", request).await.is_err());
+    let request = json!({ "provider": "record", "purpose": why, "scopes": ["server:box"] });
+    call("smx_request_credential", request).await?;
+
+    // The owner never confirmed this server, so nothing connects and its address stays hidden.
+    let ran = call("smx_ssh_exec", json!({ "handle": "box", "command": "id" })).await?;
+    let text = serde_json::to_string(&ran)?;
+    assert_eq!(ran.is_error, Some(true));
+    assert!(text.contains("SMX-E0025") && !text.contains(HOST), "{text}");
+    let foreign = json!({
+        "handle": "box", "command": "env", "secret_env": { "A": "{{smx:private_diary.address}}" }
+    });
+    assert!(call("smx_ssh_exec", foreign).await.is_err());
+
+    vault.set_kill_switch(true)?;
+    for (tool, args) in [
+        ("smx_ssh_exec", json!({ "handle": "box", "command": "id" })),
+        (
+            "smx_organize",
+            json!({ "handle": "home", "description": "x" }),
+        ),
+        (
+            "smx_request_access",
+            json!({ "handle": "home", "purpose": why, "servers": ["box"] }),
+        ),
+    ] {
+        let err = call(tool, args).await.expect_err("kill-switch");
+        assert!(
+            err.to_string().contains("SEALMUX_KILL_SWITCH_ACTIVE"),
+            "{err}"
+        );
+    }
     Ok(())
 }

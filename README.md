@@ -112,7 +112,13 @@ sealmux status
 sealmux test github_personal
 sealmux doctor --fix
 
-# 4. Open the local Control Center UI (starts or talks to daemon)
+# 4. Store anything else: copy an address, an ID, a password list or a key, then
+sealmux paste
+
+# 5. Let agents work on your server without seeing its address or key
+sealmux ssh add ubuntu@203.0.113.7   # or a name from ~/.ssh/config
+
+# 6. Open the local Control Center UI (starts or talks to daemon)
 sealmux daemon &     # PowerShell: Start-Process sealmux -ArgumentList daemon
 sealmux ui
 ```
@@ -353,7 +359,7 @@ What `sealmux run` does automatically:
 
 ## MCP Tool Reference
 
-SealMux exposes **19 zero-exposure tools**, **6 MCP slash-command prompts** (`sealmux-add-api`, `sealmux-oauth-login`, `sealmux-connect-agent`, `sealmux-troubleshoot`, `sealmux-migrate-env`, `sealmux-security-check`), and **4 MCP resources** (`sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`) over `stdio` and Streamable HTTP (`/mcp`).
+SealMux exposes **22 zero-exposure tools**, **6 MCP slash-command prompts** (`sealmux-add-api`, `sealmux-oauth-login`, `sealmux-connect-agent`, `sealmux-troubleshoot`, `sealmux-migrate-env`, `sealmux-security-check`), and **4 MCP resources** (`sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`) over `stdio` and Streamable HTTP (`/mcp`).
 
 | MCP Tool | Purpose | Key Parameters | Security Guard |
 | :--- | :--- | :--- | :--- |
@@ -376,6 +382,9 @@ SealMux exposes **19 zero-exposure tools**, **6 MCP slash-command prompts** (`se
 | `smx_mail_extract_otp` | Extract 4–8 digit OTP or verification URL | `handle`, `sender_contains?`, `subject_contains?`, `max_age_secs?` | Returns **only** matched code/link without exposing mailbox creds |
 | `smx_browser_action` | Interact with captured persistent web portal | `handle`, `action` (`navigate`\|`extract_text`\|`click`\|`fill`\|`eval_selector`\|`screenshot`), `url?`, `selector?`, `value?`, `auto_heal?` | Screenshots return as images, long text is cut at 32 KiB; Domain-Locked `sidecar-browser`; zero-LLM TOTP/mail heal on 401/logout |
 | `smx_session_health` | Check TTLs, keep-alive status & human action flags | `handle?` | Surfaces `status`, `expires_at`, `needs_human` cleanly |
+| `smx_ssh_exec` | Run a command on a stored server, as root when allowed | `handle`, `command`, `stdin?`, `secret_env?`, `as_root?`, `timeout_secs?` | Pinned server identity, address hidden, output masked, every command audited |
+| `smx_request_access` | Ask to use an existing entry on another host or server | `handle`, `purpose`, `domains?`, `servers?` | Only the owner can allow it, in a terminal or the Control Center |
+| `smx_organize` | Name and describe entries that SealMux named itself | `handle`, `new_handle?`, `description?` | Refuses names the owner chose and names already in use |
 
 ---
 
@@ -437,6 +446,10 @@ sealmux capture https://portal.example.com/login --handle billing_portal --recip
 | `sealmux init [--headless] [--no-service] [--guided] [--export-recovery <file>]` | Initialize vault, Local Root CA, unsealer, optional AI tool + skill setup & first credential |
 | `sealmux daemon [--host 127.0.0.1] [--port 47821] [--proxy-port 47822]` | Start unified MCP HTTP, Control Center Web UI, MITM Proxy, OAuth & Keep-Alive loops |
 | `sealmux service install \| uninstall \| status \| restart` | Manage Windows Scheduled Task, macOS `launchd` plist, or Linux `systemd --user` unit |
+| `sealmux paste [--name <handle>] [--from-stdin \| --from-file <file>]` | Store whatever is on the clipboard: recognises keys, lists and free text, and picks a free name |
+| `sealmux ssh add <alias-or-user@host> [--key-file <file>] [--sudo <mode>]` | Store a server login, confirm the server's identity and check that it works |
+| `sealmux ssh exec <handle> -- <command>` | Run one command on a stored server with masked output |
+| `sealmux ssh put <handle> <local> <remote>` / `sealmux ssh get <handle> <remote> <local>` | Copy files of any size |
 | `sealmux add [<provider-or-handle>] [--from-clipboard \| --from-stdin] [--verify]` | Interactive secret wizard (auto-detects provider & domains) or explicit flag entry |
 | `sealmux rotate <handle> [--from-stdin \| --from-clipboard] [--verify]` | Replace a stored secret cleanly while preserving handle & narrow Domain-Lock rules |
 | `sealmux login <provider> [--scopes ...] [--flow auto\|device\|pkce]` | Near-zero-config OAuth sign-in (Device Flow or PKCE + guided client ID setup & userinfo) |

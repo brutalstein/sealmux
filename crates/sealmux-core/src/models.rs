@@ -26,6 +26,8 @@ pub enum CredentialKind {
     TotpSecret,
     /// Arbitrary key-value secret bundle.
     KvBundle,
+    /// SSH server login (key or password) used only by SealMux's own SSH client.
+    SshServer,
 }
 
 impl CredentialKind {
@@ -39,6 +41,7 @@ impl CredentialKind {
             Self::LoginPassword => "login_password",
             Self::TotpSecret => "totp_secret",
             Self::KvBundle => "kv_bundle",
+            Self::SshServer => "ssh_server",
         }
     }
 }
@@ -61,11 +64,28 @@ impl FromStr for CredentialKind {
             "login_password" => Ok(Self::LoginPassword),
             "totp_secret" => Ok(Self::TotpSecret),
             "kv_bundle" => Ok(Self::KvBundle),
+            "ssh_server" => Ok(Self::SshServer),
             other => Err(CoreError::Validation(format!(
                 "unknown credential kind '{other}'"
             ))),
         }
     }
+}
+
+/// Tag of entries whose handle SealMux chose. Agents may rename only these.
+pub const AUTO_NAME_TAG: &str = "auto_named";
+
+/// How commands become root on an SSH server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SudoMode {
+    /// Commands run as the login user.
+    Off,
+    /// `sudo` works without a password.
+    #[default]
+    Passwordless,
+    /// `sudo` needs the stored password.
+    Password,
 }
 
 /// Policy tier governing sensitive egress operations (for example `smx_mail_send`).
@@ -105,6 +125,10 @@ pub struct InjectionPolicy {
     /// Header allowlist saved when enrolling a credential with an explicit provider recipe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_headers: Option<Vec<String>>,
+    /// IDs of `ssh_server` entries whose commands may receive this credential. IDs, not handles, so
+    /// that a renamed or recreated entry never inherits a grant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_servers: Vec<String>,
 }
 
 /// Encrypted secret payload stored inside `credentials.encrypted_payload`.
@@ -214,6 +238,34 @@ pub enum CredentialPayload {
         /// Map of field name to secret value.
         fields: BTreeMap<String, String>,
     },
+    /// SSH server login. No field is reachable through a placeholder.
+    SshServer {
+        /// Host name or IP address, entered by the owner.
+        host: String,
+        /// TCP port.
+        #[serde(default = "default_ssh_port")]
+        port: u16,
+        /// Login user.
+        username: String,
+        /// Private key in OpenSSH, PEM or PuTTY format.
+        #[serde(default)]
+        private_key: Option<String>,
+        /// Passphrase of the private key.
+        #[serde(default)]
+        passphrase: Option<String>,
+        /// Login password, used when there is no key.
+        #[serde(default)]
+        password: Option<String>,
+        /// How commands become root.
+        #[serde(default)]
+        sudo: SudoMode,
+        /// Password for [`SudoMode::Password`].
+        #[serde(default)]
+        sudo_password: Option<String>,
+        /// Pinned server key (`<type> <base64>`). Agents are refused while it is missing.
+        #[serde(default)]
+        host_key: Option<String>,
+    },
 }
 
 fn default_imap_port() -> u16 {
@@ -222,6 +274,10 @@ fn default_imap_port() -> u16 {
 
 fn default_smtp_port() -> u16 {
     465
+}
+
+fn default_ssh_port() -> u16 {
+    22
 }
 
 impl fmt::Debug for CredentialPayload {
@@ -319,6 +375,25 @@ impl Zeroize for CredentialPayload {
                 }
                 fields.clear();
             }
+            Self::SshServer {
+                host,
+                port: _,
+                username,
+                private_key,
+                passphrase,
+                password,
+                sudo: _,
+                sudo_password,
+                host_key,
+            } => {
+                host.zeroize();
+                username.zeroize();
+                private_key.zeroize();
+                passphrase.zeroize();
+                password.zeroize();
+                sudo_password.zeroize();
+                host_key.zeroize();
+            }
         }
     }
 }
@@ -344,6 +419,7 @@ impl CredentialPayload {
             Self::LoginPassword { .. } => CredentialKind::LoginPassword,
             Self::TotpSecret { .. } => CredentialKind::TotpSecret,
             Self::KvBundle { .. } => CredentialKind::KvBundle,
+            Self::SshServer { .. } => CredentialKind::SshServer,
         }
     }
 
@@ -424,6 +500,26 @@ impl CredentialPayload {
             Self::KvBundle { fields } => {
                 for val in fields.values() {
                     push_if_sensitive(val);
+                    for line in secret_lines(val) {
+                        push_if_sensitive(line);
+                    }
+                }
+            }
+            Self::SshServer {
+                private_key,
+                passphrase,
+                password,
+                sudo_password,
+                ..
+            } => {
+                for val in [private_key, passphrase, password, sudo_password]
+                    .into_iter()
+                    .flatten()
+                {
+                    push_if_sensitive(val);
+                    for line in secret_lines(val) {
+                        push_if_sensitive(line);
+                    }
                 }
             }
         }
@@ -509,6 +605,15 @@ impl CredentialPayload {
             _ => None,
         }
     }
+}
+
+/// Lines of a multi-line secret, so a copy with other line endings or a partial print is masked too.
+/// PEM armour is public text and would mask unrelated output.
+fn secret_lines(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .lines()
+        .map(str::trim)
+        .filter(move |line| line.len() < value.len() && !line.starts_with("-----"))
 }
 
 /// RFC 7617 HTTP Basic credential value: `base64(username ":" password)` (no `Basic ` prefix).
@@ -936,6 +1041,44 @@ pub fn now_rfc3339() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_server_round_trips_and_exposes_nothing_to_placeholders() {
+        let payload = CredentialPayload::from_kind_and_json(
+            CredentialKind::SshServer,
+            serde_json::json!({
+                "host": "203.0.113.7",
+                "username": "ubuntu",
+                "private_key": "-----BEGIN X-----\nAAAABBBBCCCCDDDD\nEEEEFFFFGGGGHHHH\n-----END X-----",
+            }),
+        )
+        .expect("payload");
+        let CredentialPayload::SshServer { port, sudo, .. } = &payload else {
+            panic!("wrong kind");
+        };
+        assert_eq!((*port, *sudo), (22, SudoMode::Passwordless));
+        for field in [None, Some("private_key"), Some("host"), Some("password")] {
+            assert!(payload.resolve_field(field).is_none());
+        }
+        let dlp: Vec<String> = payload
+            .extract_dlp_secrets()
+            .iter()
+            .map(|s| s.expose_secret().to_string())
+            .collect();
+        assert!(dlp.contains(&"EEEEFFFFGGGGHHHH".to_string()));
+        assert!(!dlp.iter().any(|s| s == "-----BEGIN X-----"));
+    }
+
+    #[test]
+    fn policies_saved_before_allowed_servers_still_load() {
+        let policy: InjectionPolicy = serde_json::from_str("{}").expect("old policy");
+        assert!(policy.allowed_servers.is_empty());
+        assert!(
+            !serde_json::to_string(&policy)
+                .expect("json")
+                .contains("allowed_servers")
+        );
+    }
 
     #[test]
     fn basic_selectors_encode_rfc7617_and_are_covered_by_dlp() {

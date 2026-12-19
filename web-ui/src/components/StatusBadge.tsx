@@ -14,6 +14,7 @@ const KIND_LABELS: Record<CredentialKind, string> = {
   login_password: "Login + TOTP",
   totp_secret: "TOTP Secret",
   kv_bundle: "KV Bundle",
+  ssh_server: "SSH Server",
 };
 
 export function KindBadge({ kind }: { kind: CredentialKind }) {

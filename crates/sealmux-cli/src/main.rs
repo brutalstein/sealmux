@@ -15,10 +15,12 @@ use sealmux_cli::completions::{install_completions, render_completion_script};
 use sealmux_cli::daemon::run_daemon;
 use sealmux_cli::doctor::run_doctor_with_options;
 use sealmux_cli::i18n::{Localizer, suggest_closest};
+use sealmux_cli::paste::{self, Pasted};
 use sealmux_cli::paths::{
     DEFAULT_DAEMON_PORT, DEFAULT_PROXY_PORT, mint_disk_bootstrap_token, open_vault,
     resolve_app_data_dir, resolve_home_dir, resolve_vault_dir, should_use_headless,
 };
+use sealmux_cli::servers::{self, NewServer};
 use sealmux_cli::service::{ServiceAction, handle_service_command};
 use sealmux_cli::verify::verify_saved_handle;
 use sealmux_cli::wizard::{
@@ -28,16 +30,20 @@ use sealmux_connectors::{AgentKind, ConnectOptions, ConnectorRegistry, Discovery
 use sealmux_core::crypto::sha256_hex;
 use sealmux_core::unsealer::default_unsealer_for_dir;
 use sealmux_core::{
-    AuditDecision, CredentialPayload, CredentialRequestStatus, InjectionPolicy, NewAuditEvent,
-    NewCredential, SqliteVault, VaultRepository, classify_error_message, explain_error,
-    export_recovery_kit, restore_recovery_kit, validate_handle_name,
+    AuditDecision, CredentialKind, CredentialPayload, CredentialRequestRecord,
+    CredentialRequestStatus, InjectionPolicy, NewAuditEvent, NewCredential, SqliteVault, SudoMode,
+    VaultRepository, classify_error_message, explain_error, export_recovery_kit,
+    restore_recovery_kit, validate_handle_name,
 };
 use sealmux_importers::{apply_import, importer_for_format};
 use sealmux_lifecycle::{
     BrowserSidecarCoordinator, LoopbackCallbackServer, MailEngine, NativeImapSmtpBackend,
     OAuthRecipeRegistry, OAuthRefresher, PkceSession, build_authorize_url,
 };
-use sealmux_mcp::{McpAppContext, run_stdio_server};
+use sealmux_mcp::{
+    ACCESS_REQUEST_PROVIDER, McpAppContext, RECORD_REQUEST_PROVIDER, SSH_REQUEST_PROVIDER,
+    run_stdio_server,
+};
 use sealmux_policy::{
     AgentRateLimiter, AuthenticatedAgent, DlpEngine, DomainPolicy, KillSwitch, ShellKind,
     issue_and_store_agent_token, propose_handle, resolve_howto, validate_domain_pattern,
@@ -137,7 +143,7 @@ enum Commands {
         /// Explicit provider ID (e.g. `github`, `openai`, `anthropic`).
         #[arg(long)]
         provider: Option<String>,
-        /// Credential kind: api_key | login_password | totp_secret | mail_account | oauth2 | web_session | kv_bundle.
+        /// Credential kind: api_key | login_password | totp_secret | mail_account | oauth2 | web_session | kv_bundle | ssh_server.
         #[arg(long)]
         kind: Option<String>,
         /// Comma-separated or repeated allowed target domains (e.g. api.openai.com).
@@ -176,6 +182,28 @@ enum Commands {
         /// Allow loopback URLs when verifying against local test servers.
         #[arg(long, hide = true)]
         allow_loopback_for_tests: bool,
+    },
+
+    /// Store anything from the clipboard: a key, a password, an address, a list. Names it for you.
+    Paste {
+        /// Name to use. It must be free. Without it SealMux picks one.
+        #[arg(long)]
+        name: Option<String>,
+        /// Read the text from stdin instead of the clipboard.
+        #[arg(long)]
+        from_stdin: bool,
+        /// Read the text from a file instead of the clipboard.
+        #[arg(long, conflicts_with = "from_stdin")]
+        from_file: Option<PathBuf>,
+        /// Comma-separated tags.
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+    },
+
+    /// Add SSH servers that agents can work on, run commands and copy files.
+    Ssh {
+        #[command(subcommand)]
+        action: SshCommands,
     },
 
     /// Test a stored credential handle safely against its provider endpoint without revealing the secret.
@@ -482,6 +510,68 @@ enum AgentDocsCommands {
 }
 
 #[derive(Subcommand)]
+enum SshCommands {
+    /// Store a server login, confirm the server's identity and check that it works.
+    Add {
+        /// Alias from `~/.ssh/config`, or `user@host[:port]`.
+        target: String,
+        /// Name to use. It must be free. Without it SealMux picks one.
+        #[arg(long)]
+        name: Option<String>,
+        /// Private key file. Default: the file from `~/.ssh/config`, then the clipboard, then a password prompt.
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        /// How commands become root: passwordless | password | off.
+        #[arg(long, value_parser = parse_sudo_mode)]
+        sudo: Option<SudoMode>,
+        /// Expected server fingerprint (`SHA256:...`), to add a server without a question.
+        #[arg(long)]
+        fingerprint: Option<String>,
+    },
+    /// Run one command on a stored server. Output is masked.
+    Exec {
+        /// Server handle.
+        handle: String,
+        /// Send this command's standard input to the remote command.
+        #[arg(long)]
+        stdin: bool,
+        /// Command line, after `--`.
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Copy a local file to a stored server.
+    Put {
+        /// Server handle.
+        handle: String,
+        /// Local file.
+        local: PathBuf,
+        /// Absolute path on the server.
+        remote: String,
+    },
+    /// Copy a file from a stored server.
+    Get {
+        /// Server handle.
+        handle: String,
+        /// Absolute path on the server.
+        remote: String,
+        /// Local file to create.
+        local: PathBuf,
+        /// Replace an existing local file.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+fn parse_sudo_mode(text: &str) -> std::result::Result<SudoMode, String> {
+    match text {
+        "passwordless" => Ok(SudoMode::Passwordless),
+        "password" => Ok(SudoMode::Password),
+        "off" => Ok(SudoMode::Off),
+        _ => Err("use passwordless, password or off".to_string()),
+    }
+}
+
+#[derive(Subcommand)]
 enum ProvidersCommands {
     /// List all known built-in and `~/.sealmux/providers/` entries.
     List,
@@ -775,6 +865,23 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 ExitCode::FAILURE
             })
         }
+        Commands::Paste {
+            name,
+            from_stdin,
+            from_file,
+            tags,
+        } => {
+            Box::pin(cmd_paste(
+                &vault_dir,
+                name,
+                from_stdin,
+                from_file.as_deref(),
+                tags,
+                json_mode,
+            ))
+            .await
+        }
+        Commands::Ssh { action } => Box::pin(cmd_ssh(&vault_dir, action, json_mode)).await,
         Commands::Test {
             handle,
             provider,
@@ -1059,18 +1166,21 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             from_clipboard,
             secret,
             yes,
-        } => cmd_approve(
-            &vault_dir,
-            &request_id,
-            decline,
-            handle.as_deref(),
-            domains,
-            from_stdin,
-            from_clipboard,
-            secret,
-            yes,
-            json_mode,
-        ),
+        } => {
+            Box::pin(cmd_approve(
+                &vault_dir,
+                &request_id,
+                decline,
+                handle.as_deref(),
+                domains,
+                from_stdin,
+                from_clipboard,
+                secret,
+                yes,
+                json_mode,
+            ))
+            .await
+        }
         Commands::Providers { action } => cmd_providers(&vault_dir, action, json_mode),
         Commands::Schema => cmd_schema(),
         Commands::Explain { code_or_message } => cmd_explain(&code_or_message, json_mode),
@@ -1584,13 +1694,22 @@ async fn cmd_test(
     json_mode: bool,
 ) -> Result<ExitCode> {
     let (vault, _, _) = open_vault(vault_dir, false, false)?;
-    if vault.get_credential_by_handle(handle)?.is_none() {
+    let Some(cred) = vault.get_credential_by_handle(handle)? else {
         return Err(handle_not_found(
             vault.as_ref(),
             vault_dir,
             handle,
             "sealmux test ",
         ));
+    };
+    if cred.meta.kind == CredentialKind::SshServer {
+        servers::verify_server(vault.as_ref(), handle).await?;
+        if json_mode {
+            println!("{}", json!({ "handle": handle, "verified": true }));
+        } else {
+            println!("Login to '{handle}' works.");
+        }
+        return Ok(ExitCode::SUCCESS);
     }
     let registry = load_provider_registry(vault_dir);
     let dlp = DlpEngine::new();
@@ -2649,7 +2768,7 @@ fn build_discovery_context(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cmd_approve(
+async fn cmd_approve(
     vault_dir: &Path,
     request_id: &str,
     decline: bool,
@@ -2716,6 +2835,45 @@ fn cmd_approve(
             println!("Declined request `{}`.", updated.id);
         }
         return Ok(ExitCode::SUCCESS);
+    }
+
+    match pending.provider.as_str() {
+        ACCESS_REQUEST_PROVIDER => {
+            return approve_access(vault.as_ref(), &pending, json_mode);
+        }
+        SSH_REQUEST_PROVIDER => {
+            let target = prompt_plain_line("Server (name from ~/.ssh/config, or user@host): ")?;
+            let new = NewServer {
+                target,
+                name: handle_opt.map(str::to_string),
+                tags: vec![format!("agent_request:{}", pending.agent_name)],
+                ..Default::default()
+            };
+            let meta = servers::add_server(vault.as_ref(), new, json_mode).await?;
+            return finish_approval(vault.as_ref(), &pending, &meta, json_mode);
+        }
+        RECORD_REQUEST_PROVIDER => {
+            let text = if from_stdin {
+                read_stdin_text()?
+            } else if let Some(text) = secret_opt {
+                Zeroizing::new(text)
+            } else {
+                if !from_clipboard {
+                    prompt_plain_line("Copy the information, then press Enter: ")?;
+                }
+                Zeroizing::new(read_clipboard()?.expose_secret().to_string())
+            };
+            return approve_record(
+                vault.as_ref(),
+                &pending,
+                &text,
+                handle_opt,
+                !from_stdin,
+                yes,
+                json_mode,
+            );
+        }
+        _ => {}
     }
 
     let reg = load_provider_registry(vault_dir);
@@ -2860,6 +3018,248 @@ fn cmd_approve(
             meta.handle,
             meta.allowed_domains.join(", ")
         );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Let an existing entry be used in more places. Only the owner can answer, so no flag skips this.
+fn approve_access(
+    vault: &SqliteVault,
+    pending: &CredentialRequestRecord,
+    json_mode: bool,
+) -> Result<ExitCode> {
+    let handle = pending.requested_handle.as_deref().unwrap_or_default();
+    let access = paste::Access::from_request(vault, pending)?;
+    if json_mode || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        bail!(
+            "Only you can allow this. Run `sealmux approve {}` in your own terminal, or use `sealmux ui`.",
+            pending.id
+        );
+    }
+    println!("Entry '{handle}':");
+    for line in access.explain() {
+        println!("  {line}");
+    }
+    if !confirm("Allow this? [y/N]: ")? {
+        bail!("Nothing was changed. To refuse the request, add --decline.");
+    }
+    let meta = paste::grant(vault, handle, &access)?;
+    finish_approval(vault, pending, &meta, json_mode)
+}
+
+fn approve_record(
+    vault: &SqliteVault,
+    pending: &CredentialRequestRecord,
+    text: &str,
+    name: Option<&str>,
+    clear: bool,
+    yes: bool,
+    json_mode: bool,
+) -> Result<ExitCode> {
+    if text.trim().is_empty() {
+        bail!("There is nothing to store: the text is empty.");
+    }
+    let access = paste::Access::from_request(vault, pending)?;
+    if !access.is_empty() && !yes {
+        for line in access.explain() {
+            println!("  {line}");
+        }
+        if !confirm("Store it and allow this? [y/N]: ")? {
+            bail!("Nothing was stored.");
+        }
+    }
+    let tags = vec![format!("agent_request:{}", pending.agent_name)];
+    let mut draft = paste::record_from(text);
+    if let Some(wanted) = &pending.requested_handle {
+        draft.base.clone_from(wanted);
+    }
+    let mut meta = paste::store(vault, draft, name, tags, "cli")?;
+    if clear {
+        let _ = clear_clipboard();
+    }
+    if !access.is_empty() {
+        meta = paste::grant(vault, &meta.handle, &access)?;
+    }
+    finish_approval(vault, pending, &meta, json_mode)
+}
+
+fn finish_approval(
+    vault: &SqliteVault,
+    pending: &CredentialRequestRecord,
+    meta: &sealmux_core::CredentialMetadata,
+    json_mode: bool,
+) -> Result<ExitCode> {
+    let resolved = paste::fulfil(vault, pending, meta, "cli")?;
+    if json_mode {
+        println!(
+            "{}",
+            json!({
+                "request": resolved,
+                "handle": meta.handle,
+                "allowed_domains": meta.allowed_domains,
+            })
+        );
+    } else {
+        println!("Approved request `{}` -> '{}'.", resolved.id, meta.handle);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn confirm(prompt: &str) -> Result<bool> {
+    Ok(matches!(
+        prompt_plain_line(prompt)?.to_ascii_lowercase().as_str(),
+        "y" | "yes" | "e" | "evet"
+    ))
+}
+
+fn read_stdin_text() -> Result<Zeroizing<String>> {
+    let mut text = Zeroizing::new(String::new());
+    io::stdin().read_to_string(&mut text)?;
+    Ok(text)
+}
+
+async fn cmd_paste(
+    vault_dir: &Path,
+    name: Option<String>,
+    from_stdin: bool,
+    from_file: Option<&Path>,
+    tags: Vec<String>,
+    json_mode: bool,
+) -> Result<ExitCode> {
+    let (vault, _, _) = open_vault(vault_dir, false, false)?;
+    let from_clipboard = !from_stdin && from_file.is_none();
+    let text = if let Some(file) = from_file {
+        Zeroizing::new(
+            std::fs::read_to_string(file)
+                .with_context(|| format!("Could not read {} as text", file.display()))?,
+        )
+    } else if from_stdin {
+        read_stdin_text()?
+    } else {
+        Zeroizing::new(read_clipboard()?.expose_secret().to_string())
+    };
+
+    let meta = match paste::recognise(&text, &load_provider_registry(vault_dir))? {
+        Pasted::Entry(draft) => paste::store(vault.as_ref(), *draft, name.as_deref(), tags, "cli")?,
+        Pasted::SshKey => {
+            let target = if io::stdin().is_terminal() && !json_mode {
+                prompt_plain_line(
+                    "This is a private key. Server (user@host or a name from ~/.ssh/config, empty = only store it): ",
+                )?
+            } else {
+                String::new()
+            };
+            if target.is_empty() {
+                let mut draft = paste::record_from("");
+                draft.base = "private_key".to_string();
+                draft.payload = CredentialPayload::KvBundle {
+                    fields: [("private_key".to_string(), text.trim().to_string())].into(),
+                };
+                paste::store(vault.as_ref(), draft, name.as_deref(), tags, "cli")?
+            } else {
+                let new = NewServer {
+                    target,
+                    name,
+                    key_text: Some(text.clone()),
+                    tags,
+                    ..Default::default()
+                };
+                servers::add_server(vault.as_ref(), new, true).await?
+            }
+        }
+    };
+    if from_clipboard {
+        let _ = clear_clipboard();
+    }
+
+    let fields = paste::field_names(vault.as_ref(), &meta.handle)?;
+    if json_mode {
+        println!(
+            "{}",
+            json!({
+                "handle": meta.handle,
+                "kind": meta.kind,
+                "provider_id": meta.provider_id,
+                "allowed_domains": meta.allowed_domains,
+                "fields": fields,
+            })
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!("Saved as '{}' ({}).", meta.handle, meta.kind);
+    if !fields.is_empty() {
+        println!("  Fields: {}", fields.join(", "));
+        println!(
+            "  Agents see these names, never the values. They must ask you before they use it anywhere."
+        );
+    } else if !meta.allowed_domains.is_empty() {
+        println!("  Usable only on: {}", meta.allowed_domains.join(", "));
+    }
+    if from_clipboard {
+        println!("  The clipboard was cleared.");
+    } else if let Some(file) = from_file {
+        println!("  The file {} still exists.", file.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+async fn cmd_ssh(vault_dir: &Path, action: SshCommands, json_mode: bool) -> Result<ExitCode> {
+    let (vault, _, _) = open_vault(vault_dir, false, false)?;
+    match action {
+        SshCommands::Add {
+            target,
+            name,
+            key_file,
+            sudo,
+            fingerprint,
+        } => {
+            let new = NewServer {
+                target,
+                name,
+                key_file,
+                sudo,
+                fingerprint,
+                ..Default::default()
+            };
+            let meta = servers::add_server(vault.as_ref(), new, json_mode).await?;
+            if json_mode {
+                println!("{}", json!({ "handle": meta.handle, "kind": meta.kind }));
+            }
+        }
+        SshCommands::Exec {
+            handle,
+            stdin,
+            command,
+        } => {
+            // Like `ssh`: the words are joined and the remote shell splits them again.
+            let code = servers::exec(vault, &handle, &command.join(" "), stdin).await?;
+            return Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)));
+        }
+        SshCommands::Put {
+            handle,
+            local,
+            remote,
+        } => {
+            let bytes = servers::put(vault, &handle, &local, &remote).await?;
+            if json_mode {
+                println!("{}", json!({ "bytes": bytes }));
+            } else {
+                println!("Copied {bytes} bytes to {remote} on '{handle}'.");
+            }
+        }
+        SshCommands::Get {
+            handle,
+            remote,
+            local,
+            force,
+        } => {
+            let bytes = servers::get(vault, &handle, &remote, &local, force).await?;
+            if json_mode {
+                println!("{}", json!({ "bytes": bytes }));
+            } else {
+                println!("Copied {bytes} bytes to {}.", local.display());
+            }
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

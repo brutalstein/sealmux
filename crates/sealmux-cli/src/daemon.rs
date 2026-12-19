@@ -19,16 +19,19 @@ use bytes::Bytes;
 use rust_embed::RustEmbed;
 use sealmux_connectors::{ConnectOptions, ConnectorRegistry, DiscoveryContext};
 use sealmux_core::{
-    ApprovalTier, AuditDecision, AuditQuery, CredentialKind, CredentialPayload,
-    CredentialRequestStatus, InjectionPolicy, NewAuditEvent, NewCredential, SessionRecord,
-    SessionStatus, VaultRepository, now_rfc3339,
+    ApprovalTier, AuditDecision, AuditQuery, CredentialKind, CredentialMetadata, CredentialPayload,
+    CredentialRequestRecord, CredentialRequestStatus, InjectionPolicy, NewAuditEvent,
+    NewCredential, SessionRecord, SessionStatus, SudoMode, VaultRepository, now_rfc3339,
 };
 use sealmux_importers::{apply_import, importer_for_format};
 use sealmux_lifecycle::{
     AuthHealer, BrowserSidecarCoordinator, LifecycleError, MailEngine, NativeImapSmtpBackend,
     OAuthRecipeRegistry, OAuthRefresher, SessionKeeper,
 };
-use sealmux_mcp::{McpAppContext, build_mcp_http_router, validate_loopback_host_and_origin};
+use sealmux_mcp::{
+    ACCESS_REQUEST_PROVIDER, McpAppContext, RECORD_REQUEST_PROVIDER, SSH_REQUEST_PROVIDER,
+    build_mcp_http_router, validate_loopback_host_and_origin,
+};
 use sealmux_policy::{
     AgentRateLimiter, DlpEngine, DomainPolicy, KillSwitch, normalize_host, propose_handle,
     ssrf_block_reason, validate_domain_pattern,
@@ -44,9 +47,11 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+use crate::paste::{self, Pasted};
 use crate::paths::{
     consume_disk_bootstrap_token, resolve_app_data_dir, resolve_home_dir, should_use_headless,
 };
+use crate::servers::{self, Identity};
 
 #[derive(RustEmbed)]
 #[folder = "../../web-ui/dist"]
@@ -281,6 +286,7 @@ pub fn build_daemon_router(
         .route("/providers/detect", post(api_detect_secret))
         .route("/suggest", post(api_suggest_setup))
         .route("/howto", post(api_howto))
+        .route("/paste", post(api_paste))
         .route("/requests", get(api_list_requests))
         .route("/requests/{id}/approve", post(api_approve_request))
         .route("/requests/{id}/decline", post(api_decline_request))
@@ -978,6 +984,7 @@ async fn api_create_credential(
                 allowed_headers: spec
                     .as_ref()
                     .and_then(sealmux_policy::ProviderSpec::enrollment_headers),
+                allowed_servers: Vec::new(),
             },
             tags: req.tags,
             provider_id: req.provider_id,
@@ -1235,6 +1242,7 @@ struct ApproveCredentialRequestBody {
     kind: Option<CredentialKind>,
     #[serde(default)]
     allow_body_injection: bool,
+    #[serde(default)]
     secret: String,
 }
 
@@ -1244,33 +1252,30 @@ async fn api_approve_request(
     body: Bytes,
 ) -> Result<axum::Json<Value>, ApiError> {
     let req_body: ApproveCredentialRequestBody = parse_json_required(&body)?;
+    let pending = pending_request(&state, &id)?;
+    if pending.provider == ACCESS_REQUEST_PROVIDER {
+        let vault = state.mcp.vault.as_ref();
+        let handle = pending.requested_handle.as_deref().unwrap_or_default();
+        let access = paste::Access::from_request(vault, &pending).map_err(bad_request)?;
+        let meta = paste::grant(vault, handle, &access).map_err(bad_request)?;
+        let resolved = paste::fulfil(vault, &pending, &meta, "web-ui").map_err(bad_request)?;
+        let _ = state.sync_external_vault_changes();
+        return Ok(approved_response(&resolved, &meta));
+    }
+    if [SSH_REQUEST_PROVIDER, RECORD_REQUEST_PROVIDER].contains(&pending.provider.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Answer this request through /api/v1/paste",
+        ));
+    }
+
     let trimmed_secret = Zeroizing::new(req_body.secret.trim().to_string());
     if trimmed_secret.is_empty() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request",
             "Secret value cannot be empty",
-        ));
-    }
-
-    let pending = state
-        .mcp
-        .vault
-        .get_credential_request(&id)
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::NOT_FOUND,
-                "not_found",
-                format!("Credential request '{id}' not found"),
-            )
-        })?;
-
-    if pending.status != CredentialRequestStatus::Pending {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "request_not_pending",
-            format!("Credential request '{id}' is already '{}'", pending.status),
         ));
     }
 
@@ -1394,8 +1399,15 @@ async fn api_approve_request(
         reason: format!("approved request {id} for agent '{}'", pending.agent_name),
     });
 
-    Ok(axum::Json(json!({
-        "request": resolved,
+    Ok(approved_response(&resolved, &meta))
+}
+
+fn approved_response(
+    request: &CredentialRequestRecord,
+    meta: &CredentialMetadata,
+) -> axum::Json<Value> {
+    axum::Json(json!({
+        "request": request,
         "credential": {
             "id": meta.id,
             "handle": meta.handle,
@@ -1404,6 +1416,161 @@ async fn api_approve_request(
             "provider_id": meta.provider_id,
             "allow_body_injection": meta.injection_policy.allow_body_injection,
         }
+    }))
+}
+
+fn bad_request(err: impl std::fmt::Display) -> ApiError {
+    ApiError::new(StatusCode::BAD_REQUEST, "invalid_request", err.to_string())
+}
+
+fn pending_request(state: &DaemonAppState, id: &str) -> Result<CredentialRequestRecord, ApiError> {
+    let pending = state
+        .mcp
+        .vault
+        .get_credential_request(id)
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                format!("Credential request '{id}' not found"),
+            )
+        })?;
+    if pending.status != CredentialRequestStatus::Pending {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "request_not_pending",
+            format!("Credential request '{id}' is already '{}'", pending.status),
+        ));
+    }
+    Ok(pending)
+}
+
+#[derive(Deserialize)]
+struct PasteRequest {
+    text: String,
+    /// `user@host` or an alias, when the text is a server login.
+    #[serde(default)]
+    server: Option<String>,
+    /// Server fingerprint the owner confirmed.
+    #[serde(default)]
+    fingerprint: Option<String>,
+    /// Agent request this answers.
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+/// Store pasted text: recognise it, pick a free name, and answer the agent request if there is one.
+async fn api_paste(
+    State(state): State<Arc<DaemonAppState>>,
+    body: Bytes,
+) -> Result<axum::Json<Value>, ApiError> {
+    let mut req: PasteRequest = parse_json_required(&body)?;
+    let text = Zeroizing::new(std::mem::take(&mut req.text));
+    let vault = state.mcp.vault.as_ref();
+    let pending = match &req.request_id {
+        Some(id) => Some(pending_request(&state, id)?),
+        None => None,
+    };
+    let provider = pending.as_ref().map(|p| p.provider.as_str());
+    if !matches!(
+        provider,
+        None | Some(SSH_REQUEST_PROVIDER | RECORD_REQUEST_PROVIDER)
+    ) {
+        return Err(bad_request(
+            "This request needs a provider key, not pasted text.",
+        ));
+    }
+    let tags: Vec<String> = pending
+        .iter()
+        .map(|p| format!("agent_request:{}", p.agent_name))
+        .collect();
+    let registry = crate::wizard::load_provider_registry(&state.vault_dir);
+    let pasted = paste::recognise(&text, &registry);
+    let server = req.server.as_deref().map(str::trim).unwrap_or_default();
+
+    let mut meta = if server.is_empty() {
+        if provider == Some(SSH_REQUEST_PROVIDER) || matches!(pasted, Ok(Pasted::SshKey)) {
+            return Err(bad_request(
+                "This is a server login. Fill in the server too.",
+            ));
+        }
+        let draft = if let Some(request) = &pending {
+            let mut draft = paste::record_from(&text);
+            if let Some(wanted) = &request.requested_handle {
+                draft.base.clone_from(wanted);
+            }
+            draft
+        } else {
+            match pasted.map_err(bad_request)? {
+                Pasted::Entry(draft) => *draft,
+                Pasted::SshKey => return Err(bad_request("Fill in the server too.")),
+            }
+        };
+        if text.trim().is_empty() {
+            return Err(bad_request("There is nothing to store: the text is empty."));
+        }
+        paste::store(vault, draft, None, tags, "web-ui").map_err(bad_request)?
+    } else {
+        if provider == Some(RECORD_REQUEST_PROVIDER) {
+            return Err(bad_request(
+                "The agent asked for a record, not for a server.",
+            ));
+        }
+        let login = servers::login_from_text(&text).map_err(bad_request)?;
+        let address = servers::resolve_address(server).map_err(bad_request)?;
+        let identity = servers::identify(&address.host, address.port)
+            .await
+            .map_err(bad_request)?;
+        let fingerprint =
+            sealmux_lifecycle::ssh::host_key_fingerprint(identity.key()).map_err(bad_request)?;
+        let confirmed = matches!(identity, Identity::Known(_))
+            || req.fingerprint.as_deref() == Some(fingerprint.as_str());
+        if !confirmed {
+            return Ok(axum::Json(json!({
+                "status": "confirm_server",
+                "fingerprint": fingerprint,
+                "differs": matches!(identity, Identity::Differs(_)),
+            })));
+        }
+        let payload =
+            servers::server_payload(&address, &login, identity.key(), SudoMode::default(), None);
+        sealmux_lifecycle::ssh::check_login(&payload)
+            .await
+            .map_err(|e| {
+                let mut reason = e.to_string();
+                if reason.contains("SMX-E0028") {
+                    reason.push_str(
+                        ". If sudo needs a password, use `sealmux ssh add` in a terminal.",
+                    );
+                }
+                bad_request(reason)
+            })?;
+        servers::store_server(vault, &address, payload, None, "web-ui", tags)
+            .map_err(bad_request)?
+    };
+
+    if let Some(request) = &pending {
+        if provider == Some(RECORD_REQUEST_PROVIDER) {
+            let access = paste::Access::from_request(vault, request).map_err(bad_request)?;
+            if !access.is_empty() {
+                meta = paste::grant(vault, &meta.handle, &access).map_err(bad_request)?;
+            }
+        }
+        paste::fulfil(vault, request, &meta, "web-ui").map_err(bad_request)?;
+    }
+    state
+        .mcp
+        .dlp
+        .rebuild_from_vault(vault)
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let _ = state.sync_external_vault_changes();
+    let fields = paste::field_names(vault, &meta.handle).map_err(bad_request)?;
+    Ok(axum::Json(json!({
+        "status": "stored",
+        "handle": meta.handle,
+        "kind": meta.kind,
+        "fields": fields,
     })))
 }
 

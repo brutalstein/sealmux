@@ -23,7 +23,7 @@ Add or update a credential (interactive wizard by default, or `<provider>` short
 | `--from-clipboard` | no | `-` | Read secret once from clipboard and offer to clear it immediately |
 | `--from-stdin` | no | `-` | Read plaintext secret value (or structured JSON object for non-API-key kinds) from stdin |
 | `--handle` | no | `-` | Explicit credential handle override (e.g. `github_work`) |
-| `--kind` | no | `-` | Credential kind: api_key | login_password | totp_secret | mail_account | oauth2 | web_session | kv_bundle |
+| `--kind` | no | `-` | Credential kind: api_key | login_password | totp_secret | mail_account | oauth2 | web_session | kv_bundle | ssh_server |
 | `--no-verify` | no | `-` | Skip verification prompt during interactive setup |
 | `--provider` | no | `-` | Explicit provider ID (e.g. `github`, `openai`, `anthropic`) |
 | `--secret` | no | `-` | Inline secret string (prefer interactive paste, --from-clipboard, or --from-stdin) |
@@ -391,6 +391,22 @@ Engage the global Emergency Kill-Switch immediately blocking all agent secret us
 sealmux panic
 ```
 
+### `sealmux paste`
+
+Store anything from the clipboard: a key, a password, an address, a list. Names it for you
+
+| Argument / Flag | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--from-file` | no | `-` | Read the text from a file instead of the clipboard |
+| `--from-stdin` | no | `-` | Read the text from stdin instead of the clipboard |
+| `--name` | no | `-` | Name to use. It must be free. Without it SealMux picks one |
+| `--tags` | no | `-` | Comma-separated tags |
+
+**Examples:**
+```bash
+sealmux paste
+```
+
 ### `sealmux providers`
 
 List, inspect, or fuzzy-search built-in and custom YAML API/OAuth providers
@@ -614,6 +630,78 @@ Stop and remove the SealMux autostart service
 **Examples:**
 ```bash
 sealmux service uninstall
+```
+
+### `sealmux ssh`
+
+Add SSH servers that agents can work on, run commands and copy files
+
+**Examples:**
+```bash
+sealmux ssh
+```
+
+### `sealmux ssh add`
+
+Store a server login, confirm the server's identity and check that it works
+
+| Argument / Flag | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `<target>` | yes | `-` | Alias from `~/.ssh/config`, or `user@host[:port]` |
+| `--fingerprint` | no | `-` | Expected server fingerprint (`SHA256:...`), to add a server without a question |
+| `--key-file` | no | `-` | Private key file. Default: the file from `~/.ssh/config`, then the clipboard, then a password prompt |
+| `--name` | no | `-` | Name to use. It must be free. Without it SealMux picks one |
+| `--sudo` | no | `-` | How commands become root: passwordless | password | off |
+
+**Examples:**
+```bash
+sealmux ssh add
+```
+
+### `sealmux ssh exec`
+
+Run one command on a stored server. Output is masked
+
+| Argument / Flag | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `<command>` | yes | `-` | Command line, after `--` |
+| `<handle>` | yes | `-` | Server handle |
+| `--stdin` | no | `-` | Send this command's standard input to the remote command |
+
+**Examples:**
+```bash
+sealmux ssh exec
+```
+
+### `sealmux ssh get`
+
+Copy a file from a stored server
+
+| Argument / Flag | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `<handle>` | yes | `-` | Server handle |
+| `<local>` | yes | `-` | Local file to create |
+| `<remote>` | yes | `-` | Absolute path on the server |
+| `--force` | no | `-` | Replace an existing local file |
+
+**Examples:**
+```bash
+sealmux ssh get
+```
+
+### `sealmux ssh put`
+
+Copy a local file to a stored server
+
+| Argument / Flag | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `<handle>` | yes | `-` | Server handle |
+| `<local>` | yes | `-` | Local file |
+| `<remote>` | yes | `-` | Absolute path on the server |
+
+**Examples:**
+```bash
+sealmux ssh put
 ```
 
 ### `sealmux status`

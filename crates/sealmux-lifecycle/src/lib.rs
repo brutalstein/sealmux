@@ -5,6 +5,7 @@ pub mod browser;
 pub mod error;
 pub mod mail;
 pub mod oauth;
+pub mod ssh;
 pub mod totp;
 
 pub use browser::{
@@ -20,4 +21,5 @@ pub use oauth::{
     DeviceCodeResponse, LoopbackCallbackServer, OAuthRecipe, OAuthRecipeRegistry, OAuthRefresher,
     OAuthTokenResponse, PkceSession, build_authorize_url, session_needs_proactive_refresh,
 };
+pub use ssh::{SshCommand, SshEngine, SshOutput};
 pub use totp::{generate_totp_at, generate_totp_now, parse_totp};

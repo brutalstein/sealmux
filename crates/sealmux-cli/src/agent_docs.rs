@@ -178,7 +178,7 @@ fn render_skill_md() -> String {
         "---\n\
 name: sealmux\n\
 description: 'Use whenever a user asks how to add, store, connect, use, rotate, revoke, or troubleshoot API keys, \
-tokens, OAuth logins, mail credentials, web sessions, or secrets in a project using SealMux \
+tokens, OAuth logins, mail credentials, web sessions, SSH servers, personal records, or secrets in a project using SealMux \
 (including questions in English or Turkish like \"how do I add my Stripe API key?\" or \"OpenAI anahtarımı nasıl eklerim?\").'\n\
 ---\n\n\
 # SealMux Assistant Skill (Zero-Exposure Credential Broker)\n\n\
@@ -191,7 +191,8 @@ tokens, OAuth logins, mail credentials, web sessions, or secrets in a project us
    For an unfamiliar service, use official vendor docs to draft a YAML recipe with metadata only. Call `smx_validate_provider_proposal` and `smx_stage_provider_proposal`. Activation requires the user to review and run `sealmux providers approve <id>` in their terminal.\n\
 3. **Request missing credentials safely**: when an agent needs a credential not yet in the vault, call `smx_request_credential` and poll `smx_request_status`. The human approves via `sealmux approve <request_id>` or `sealmux ui` without the secret ever entering chat.\n\
 4. **Use handles only**: send `{{{{smx:<handle>}}}}` in allowed HTTP headers via `smx_http_request` / `smx_oauth_request`, or wrap CLIs with `sealmux run --env VAR=smx:<handle> -- <command>`.\n\
-5. **Troubleshoot cleanly**: call `smx_diagnose` and `smx_explain_error {{ code_or_message }}` (or advise `sealmux doctor --fix` / `sealmux explain SMX-E####`).\n\n\
+5. **Servers and personal records**: run commands with `smx_ssh_exec`, pass record values through `secret_env`, name new entries with `smx_organize`, and ask for wider use with `smx_request_access`. The user stores things with `sealmux paste` and `sealmux ssh add <user@host>`.\n\
+6. **Troubleshoot cleanly**: call `smx_diagnose` and `smx_explain_error {{ code_or_message }}` (or advise `sealmux doctor --fix` / `sealmux explain SMX-E####`).\n\n\
 ## Reference Files (Read On Demand)\n\n\
 - `references/providers.md` — Full generated table of built-in providers, categories, narrow domains, domain templates, and key creation URLs.\n\
 - `references/commands.md` — Complete CLI command & flag reference generated directly from `clap`.\n\
@@ -332,6 +333,17 @@ fn render_workflows_md() -> String {
 - The human must run this in their own terminal window: it refuses agent shells, pipes and CI (`SMX-E0023`) so the recovery key never enters an assistant's context. Never try to work around this.
 - Store the printed recovery key offline, separate from the kit file.
 - On the new machine: copy `~/.sealmux/vault.db`, then run `sealmux recovery restore ~/sealmux-recovery.kit`.
+
+## 9. Servers (SSH)
+- Add a server from `~/.ssh/config`: `sealmux ssh add <alias>`. Without a config entry: `sealmux ssh add <user@host>`
+- The human confirms a server that is not in `~/.ssh/known_hosts` in their own terminal.
+- Agents run commands with `smx_ssh_exec`, as root where the entry allows `sudo`. They never see the address or the key.
+- Large files: `sealmux ssh put <handle> <local> <remote>` and `sealmux ssh get <handle> <remote> <local>`
+
+## 10. Personal Records and Anything Else
+- Copy the text, then run `sealmux paste`. It accepts keys, addresses, IDs, `NAME=value` and `Label: value` lists, and free text.
+- A record can be used nowhere until the human allows a host or a server: `smx_request_access`, then `sealmux approve <request_id>`.
+- Agents give automatically named entries a better name with `smx_organize`.
 "
     .to_string()
 }
@@ -435,6 +447,7 @@ fn render_agents_md() -> String {
          - Provider proposals: `smx_validate_provider_proposal`, `smx_stage_provider_proposal`; only the user runs `sealmux providers approve <id>` in their terminal. Proposals contain public API metadata only.\n\
          - Schema & Errors: `smx_get_command_reference`, `smx_explain_error`, `smx_diagnose`\n\
          - Missing Credential Request: `smx_request_credential` -> human runs `sealmux approve <request_id>` -> poll `smx_request_status`\n\
+         - Servers & personal records: `smx_ssh_exec`, `smx_organize`, `smx_request_access`; the human stores them with `sealmux ssh add` and `sealmux paste`\n\
          - MCP Resources: `sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`\n\n\
          ## OpenAI Codex CLI Section\n\n\
          - Connect Codex with `sealmux connect --agent codex --with-skill` (configures `~/.codex/config.toml` with a `.sealmux.bak` backup and installs the skill in `~/.agents/skills/sealmux/`; your own `AGENTS.md` is never edited).\n\

@@ -104,6 +104,7 @@ totp-rs = { version = "6.0.0", features = ["otpauth"] }
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname"] }
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 mail-parser = "0.11.9"
+russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-encryption", "key-rsa"] }
 
 # mcp
 rmcp = { version = "3.15.0", features = ["server", "macros", "schemars", "transport-io", "transport-streamable-http-server", "client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
@@ -156,6 +157,7 @@ secrecy.workspace = true
 
 [dev-dependencies]
 sealmux-cli.workspace = true
+russh.workspace = true
 reqwest.workspace = true
 base64.workspace = true
 percent-encoding.workspace = true

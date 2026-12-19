@@ -13,6 +13,9 @@ import { DomainLockEditor } from "../components/DomainLockEditor.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { validateDomainPattern } from "../lib/domain.ts";
 
+/** Servers need a confirmed identity, so they are added through "Paste anything". */
+type FormKind = Exclude<CredentialKind, "ssh_server">;
+
 export interface AddCredentialModalProps {
   open: boolean;
   onClose: () => void;
@@ -46,7 +49,7 @@ export function AddCredentialModal({
   onCreated,
 }: AddCredentialModalProps) {
   const [handle, setHandle] = useState("");
-  const [kind, setKind] = useState<CredentialKind>("api_key");
+  const [kind, setKind] = useState<FormKind>("api_key");
   const [domains, setDomains] = useState<string[]>([]);
   const [pendingDomain, setPendingDomain] = useState("");
   const [domainError, setDomainError] = useState<string | null>(null);
@@ -382,7 +385,7 @@ export function AddCredentialModal({
             <select
               id="cred-kind"
               value={kind}
-              onChange={(e) => setKind(e.target.value as CredentialKind)}
+              onChange={(e) => setKind(e.target.value as FormKind)}
               className="surface-recess mt-1.5 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
             >
               <option value="api_key">api_key — API Key / Bearer Token</option>
