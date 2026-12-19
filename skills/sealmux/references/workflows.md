@@ -43,3 +43,14 @@
 - The human must run this in their own terminal window: it refuses agent shells, pipes and CI (`SMX-E0023`) so the recovery key never enters an assistant's context. Never try to work around this.
 - Store the printed recovery key offline, separate from the kit file.
 - On the new machine: copy `~/.sealmux/vault.db`, then run `sealmux recovery restore ~/sealmux-recovery.kit`.
+
+## 9. Servers (SSH)
+- Add a server from `~/.ssh/config`: `sealmux ssh add <alias>`. Without a config entry: `sealmux ssh add <user@host>`
+- The human confirms a server that is not in `~/.ssh/known_hosts` in their own terminal.
+- Agents run commands with `smx_ssh_exec`, as root where the entry allows `sudo`. They never see the address or the key.
+- Large files: `sealmux ssh put <handle> <local> <remote>` and `sealmux ssh get <handle> <remote> <local>`
+
+## 10. Personal Records and Anything Else
+- Copy the text, then run `sealmux paste`. It accepts keys, addresses, IDs, `NAME=value` and `Label: value` lists, and free text.
+- A record can be used nowhere until the human allows a host or a server: `smx_request_access`, then `sealmux approve <request_id>`.
+- Agents give automatically named entries a better name with `smx_organize`.

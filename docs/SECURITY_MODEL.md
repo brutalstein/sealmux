@@ -44,6 +44,23 @@
 
 SealMux's Aho-Corasick DLP scanner inspects raw UTF-8/bytes plus Base64 (standard and URL-safe), percent-encoding, JSON string escapes, and lowercase/uppercase hexadecimal across both outbound URLs/bodies and inbound responses. Because DLP operates synchronously over encoded representations of whole secrets (minimum 8 bytes), **transformations that split a secret into short fragments** (for example character-by-character exfiltration), **custom encodings or ciphers** (ROT13, XOR, reversed strings, binary compression), or **secrets first written outside SealMux by another process** are NOT automatically detected by DLP alone — which is why Domain-Lock, default header-only injection (`allow_body_injection = false`), and least-privilege API scopes remain the primary preventive controls.
 
+## SSH Servers and Personal Records
+
+- Only the owner chooses the server. Agents name a handle, cannot override the address, and the address is removed from command output. The SSRF rules do not apply to it, so a server in your own network works.
+- The server's key is pinned. A key from `~/.ssh/known_hosts` is accepted, any other needs the owner's confirmation. If the server presents another key later, SealMux stops before it sends a login (`SMX-E0024`). Hashed `known_hosts` entries are not read; the owner confirms those servers once.
+- The private key, passwords and `secret_env` values never appear in a command line, in an environment of a local process or in a file on this computer. They travel inside the encrypted connection.
+- Every command is written to the audit log before it runs. `stdin` is recorded by size only.
+- Agents see the names of record fields. Those come from a fixed word list and from `UPPER_SNAKE` variable names, never from other pasted text. Names and descriptions that an agent gives with `smx_organize` are its own words and are visible to every agent.
+- A new record can be used nowhere. Only the owner can allow a host or a server. `sealmux approve` asks for this in an interactive terminal and has no flag to skip the question.
+
+What this does not protect against:
+
+- An agent with root on a server can damage the server and can send the server's data elsewhere. SealMux records the commands but cannot undo them.
+- A record that is allowed on a server can be read there by an agent that controls the server and transforms the value before it prints it. The same holds for a host that echoes values back in an unusual encoding. Allow records only where you need them.
+- Masking knows the secrets in the vault, not those that live on the server.
+- Values shorter than 8 characters (a PIN, a postal code) are not masked. Longer everyday values are: if a record contains a city name of 8 or more characters, that word is also masked in other results, and requests that contain it are refused.
+- Adding a server copies the key into the vault. The original key file stays where it is, readable by every program of your user.
+
 ## Trust Boundary: Processes Running as Your OS User
 
 SealMux keeps secrets out of an AI agent's **context** (prompts, tool results, logs, transcripts sent to a model provider). It is not a sandbox. Any process running as your own OS account can, with deliberate effort, read what that account can read: the OS keyring entry `sealmux.vault.v1`, the headless keyfile, `~/.sealmux/vault.db`, and the daemon's memory. That is true of every local credential manager that auto-unlocks for the logged-in user.

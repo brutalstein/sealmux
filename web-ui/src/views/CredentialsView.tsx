@@ -3,6 +3,7 @@ import { KeyRound, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { ApiError, SealMuxClient } from "../api/client.ts";
 import type { CredentialSummary } from "../api/types.ts";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
+import { PasteBox } from "../components/PasteBox.tsx";
 import {
   KindBadge,
   SessionStatusBadge,
@@ -23,6 +24,7 @@ export function CredentialsView({ client, onCredentialsChanged }: CredentialsVie
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [addOpen, setAddOpen] = useState(false);
+  const [pasted, setPasted] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<CredentialSummary | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -116,6 +118,26 @@ export function CredentialsView({ client, onCredentialsChanged }: CredentialsVie
           </button>
         </div>
       </div>
+
+      <section
+        aria-label="Paste anything"
+        className="surface-panel space-y-3 rounded-lg border border-vault-hairline bg-vault-panel p-4"
+      >
+        <PasteBox
+          client={client}
+          onStored={(stored) => {
+            const fields = stored.fields.length > 0 ? ` with ${stored.fields.join(", ")}` : "";
+            setPasted(`Stored as "${stored.handle}"${fields}.`);
+            void loadCredentials();
+            onCredentialsChanged?.();
+          }}
+        />
+        {pasted ? (
+          <p role="status" className="text-xs text-signal-ok">
+            {pasted}
+          </p>
+        ) : null}
+      </section>
 
       {/* Search & Handles List */}
       <section

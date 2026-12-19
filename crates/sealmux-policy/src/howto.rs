@@ -147,6 +147,8 @@ pub fn render_mcp_server_instructions() -> String {
         "- Use `smx_suggest_setup` / `smx_get_provider` / `smx_list_providers` to obtain narrow official domains and per-shell commands; for unknown providers be explicit that it is unverified.",
         "- For an unfamiliar service, use official vendor evidence and public metadata to validate and stage a recipe with `smx_validate_provider_proposal` and `smx_stage_provider_proposal`. Only the user approves it in their terminal.",
         "- Use `smx_request_credential` + `smx_request_status` when a handle is missing, and always end setup guidance with `sealmux test <handle>`.",
+        "- Servers and personal data live here too. Run commands on an `ssh_server` handle with `smx_ssh_exec`. Never ask for an SSH key, server password, address or ID number in chat: call `smx_request_credential` with provider `ssh` or `record`, and `smx_request_access` to use a stored record on a new site or server.",
+        "- Entries tagged `auto_named` were named by SealMux. Give them a clear name and description with `smx_organize`, without personal data in either.",
     ]
     .join("\n")
 }

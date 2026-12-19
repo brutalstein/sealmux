@@ -18,6 +18,8 @@ import type {
   DetectSecretResponse,
   HowtoResponse,
   ImportRequest,
+  PasteRequest,
+  PasteResponse,
   ImportResponse,
   KillSwitchStatus,
   ProviderSummary,
@@ -331,6 +333,10 @@ export class SealMuxClient {
       method: "POST",
       body: { secret },
     });
+  }
+
+  public paste(payload: PasteRequest): Promise<PasteResponse> {
+    return this.request<PasteResponse>("/api/v1/paste", { method: "POST", body: payload });
   }
 
   public listRequests(): Promise<{ requests: CredentialRequestRecord[] }> {

@@ -1,6 +1,6 @@
 ---
 name: sealmux
-description: 'Use whenever a user asks how to add, store, connect, use, rotate, revoke, or troubleshoot API keys, tokens, OAuth logins, mail credentials, web sessions, or secrets in a project using SealMux (including questions in English or Turkish like "how do I add my Stripe API key?" or "OpenAI anahtarımı nasıl eklerim?").'
+description: 'Use whenever a user asks how to add, store, connect, use, rotate, revoke, or troubleshoot API keys, tokens, OAuth logins, mail credentials, web sessions, SSH servers, personal records, or secrets in a project using SealMux (including questions in English or Turkish like "how do I add my Stripe API key?" or "OpenAI anahtarımı nasıl eklerim?").'
 ---
 
 # SealMux Assistant Skill (Zero-Exposure Credential Broker)
@@ -25,7 +25,8 @@ description: 'Use whenever a user asks how to add, store, connect, use, rotate, 
 For an unfamiliar service, use official vendor docs to draft a YAML recipe with metadata only. Call `smx_validate_provider_proposal` and `smx_stage_provider_proposal`. Activation requires the user to review and run `sealmux providers approve <id>` in their terminal.
 3. **Request missing credentials safely**: when an agent needs a credential not yet in the vault, call `smx_request_credential` and poll `smx_request_status`. The human approves via `sealmux approve <request_id>` or `sealmux ui` without the secret ever entering chat.
 4. **Use handles only**: send `{{smx:<handle>}}` in allowed HTTP headers via `smx_http_request` / `smx_oauth_request`, or wrap CLIs with `sealmux run --env VAR=smx:<handle> -- <command>`.
-5. **Troubleshoot cleanly**: call `smx_diagnose` and `smx_explain_error { code_or_message }` (or advise `sealmux doctor --fix` / `sealmux explain SMX-E####`).
+5. **Servers and personal records**: run commands with `smx_ssh_exec`, pass record values through `secret_env`, name new entries with `smx_organize`, and ask for wider use with `smx_request_access`. The user stores things with `sealmux paste` and `sealmux ssh add <user@host>`.
+6. **Troubleshoot cleanly**: call `smx_diagnose` and `smx_explain_error { code_or_message }` (or advise `sealmux doctor --fix` / `sealmux explain SMX-E####`).
 
 ## Reference Files (Read On Demand)
 

@@ -1,7 +1,7 @@
 {
   "schema_version": "1",
   "binary": "sealmux",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "about": "SealMux — Zero-Exposure AI Credential Broker & Persistent Session Multiplexer",
   "global_flags": [
     {
@@ -108,7 +108,7 @@
           "global": false,
           "value_type": "kind",
           "default_value": null,
-          "help": "Credential kind: api_key | login_password | totp_secret | mail_account | oauth2 | web_session | kv_bundle"
+          "help": "Credential kind: api_key | login_password | totp_secret | mail_account | oauth2 | web_session | kv_bundle | ssh_server"
         },
         {
           "id": "no_verify",
@@ -1327,6 +1327,61 @@
       ]
     },
     {
+      "name": "paste",
+      "full_command": "sealmux paste",
+      "about": "Store anything from the clipboard: a key, a password, an address, a list. Names it for you",
+      "args": [
+        {
+          "id": "from_file",
+          "long": "from-file",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "from_file",
+          "default_value": null,
+          "help": "Read the text from a file instead of the clipboard"
+        },
+        {
+          "id": "from_stdin",
+          "long": "from-stdin",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "boolean",
+          "default_value": null,
+          "help": "Read the text from stdin instead of the clipboard"
+        },
+        {
+          "id": "name",
+          "long": "name",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "name",
+          "default_value": null,
+          "help": "Name to use. It must be free. Without it SealMux picks one"
+        },
+        {
+          "id": "tags",
+          "long": "tags",
+          "short": null,
+          "positional": false,
+          "required": false,
+          "global": false,
+          "value_type": "tags",
+          "default_value": null,
+          "help": "Comma-separated tags"
+        }
+      ],
+      "subcommands": [],
+      "examples": [
+        "sealmux paste"
+      ]
+    },
+    {
       "name": "providers",
       "full_command": "sealmux providers",
       "about": "List, inspect, or fuzzy-search built-in and custom YAML API/OAuth providers",
@@ -1734,6 +1789,226 @@
       ],
       "examples": [
         "sealmux service"
+      ]
+    },
+    {
+      "name": "ssh",
+      "full_command": "sealmux ssh",
+      "about": "Add SSH servers that agents can work on, run commands and copy files",
+      "args": [],
+      "subcommands": [
+        {
+          "name": "add",
+          "full_command": "sealmux ssh add",
+          "about": "Store a server login, confirm the server's identity and check that it works",
+          "args": [
+            {
+              "id": "target",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "target",
+              "default_value": null,
+              "help": "Alias from `~/.ssh/config`, or `user@host[:port]`"
+            },
+            {
+              "id": "fingerprint",
+              "long": "fingerprint",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "fingerprint",
+              "default_value": null,
+              "help": "Expected server fingerprint (`SHA256:...`), to add a server without a question"
+            },
+            {
+              "id": "key_file",
+              "long": "key-file",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "key_file",
+              "default_value": null,
+              "help": "Private key file. Default: the file from `~/.ssh/config`, then the clipboard, then a password prompt"
+            },
+            {
+              "id": "name",
+              "long": "name",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "name",
+              "default_value": null,
+              "help": "Name to use. It must be free. Without it SealMux picks one"
+            },
+            {
+              "id": "sudo",
+              "long": "sudo",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "sudo",
+              "default_value": null,
+              "help": "How commands become root: passwordless | password | off"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux ssh add"
+          ]
+        },
+        {
+          "name": "exec",
+          "full_command": "sealmux ssh exec",
+          "about": "Run one command on a stored server. Output is masked",
+          "args": [
+            {
+              "id": "command",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "command",
+              "default_value": null,
+              "help": "Command line, after `--`"
+            },
+            {
+              "id": "handle",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "handle",
+              "default_value": null,
+              "help": "Server handle"
+            },
+            {
+              "id": "stdin",
+              "long": "stdin",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "boolean",
+              "default_value": null,
+              "help": "Send this command's standard input to the remote command"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux ssh exec"
+          ]
+        },
+        {
+          "name": "get",
+          "full_command": "sealmux ssh get",
+          "about": "Copy a file from a stored server",
+          "args": [
+            {
+              "id": "handle",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "handle",
+              "default_value": null,
+              "help": "Server handle"
+            },
+            {
+              "id": "local",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "local",
+              "default_value": null,
+              "help": "Local file to create"
+            },
+            {
+              "id": "remote",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "remote",
+              "default_value": null,
+              "help": "Absolute path on the server"
+            },
+            {
+              "id": "force",
+              "long": "force",
+              "short": null,
+              "positional": false,
+              "required": false,
+              "global": false,
+              "value_type": "boolean",
+              "default_value": null,
+              "help": "Replace an existing local file"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux ssh get"
+          ]
+        },
+        {
+          "name": "put",
+          "full_command": "sealmux ssh put",
+          "about": "Copy a local file to a stored server",
+          "args": [
+            {
+              "id": "handle",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "handle",
+              "default_value": null,
+              "help": "Server handle"
+            },
+            {
+              "id": "local",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "local",
+              "default_value": null,
+              "help": "Local file"
+            },
+            {
+              "id": "remote",
+              "long": null,
+              "short": null,
+              "positional": true,
+              "required": true,
+              "global": false,
+              "value_type": "remote",
+              "default_value": null,
+              "help": "Absolute path on the server"
+            }
+          ],
+          "subcommands": [],
+          "examples": [
+            "sealmux ssh put"
+          ]
+        }
+      ],
+      "examples": [
+        "sealmux ssh"
       ]
     },
     {

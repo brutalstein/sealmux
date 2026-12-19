@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Inbox, RefreshCw, X } from "lucide-react";
 import { ApiError, SealMuxClient } from "../api/client.ts";
 import type { CredentialRequestRecord } from "../api/types.ts";
+import { PasteBox } from "../components/PasteBox.tsx";
 import { formatTimestamp } from "../lib/time.ts";
 
 export interface RequestsViewProps {
@@ -9,6 +10,8 @@ export interface RequestsViewProps {
   highlightRequestId?: string | null;
   onRequestsChanged?: () => void;
 }
+
+const ACCESS_PROVIDER = "sealmux-access";
 
 interface DraftState {
   handle: string;
@@ -84,7 +87,7 @@ export function RequestsView({
       allowBodyInjection: false,
     };
     const trimmedSecret = draft.secret.trim();
-    if (!trimmedSecret) {
+    if (!trimmedSecret && req.provider !== ACCESS_PROVIDER) {
       setError(`Enter a secret before approving request ${req.id}.`);
       return;
     }
@@ -109,7 +112,9 @@ export function RequestsView({
         prev.map((item) => (item.id === req.id ? res.request : item)),
       );
       setActionMsg(
-        `Approved ${req.id}: handle "${res.credential.handle}" sealed for ${res.credential.allowed_domains.join(", ")}.`,
+        req.provider === ACCESS_PROVIDER
+          ? `Approved ${req.id}: "${res.credential.handle}" can be used as requested.`
+          : `Approved ${req.id}: handle "${res.credential.handle}" sealed for ${res.credential.allowed_domains.join(", ")}.`,
       );
       onRequestsChanged?.();
     } catch (err) {
@@ -211,6 +216,11 @@ export function RequestsView({
             allowBodyInjection: false,
           };
           const isHighlighted = highlightRequestId === req.id;
+          const isAccess = req.provider === ACCESS_PROVIDER;
+          const isPaste = req.provider === "ssh" || req.provider === "record";
+          const servers = req.requested_scopes
+            .filter((s) => s.startsWith("server:"))
+            .map((s) => s.slice("server:".length));
           return (
             <section
               key={req.id}
@@ -240,56 +250,97 @@ export function RequestsView({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor={`req-handle-${req.id}`}
-                    className="block text-xs font-medium text-vault-ink"
-                  >
-                    Handle
-                  </label>
-                  <input
-                    id={`req-handle-${req.id}`}
-                    type="text"
-                    value={draft.handle}
-                    onChange={(e) => updateDraft(req.id, { handle: e.target.value })}
-                    className="surface-recess mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
-                  />
+              {isAccess || (isPaste && (servers.length > 0 || req.requested_domains.length > 0)) ? (
+                <div className="space-y-1 text-xs text-vault-ink">
+                  {isAccess ? (
+                    <p>
+                      Entry: <span className="font-mono">{req.requested_handle}</span>
+                    </p>
+                  ) : null}
+                  {req.requested_domains.length > 0 ? (
+                    <p>
+                      Agents can send its values to{" "}
+                      <span className="font-mono">{req.requested_domains.join(", ")}</span> (in
+                      headers and in the request body).
+                    </p>
+                  ) : null}
+                  {servers.length > 0 ? (
+                    <p>
+                      Commands on <span className="font-mono">{servers.join(", ")}</span> can use its
+                      values. An agent that controls a server could read a value there.
+                    </p>
+                  ) : null}
                 </div>
-                <div>
-                  <label
-                    htmlFor={`req-domains-${req.id}`}
-                    className="block text-xs font-medium text-vault-ink"
-                  >
-                    Allowed Domains (comma-separated)
-                  </label>
-                  <input
-                    id={`req-domains-${req.id}`}
-                    type="text"
-                    value={draft.domainsText}
-                    onChange={(e) => updateDraft(req.id, { domainsText: e.target.value })}
-                    className="surface-recess mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
-                  />
-                </div>
-              </div>
+              ) : null}
 
-              <div>
-                <label
-                  htmlFor={`req-secret-${req.id}`}
-                  className="block text-xs font-medium text-vault-ink"
-                >
-                  Paste Secret Value (Masked Write-Only) *
-                </label>
-                <input
-                  id={`req-secret-${req.id}`}
-                  type="password"
-                  autoComplete="off"
-                  placeholder="Secret is encrypted locally and never returned to the agent"
-                  value={draft.secret}
-                  onChange={(e) => updateDraft(req.id, { secret: e.target.value })}
-                  className="surface-recess mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
+              {isPaste ? (
+                <PasteBox
+                  client={client}
+                  requestId={req.id}
+                  serverRequired={req.provider === "ssh"}
+                  onStored={(stored) => {
+                    setActionMsg(`Approved ${req.id}: stored as "${stored.handle}".`);
+                    void loadRequests();
+                    onRequestsChanged?.();
+                  }}
                 />
-              </div>
+              ) : null}
+
+              {isAccess || isPaste ? null : (
+                <>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor={`req-handle-${req.id}`}
+                        className="block text-xs font-medium text-vault-ink"
+                      >
+                        Handle
+                      </label>
+                      <input
+                        id={`req-handle-${req.id}`}
+                        type="text"
+                        value={draft.handle}
+                        onChange={(e) => updateDraft(req.id, { handle: e.target.value })}
+                        className="surface-recess mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={`req-domains-${req.id}`}
+                        className="block text-xs font-medium text-vault-ink"
+                      >
+                        Allowed Domains (comma-separated)
+                      </label>
+                      <input
+                        id={`req-domains-${req.id}`}
+                        type="text"
+                        value={draft.domainsText}
+                        onChange={(e) => updateDraft(req.id, { domainsText: e.target.value })}
+                        className="surface-recess mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={`req-secret-${req.id}`}
+                      className="block text-xs font-medium text-vault-ink"
+                    >
+                      Paste Secret Value (Masked Write-Only) *
+                    </label>
+                    <input
+                      id={`req-secret-${req.id}`}
+                      type="password"
+                      autoComplete="off"
+                      placeholder="Secret is encrypted locally and never returned to the agent"
+                      value={draft.secret}
+                      onChange={(e) => updateDraft(req.id, { secret: e.target.value })}
+                      className="surface-recess mt-1 w-full rounded-md border border-vault-hairline-strong bg-vault-recess px-3 py-2 font-mono text-sm text-vault-ink focus:border-signal-amber focus:outline-none"
+                    />
+                  </div>
+
+                </>
+              )}
 
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
@@ -301,15 +352,17 @@ export function RequestsView({
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                   Decline
                 </button>
-                <button
-                  type="button"
-                  disabled={busyId === req.id}
-                  onClick={() => void handleApprove(req)}
-                  className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-4 py-2 text-xs font-semibold text-vault-recess hover:bg-signal-amber-hover disabled:opacity-50"
-                >
-                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  {busyId === req.id ? "Sealing..." : "Approve & Seal"}
-                </button>
+                {isPaste ? null : (
+                  <button
+                    type="button"
+                    disabled={busyId === req.id}
+                    onClick={() => void handleApprove(req)}
+                    className="tactile-btn inline-flex items-center gap-1.5 rounded-md border border-signal-amber bg-signal-amber px-4 py-2 text-xs font-semibold text-vault-recess hover:bg-signal-amber-hover disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    {isAccess ? "Allow" : busyId === req.id ? "Sealing..." : "Approve & Seal"}
+                  </button>
+                )}
               </div>
             </section>
           );

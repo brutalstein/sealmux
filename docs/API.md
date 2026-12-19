@@ -35,7 +35,7 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
 - `GET /api/v1/status` →
 ```json
 {
-  "version": "0.2.2",
+  "version": "0.3.0",
   "vault": { "unlocked": true, "cipher_mode": "sqlite+aead_envelope", "unsealer": "os-keyring", "credentials_count": 4, "path": "C:/Users/me/.sealmux/vault.db" },
   "kill_switch": { "active": false },
   "agents": { "connected": 3, "detected": 5, "total": 8 },
@@ -59,7 +59,7 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
   "session_status": "active", "expires_at": null
 }
 ```
-`kind` ∈ `api_key | oauth2 | mail_account | web_session | login_password | totp_secret | kv_bundle`.
+`kind` ∈ `api_key | oauth2 | mail_account | web_session | login_password | totp_secret | kv_bundle | ssh_server`.
 `approval_tier` ∈ `autonomous | log_notify | block`. `session_status` ∈ `active | refreshing | healing | expired | needs_human | null`.
 
 - `POST /api/v1/credentials` body:
@@ -81,6 +81,7 @@ All responses are `application/json`. Timestamps are RFC 3339 UTC strings. `null
   - `oauth2`: `{ "provider": string, "client_id": string, "client_secret"?: string, "access_token"?: string, "refresh_token"?: string, "expires_in"?: number, "scopes"?: string[] }`
   - `web_session`: `{ "login_url": string, "username"?: string, "password"?: string, "totp"?: string, "recipe"?: string, "keepalive_url"?: string }`
   - `kv_bundle`: `{ "fields": Record<string,string> }`
+  - `ssh_server`: `{ "host": string, "port"?: number, "username": string, "private_key"?: string, "passphrase"?: string, "password"?: string, "sudo"?: "off"|"passwordless"|"password", "sudo_password"?: string, "host_key"?: string }`. Agents are refused while `host_key` is missing. Prefer `POST /api/v1/paste`, which confirms the server and checks the login.
 
   → `201 CredentialSummary`. Duplicate handle → `409 {"error":"handle_exists"}`. Validation → `400 {"error":"invalid_request"}`.
 - `DELETE /api/v1/credentials/{handle}` → `{"deleted": true}` (`404 {"error":"not_found"}`)
@@ -93,8 +94,9 @@ Agent bearer tokens are rejected (`401 Unauthorized`) on all `/api/v1/*` routes;
   `{ "candidates": [ { "provider_id": string, "display_name": string, "confidence": "high"|"medium"|"low", "reason": string } ], "non_secret_warning": string|null, "proposed_handle": string|null, "allowed_domains": string[] }`
 - `POST /api/v1/suggest` body `{"need": string}` → `{ "suggestions": [ { "provider_id": string, "display_name": string, "kind": string, "recommended_handle": string, "allowed_domains": string[], "docs_url": string|null } ] }`
 - `POST /api/v1/howto` body `{"query": string, "shell"?: "powershell"|"bash"|"zsh"|"fish"}` → deterministic offline `HowtoResponse` (`schema_version`, `kind`, `confidence`, `verified`, `provider_id`, `allowed_domains`, `domain_templates`, `steps`, `commands[]`, `verify_command`, `usage_example`, `warnings`, `closest_options`) powering the Control Center "How do I add..." search box.
+- `POST /api/v1/paste` body `{"text": string, "server"?: string, "fingerprint"?: string, "request_id"?: string}` → recognises the text locally, stores it under a free name and returns `{ "status": "stored", "handle": string, "kind": string, "fields": string[] }`. With `server` (`user@host` or an alias from `~/.ssh/config`) the text is an SSH key or password. If the server is not in `known_hosts`, nothing is stored and the answer is `{ "status": "confirm_server", "fingerprint": string, "differs": boolean }`; send the request again with that `fingerprint` once the owner confirmed it. `request_id` answers an agent request for provider `ssh` or `record`.
 - `GET /api/v1/requests` → `{ "requests": [ { "id": string, "agent_name": string, "provider": string, "purpose": string, "requested_handle": string|null, "requested_domains": string[], "requested_scopes": string[], "status": "pending"|"fulfilled"|"declined"|"expired", "fulfilled_handle": string|null, "created_at": string, "expires_at": string, "resolved_at": string|null } ] }`
-- `POST /api/v1/requests/{id}/approve` body `{"secret": string, "handle"?: string, "domains"?: string[], "kind"?: string, "allow_body_injection"?: boolean}` → stores the encrypted credential, marks the request `fulfilled` (single-use; non-pending → `409 {"error":"request_not_pending"}`), updates DLP immediately, and returns `{ "request": ..., "credential": ... }` (never echoes `secret`).
+- `POST /api/v1/requests/{id}/approve` body `{"secret": string, "handle"?: string, "domains"?: string[], "kind"?: string, "allow_body_injection"?: boolean}` → stores the encrypted credential, marks the request `fulfilled` (single-use; non-pending → `409 {"error":"request_not_pending"}`), updates DLP immediately, and returns `{ "request": ..., "credential": ... }` (never echoes `secret`). Requests with provider `sealmux-access` ask for an existing entry to be usable on more hosts (`requested_domains`) or servers (`requested_scopes`: `server:<handle>`); approve them with an empty body `{}`. Requests with provider `ssh` or `record` are answered through `POST /api/v1/paste`.
 - `POST /api/v1/requests/{id}/decline` → marks the request `declined`, logs a `DENY` audit event, and returns `{ "request": ... }`.
 
 ### Importer

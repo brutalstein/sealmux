@@ -27,6 +27,11 @@
 | `SMX-E0021` | `handle_already_exists` | Credential handle already exists | `sealmux rotate <handle>  # or pick a new handle like <provider>_work` |
 | `SMX-E0022` | `clipboard_error` | Clipboard empty or helper unavailable | `sealmux add --from-stdin  # or run interactive: sealmux add` |
 | `SMX-E0023` | `interactive_terminal_required` | Command requires a human at an interactive terminal | `Open a terminal window yourself and run: sealmux recovery export <file>` |
+| `SMX-E0024` | `ssh_host_key_changed` | Server identity changed | `Check with the server's owner, then run in a terminal: sealmux test <handle>` |
+| `SMX-E0025` | `ssh_host_key_unconfirmed` | Server identity not confirmed | `sealmux test <handle>` |
+| `SMX-E0026` | `ssh_login_rejected` | SSH login rejected | `sealmux ssh add <user>@<host>` |
+| `SMX-E0027` | `record_not_allowed_on_server` | Record not allowed on this server | `Ask the agent to call smx_request_access, then run: sealmux approve <request_id>` |
+| `SMX-E0028` | `ssh_sudo_unavailable` | Root access through sudo does not work | `sealmux ssh add <user>@<host> --sudo password  # or --sudo off` |
 | `SMX-E9999` | `unexpected_error` | Unexpected operational error | `sealmux doctor --fix` |
 
 ## Detailed Reference
@@ -258,6 +263,54 @@ Recovery kit export reveals material that unlocks every stored secret, so SealMu
 - stdin or stdout was redirected or piped
 
 **Fix:** `Open a terminal window yourself and run: sealmux recovery export <file>`
+
+### `SMX-E0024` — Server identity changed
+
+The SSH server presented a different key than the one you confirmed. SealMux stopped before sending the login.
+
+**Likely causes:**
+- The server was reinstalled or replaced
+- The address now belongs to another machine, or someone intercepts the connection
+
+**Fix:** `Check with the server's owner, then run in a terminal: sealmux test <handle>`
+
+### `SMX-E0025` — Server identity not confirmed
+
+SealMux does not log in to an SSH server until you confirm its identity once.
+
+**Likely causes:**
+- The entry was saved without reaching the server
+
+**Fix:** `sealmux test <handle>`
+
+### `SMX-E0026` — SSH login rejected
+
+The server did not accept the stored user name with the stored key or password.
+
+**Likely causes:**
+- Wrong user name (Ubuntu images use `ubuntu`, Oracle Linux uses `opc`)
+- The key is not in the server's authorized_keys file
+
+**Fix:** `sealmux ssh add <user>@<host>`
+
+### `SMX-E0027` — Record not allowed on this server
+
+A stored value may be used in commands only on servers you allowed for it.
+
+**Likely causes:**
+- The record was never allowed on this server
+
+**Fix:** `Ask the agent to call smx_request_access, then run: sealmux approve <request_id>`
+
+### `SMX-E0028` — Root access through sudo does not work
+
+SealMux can log in, but `sudo` refused to run a command as root.
+
+**Likely causes:**
+- The user needs a password for sudo
+- The user may not use sudo at all
+
+**Fix:** `sealmux ssh add <user>@<host> --sudo password  # or --sudo off`
 
 ### `SMX-E9999` — Unexpected operational error
 

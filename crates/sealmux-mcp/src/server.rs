@@ -17,11 +17,13 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_handler, tool_router
 use schemars::JsonSchema;
 use sealmux_connectors::{ConnectorRegistry, DiscoveryContext};
 use sealmux_core::{
-    AuditDecision, NewAuditEvent, NewCredentialRequest, SessionStatus, VaultRepository,
-    error_catalog, explain_error, validate_handle_name,
+    AUTO_NAME_TAG, AuditDecision, CredentialKind, CredentialPayload, NewAuditEvent, NewCredential,
+    NewCredentialRequest, SessionStatus, VaultRepository, error_catalog, explain_error,
+    validate_handle_name,
 };
 use sealmux_lifecycle::{
-    BrowserActionParams, BrowserSidecarCoordinator, MailEngine, OAuthRefresher,
+    BrowserActionParams, BrowserSidecarCoordinator, MailEngine, OAuthRefresher, SshCommand,
+    SshEngine,
 };
 use sealmux_policy::{
     AuthenticatedAgent, DlpEngine, DlpScrubber, DomainPolicy, KillSwitch, MAX_PROPOSAL_BYTES,
@@ -42,6 +44,17 @@ const AGENT_GUIDE_MD: &str = include_str!("../../../docs/AGENT_GUIDE.md");
 const GENERATED_CLI_SCHEMA_JSON: &str = include_str!("generated_cli_schema.json");
 const MAX_CREDENTIAL_REQUESTS_PER_WINDOW: usize = 10;
 const CREDENTIAL_REQUEST_WINDOW_SECS: i64 = 900;
+
+/// Provider value of a request to widen where an existing entry may be used.
+pub const ACCESS_REQUEST_PROVIDER: &str = "sealmux-access";
+/// Provider value of a request for a new SSH server entry.
+pub const SSH_REQUEST_PROVIDER: &str = "ssh";
+/// Provider value of a request for a new personal record.
+pub const RECORD_REQUEST_PROVIDER: &str = "record";
+/// Marks a requested scope that names an `ssh_server` handle.
+pub const SERVER_SCOPE_PREFIX: &str = "server:";
+const DEFAULT_SSH_TIMEOUT_SECS: u64 = 60;
+const MAX_DESCRIPTION_CHARS: usize = 200;
 
 /// Maximum HTTP response payload size buffered by MCP outbound HTTP tools (16 MiB).
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -431,10 +444,60 @@ pub struct ExplainErrorParams {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct DiagnoseParams {}
 
+/// Parameters for `smx_ssh_exec`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SshExecParams {
+    /// Handle of an `ssh_server` entry.
+    pub handle: String,
+    /// Shell command line. Never put a placeholder or a secret here.
+    pub command: String,
+    /// Text for the command's standard input (max 1 MiB). Write a file with `cat > /path`.
+    #[serde(default)]
+    pub stdin: Option<String>,
+    /// Environment variable name to one placeholder, e.g. `{"PGPASSWORD": "{{smx:my_db.password}}"}`.
+    #[serde(default)]
+    pub secret_env: BTreeMap<String, String>,
+    /// Run as root. Defaults to true when the entry allows `sudo`.
+    #[serde(default)]
+    pub as_root: Option<bool>,
+    /// Seconds to wait (default 60, max 600).
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+}
+
+/// Parameters for `smx_organize`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OrganizeParams {
+    /// Current handle of an entry tagged `auto_named`.
+    pub handle: String,
+    /// Better, unused handle (lowercase letters, digits, `_`).
+    #[serde(default)]
+    pub new_handle: Option<String>,
+    /// Short non-secret description, at most 200 characters.
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// Parameters for `smx_request_access`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RequestAccessParams {
+    /// Handle of an existing entry.
+    pub handle: String,
+    /// Why the access is needed. The user reads this.
+    pub purpose: String,
+    /// Exact hosts where a personal record (`kv_bundle`) should be usable.
+    #[serde(default)]
+    pub domains: Vec<String>,
+    /// `ssh_server` handles whose commands should be able to use the entry through `secret_env`.
+    #[serde(default)]
+    pub servers: Vec<String>,
+}
+
 /// Parameters for `smx_request_credential`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RequestCredentialParams {
-    /// Target provider identifier (`github`, `openai`, `google`, or custom domain label).
+    /// Target provider identifier (`github`, `openai`, `google`, or custom domain label). Use `ssh`
+    /// for a server login and `record` for personal data or any secret without a provider.
     pub provider: String,
     /// Human-readable explanation of why this credential is needed.
     pub purpose: String,
@@ -443,7 +506,8 @@ pub struct RequestCredentialParams {
     /// Optional explicit domain allowlist (defaults to provider's built-in allowed domains).
     #[serde(default)]
     pub domains: Vec<String>,
-    /// Optional OAuth scopes to request from the user.
+    /// Optional OAuth scopes to request from the user. For `record`: `server:<ssh handle>` entries
+    /// name the servers where it should be usable.
     #[serde(default)]
     pub scopes: Vec<String>,
 }
@@ -500,6 +564,12 @@ struct HandleSummaryOut {
     session_status: Option<String>,
     expires_at: Option<String>,
     tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fields: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    allowed_servers: Vec<String>,
 }
 
 #[tool_router]
@@ -718,7 +788,7 @@ impl SealMuxMcpServer {
 
     /// List accessible credential handles and non-secret metadata (zero secret values).
     #[tool(
-        description = "List credential handles, kinds, allowed domains, and session statuses without exposing any secret values"
+        description = "List credential handles, kinds, allowed domains, record field names, allowed servers and session statuses without exposing any secret values"
     )]
     pub async fn smx_list_handles(
         &self,
@@ -741,6 +811,14 @@ impl SealMuxMcpServer {
             .map(|(_, _, s)| (s.credential_id, (s.status, s.expires_at)))
             .collect();
 
+        let servers: HashMap<String, String> = creds
+            .iter()
+            .filter(|c| {
+                c.kind == CredentialKind::SshServer && agent.allows_handle(&c.handle).is_ok()
+            })
+            .map(|c| (c.id.clone(), c.handle.clone()))
+            .collect();
+
         let mut items = Vec::new();
         for c in creds {
             if agent.allows_handle(&c.handle).is_err() {
@@ -760,7 +838,33 @@ impl SealMuxMcpServer {
                 Some((st, exp)) => (Some(st.as_str().to_string()), exp.clone()),
                 None => (None, None),
             };
+            let fields = if c.kind == CredentialKind::KvBundle {
+                let stored = self
+                    .ctx
+                    .vault
+                    .get_credential_by_id(&c.id)
+                    .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+                match stored.as_ref().map(|s| s.payload()) {
+                    Some(CredentialPayload::KvBundle { fields }) => {
+                        fields.keys().cloned().collect()
+                    }
+                    _ => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
             items.push(HandleSummaryOut {
+                // Provider entries keep an account name or email here, which agents do not need.
+                description: c.account_label.filter(|_| {
+                    matches!(c.kind, CredentialKind::KvBundle | CredentialKind::SshServer)
+                }),
+                fields,
+                allowed_servers: c
+                    .injection_policy
+                    .allowed_servers
+                    .iter()
+                    .filter_map(|id| servers.get(id).cloned())
+                    .collect(),
                 handle: c.handle,
                 kind: c.kind.as_str().to_string(),
                 allowed_domains: c.allowed_domains,
@@ -2035,6 +2139,305 @@ impl SealMuxMcpServer {
         Ok(self.scrubbed_json_result(diag))
     }
 
+    /// Error result once an agent has asked the user too often.
+    fn request_rate_limit(
+        &self,
+        agent: &AuthenticatedAgent,
+        handle: Option<&str>,
+        domain: Option<&str>,
+    ) -> std::result::Result<Option<CallToolResult>, ErrorData> {
+        let since_dt = time::OffsetDateTime::now_utc()
+            - time::Duration::seconds(CREDENTIAL_REQUEST_WINDOW_SECS);
+        let since_str = since_dt
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string());
+        let recent_count = self
+            .ctx
+            .vault
+            .count_recent_credential_requests(&agent.record.agent_name, &since_str)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        if recent_count >= MAX_CREDENTIAL_REQUESTS_PER_WINDOW {
+            self.audit(
+                &agent.record.agent_name,
+                "credential_request",
+                handle.map(str::to_string),
+                domain.map(str::to_string),
+                AuditDecision::Deny,
+                "credential_request_rate_limited",
+            );
+            return Ok(Some(CallToolResult::error(vec![ContentBlock::text(
+                json!({
+                    "error": "sealmux_rate_limited",
+                    "reason": format!(
+                        "agent '{}' exceeded {} pending/recent credential requests per 15 minutes",
+                        agent.record.agent_name, MAX_CREDENTIAL_REQUESTS_PER_WINDOW
+                    )
+                })
+                .to_string(),
+            )])));
+        }
+        Ok(None)
+    }
+
+    /// Every entry must be an `ssh_server` handle this agent may use.
+    fn check_servers(
+        &self,
+        agent: &AuthenticatedAgent,
+        servers: &[String],
+    ) -> std::result::Result<(), ErrorData> {
+        for server in servers {
+            agent
+                .allows_handle(server)
+                .map_err(|e| ErrorData::invalid_request(e.to_string(), None))?;
+            let found = self
+                .ctx
+                .vault
+                .get_credential_by_handle(server)
+                .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+            if found.is_none_or(|c| c.meta.kind != CredentialKind::SshServer) {
+                return Err(ErrorData::invalid_params(
+                    format!("'{server}' is not a stored ssh_server entry"),
+                    None,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Run a command on an SSH server whose login stays in the vault.
+    #[tool(
+        description = "Run a shell command on a stored SSH server (as root when the entry allows sudo). Returns exit_code, masked stdout and stderr, truncated, timed_out. Read a file with `cat`, write one with `cat > /path` and stdin. Pass stored secrets only through secret_env"
+    )]
+    pub async fn smx_ssh_exec(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<SshExecParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_ssh_exec", Some(&params.handle))?;
+        for used in params
+            .secret_env
+            .values()
+            .flat_map(|v| extract_placeholders(v))
+        {
+            // Same scope check and audit entry as for a handle passed directly.
+            self.authorize_tool(&req_ctx, "smx_ssh_exec", Some(&used.handle))?;
+        }
+        let stdin = params.stdin.unwrap_or_default().into_bytes();
+        if stdin.len() > sealmux_lifecycle::ssh::MAX_STDIN_BYTES {
+            return Err(ErrorData::invalid_params(
+                "stdin is larger than 1 MiB; ask the user to run `sealmux ssh put`",
+                None,
+            ));
+        }
+        let result = SshEngine::new(self.ctx.vault.clone(), self.ctx.dlp.clone())
+            .exec(
+                &agent.record.agent_name,
+                &params.handle,
+                SshCommand {
+                    command: params.command,
+                    stdin,
+                    secret_env: params.secret_env,
+                    as_root: params.as_root,
+                    timeout: Duration::from_secs(
+                        params
+                            .timeout_secs
+                            .unwrap_or(DEFAULT_SSH_TIMEOUT_SECS)
+                            .max(1),
+                    ),
+                    max_output_bytes: DEFAULT_MODEL_BODY_BYTES,
+                },
+            )
+            .await;
+        match result {
+            // Both streams are masked already.
+            Ok(out) => Ok(CallToolResult::structured(json!(out))),
+            Err(e) => Ok(self.scrubbed_tool_error(json!({
+                "error": "sealmux_ssh_failed",
+                "handle": params.handle,
+                "reason": e.to_string(),
+            }))),
+        }
+    }
+
+    /// Give an automatically named entry a better handle and a description.
+    #[tool(
+        description = "Rename an entry tagged `auto_named` and/or describe it, so the user does not have to. Never put personal data in the name or description. Entries the user named are refused"
+    )]
+    pub async fn smx_organize(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<OrganizeParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_organize", Some(&params.handle))?;
+        let description = params.description.map(|d| {
+            let clean: String = d
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .take(MAX_DESCRIPTION_CHARS)
+                .collect();
+            clean.trim().to_string()
+        });
+        let new_handle = params.new_handle.filter(|h| *h != params.handle);
+        if let Some(new) = &new_handle {
+            self.authorize_tool(&req_ctx, "smx_organize", Some(new))?;
+        }
+
+        let internal = |e: sealmux_core::CoreError| ErrorData::internal_error(e.to_string(), None);
+        let Some(cred) = self
+            .ctx
+            .vault
+            .get_credential_by_handle(&params.handle)
+            .map_err(internal)?
+        else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                unknown_handle_error_json(&params.handle, None).to_string(),
+            )]));
+        };
+        if !cred.meta.tags.iter().any(|t| t == AUTO_NAME_TAG) {
+            return Ok(self.scrubbed_tool_error(json!({
+                "error": "sealmux_policy_denied",
+                "handle": params.handle,
+                "reason": "the user chose this name; only entries tagged `auto_named` can be changed",
+            })));
+        }
+
+        if let Some(new) = &new_handle
+            && let Err(e) = self.ctx.vault.rename_credential(&params.handle, new)
+        {
+            return Ok(self.scrubbed_tool_error(json!({
+                "error": "sealmux_rename_refused",
+                "handle": params.handle,
+                "reason": e.to_string(),
+            })));
+        }
+        let handle = new_handle.clone().unwrap_or_else(|| params.handle.clone());
+        let mut tags = cred.meta.tags.clone();
+        if new_handle.is_some() {
+            tags.retain(|t| t != AUTO_NAME_TAG);
+        }
+        let meta = self
+            .ctx
+            .vault
+            .upsert_credential(NewCredential {
+                handle,
+                allowed_domains: cred.meta.allowed_domains.clone(),
+                injection_policy: cred.meta.injection_policy.clone(),
+                tags,
+                provider_id: cred.meta.provider_id.clone(),
+                account_label: description,
+                payload: cred.payload().clone(),
+            })
+            .map_err(internal)?;
+        // Masked output names the handle.
+        self.ctx
+            .dlp
+            .rebuild_from_vault(self.ctx.vault.as_ref())
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        self.audit(
+            &agent.record.agent_name,
+            "smx_organize",
+            Some(meta.handle.clone()),
+            None,
+            AuditDecision::Allow,
+            format!("was '{}'", params.handle),
+        );
+        Ok(self.scrubbed_json_result(json!({
+            "handle": meta.handle,
+            "description": meta.account_label,
+        })))
+    }
+
+    /// Ask the user to let an existing entry be used on more hosts or servers.
+    #[tool(
+        description = "Ask the user to allow an existing entry on a server (`servers`) or, for a personal record, on a website or API host (`domains`). Returns request_id; poll smx_request_status"
+    )]
+    pub async fn smx_request_access(
+        &self,
+        req_ctx: RequestContext<RoleServer>,
+        Parameters(params): Parameters<RequestAccessParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let agent = self.authorize_tool(&req_ctx, "smx_request_access", Some(&params.handle))?;
+        if params.purpose.trim().is_empty()
+            || (params.domains.is_empty() && params.servers.is_empty())
+        {
+            return Err(ErrorData::invalid_params(
+                "purpose and at least one of domains or servers are required",
+                None,
+            ));
+        }
+        let Some(cred) = self
+            .ctx
+            .vault
+            .get_credential_by_handle(&params.handle)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                unknown_handle_error_json(&params.handle, Some(&params.purpose)).to_string(),
+            )]));
+        };
+        if cred.meta.kind == CredentialKind::SshServer {
+            return Err(ErrorData::invalid_params(
+                "an ssh_server login is only ever used by smx_ssh_exec",
+                None,
+            ));
+        }
+        if !params.domains.is_empty() && cred.meta.kind != CredentialKind::KvBundle {
+            return Err(ErrorData::invalid_params(
+                "only personal records can get new domains; a provider key keeps the domains it was stored with",
+                None,
+            ));
+        }
+        self.check_servers(&agent, &params.servers)?;
+        let domains = params
+            .domains
+            .iter()
+            .map(|d| validate_domain_pattern(d))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        if let Some(limited) = self.request_rate_limit(
+            &agent,
+            Some(&params.handle),
+            domains.first().map(String::as_str),
+        )? {
+            return Ok(limited);
+        }
+
+        let rec = self
+            .ctx
+            .vault
+            .create_credential_request(NewCredentialRequest {
+                agent_name: agent.record.agent_name.clone(),
+                provider: ACCESS_REQUEST_PROVIDER.to_string(),
+                purpose: params.purpose.trim().to_string(),
+                requested_handle: Some(params.handle.clone()),
+                requested_domains: domains,
+                requested_scopes: params
+                    .servers
+                    .iter()
+                    .map(|s| format!("{SERVER_SCOPE_PREFIX}{s}"))
+                    .collect(),
+                ttl_secs: CREDENTIAL_REQUEST_WINDOW_SECS,
+            })
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        self.audit(
+            &agent.record.agent_name,
+            "access_request",
+            Some(params.handle),
+            rec.requested_domains.first().cloned(),
+            AuditDecision::Allow,
+            format!("created request {}", rec.id),
+        );
+        Ok(self.scrubbed_json_result(json!({
+            "request_id": rec.id,
+            "status": rec.status.as_str(),
+            "expires_at": rec.expires_at,
+            "instructions": format!(
+                "Ask the user to run `sealmux approve {}` in their own terminal or to open Control Center (`sealmux ui`, tab: Requests).",
+                rec.id
+            ),
+        })))
+    }
+
     /// Create a pending credential request asking the local human user to supply/approve a credential.
     #[tool(
         description = "Request a missing credential by provider, purpose, optional handle, domains, and scopes; returns request_id and user approval instructions (agent never sees the secret)"
@@ -2077,35 +2480,34 @@ impl SealMuxMcpServer {
             normalized_domains = spec.allowed_domains.clone();
         }
 
-        let since_dt = time::OffsetDateTime::now_utc()
-            - time::Duration::seconds(CREDENTIAL_REQUEST_WINDOW_SECS);
-        let since_str = since_dt
-            .format(&time::format_description::well_known::Rfc3339)
-            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string());
-        let recent_count = self
-            .ctx
-            .vault
-            .count_recent_credential_requests(&agent.record.agent_name, &since_str)
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        if recent_count >= MAX_CREDENTIAL_REQUESTS_PER_WINDOW {
-            self.audit(
-                &agent.record.agent_name,
-                "credential_request",
-                params.handle.clone(),
-                normalized_domains.first().cloned(),
-                AuditDecision::Deny,
-                "credential_request_rate_limited",
-            );
-            return Ok(CallToolResult::error(vec![ContentBlock::text(
-                json!({
-                    "error": "sealmux_rate_limited",
-                    "reason": format!(
-                        "agent '{}' exceeded {} pending/recent credential requests per 15 minutes",
-                        agent.record.agent_name, MAX_CREDENTIAL_REQUESTS_PER_WINDOW
-                    )
+        if params
+            .provider
+            .trim()
+            .eq_ignore_ascii_case(RECORD_REQUEST_PROVIDER)
+        {
+            let servers: Vec<String> = params
+                .scopes
+                .iter()
+                .map(|s| {
+                    s.strip_prefix(SERVER_SCOPE_PREFIX)
+                        .map(str::to_string)
+                        .ok_or_else(|| {
+                            ErrorData::invalid_params(
+                                "scopes of a `record` request must look like `server:<ssh handle>`",
+                                None,
+                            )
+                        })
                 })
-                .to_string(),
-            )]));
+                .collect::<std::result::Result<_, _>>()?;
+            self.check_servers(&agent, &servers)?;
+        }
+
+        if let Some(limited) = self.request_rate_limit(
+            &agent,
+            params.handle.as_deref(),
+            normalized_domains.first().map(String::as_str),
+        )? {
+            return Ok(limited);
         }
 
         let rec = self

@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -20,14 +20,14 @@ repository = "https://github.com/brutalstein/sealmux"
 authors = ["SealMux contributors"]
 
 [workspace.dependencies]
-sealmux-core = { path = "crates/sealmux-core", version = "0.2.2" }
-sealmux-policy = { path = "crates/sealmux-policy", version = "0.2.2" }
-sealmux-importers = { path = "crates/sealmux-importers", version = "0.2.2" }
-sealmux-lifecycle = { path = "crates/sealmux-lifecycle", version = "0.2.2" }
-sealmux-proxy = { path = "crates/sealmux-proxy", version = "0.2.2" }
-sealmux-mcp = { path = "crates/sealmux-mcp", version = "0.2.2" }
-sealmux-connectors = { path = "crates/sealmux-connectors", version = "0.2.2" }
-sealmux-cli = { path = "crates/sealmux-cli", version = "0.2.2" }
+sealmux-core = { path = "crates/sealmux-core", version = "0.3.0" }
+sealmux-policy = { path = "crates/sealmux-policy", version = "0.3.0" }
+sealmux-importers = { path = "crates/sealmux-importers", version = "0.3.0" }
+sealmux-lifecycle = { path = "crates/sealmux-lifecycle", version = "0.3.0" }
+sealmux-proxy = { path = "crates/sealmux-proxy", version = "0.3.0" }
+sealmux-mcp = { path = "crates/sealmux-mcp", version = "0.3.0" }
+sealmux-connectors = { path = "crates/sealmux-connectors", version = "0.3.0" }
+sealmux-cli = { path = "crates/sealmux-cli", version = "0.3.0" }
 
 anyhow = "1.0.105"
 thiserror = "2.0.21"
@@ -104,6 +104,7 @@ totp-rs = { version = "6.0.0", features = ["otpauth"] }
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname"] }
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 mail-parser = "0.11.9"
+russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-encryption", "key-rsa"] }
 
 # mcp
 rmcp = { version = "3.15.0", features = ["server", "macros", "schemars", "transport-io", "transport-streamable-http-server", "client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
@@ -156,6 +157,7 @@ secrecy.workspace = true
 
 [dev-dependencies]
 sealmux-cli.workspace = true
+russh.workspace = true
 reqwest.workspace = true
 base64.workspace = true
 percent-encoding.workspace = true

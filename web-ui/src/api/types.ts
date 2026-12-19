@@ -60,7 +60,8 @@ export type CredentialKind =
   | "web_session"
   | "login_password"
   | "totp_secret"
-  | "kv_bundle";
+  | "kv_bundle"
+  | "ssh_server";
 
 export type ApprovalTier = "autonomous" | "log_notify" | "block";
 
@@ -210,10 +211,28 @@ export interface CredentialRequestRecord {
   resolved_at: string | null;
 }
 
+export interface PasteRequest {
+  text: string;
+  server?: string;
+  fingerprint?: string;
+  request_id?: string;
+}
+
+export interface PasteStored {
+  status: "stored";
+  handle: string;
+  kind: CredentialKind;
+  fields: string[];
+}
+
+export type PasteResponse =
+  | PasteStored
+  | { status: "confirm_server"; fingerprint: string; differs: boolean };
+
 export interface ApproveCredentialRequest {
   handle?: string;
   domains?: string[];
-  secret: string;
+  secret?: string;
   kind?: CredentialKind;
   allow_body_injection?: boolean;
 }

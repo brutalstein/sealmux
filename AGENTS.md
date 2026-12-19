@@ -19,6 +19,7 @@ When helping a user configure, add, rotate, debug, or use credentials in this pr
 - Provider proposals: `smx_validate_provider_proposal`, `smx_stage_provider_proposal`; only the user runs `sealmux providers approve <id>` in their terminal. Proposals contain public API metadata only.
 - Schema & Errors: `smx_get_command_reference`, `smx_explain_error`, `smx_diagnose`
 - Missing Credential Request: `smx_request_credential` -> human runs `sealmux approve <request_id>` -> poll `smx_request_status`
+- Servers & personal records: `smx_ssh_exec`, `smx_organize`, `smx_request_access`; the human stores them with `sealmux ssh add` and `sealmux paste`
 - MCP Resources: `sealmux://docs/agent-guide`, `sealmux://registry/providers`, `sealmux://schema/commands`, `sealmux://catalog/errors`
 
 ## OpenAI Codex CLI Section

@@ -133,4 +133,77 @@ describe("RequestsView approve & decline workflow", () => {
     });
     expect(screen.getByText("declined")).toBeInTheDocument();
   });
+
+  it("allows access to an existing record without asking for a secret", async () => {
+    const user = userEvent.setup();
+    const req: CredentialRequestRecord = {
+      ...PENDING_REQ,
+      provider: "sealmux-access",
+      requested_handle: "home",
+      requested_domains: ["shop.example.com"],
+      requested_scopes: ["server:box"],
+    };
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === "/api/v1/requests") {
+        return jsonResponse({ requests: [req] });
+      }
+      if (url === "/api/v1/requests/req_abc123456789/approve") {
+        return jsonResponse({
+          request: { ...req, status: "fulfilled", fulfilled_handle: "home" },
+          credential: { id: "1", handle: "home", kind: "kv_bundle", allowed_domains: [] },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    render(<RequestsView client={new SealMuxClient({ fetchImpl: fetchMock })} />);
+
+    expect(await screen.findByText("shop.example.com")).toBeInTheDocument();
+    expect(screen.getByText(/An agent that controls a server could read/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Paste Secret Value/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Allow" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/"home" can be used as requested/);
+  });
+
+  it("answers a server request after the owner confirms the fingerprint", async () => {
+    const user = userEvent.setup();
+    const req: CredentialRequestRecord = {
+      ...PENDING_REQ,
+      provider: "ssh",
+      requested_handle: null,
+      requested_domains: [],
+    };
+    const bodies: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/v1/requests") {
+        return jsonResponse({ requests: [req] });
+      }
+      if (url === "/api/v1/paste") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        bodies.push(body);
+        return jsonResponse(
+          body["fingerprint"]
+            ? { status: "stored", handle: "server", kind: "ssh_server", fields: [] }
+            : { status: "confirm_server", fingerprint: "SHA256:abc", differs: false },
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    render(<RequestsView client={new SealMuxClient({ fetchImpl: fetchMock })} />);
+
+    await user.type(await screen.findByLabelText("SSH key or password"), "login-password-1");
+    await user.type(screen.getByLabelText("Server"), "ubuntu@203.0.113.7");
+    await user.click(screen.getByRole("button", { name: "Store" }));
+    expect(await screen.findByText("SHA256:abc")).toBeInTheDocument();
+    expect(bodies).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Yes, this is my server" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/stored as "server"/);
+    expect(bodies[1]).toMatchObject({
+      fingerprint: "SHA256:abc",
+      request_id: "req_abc123456789",
+      server: "ubuntu@203.0.113.7",
+    });
+    expect(screen.getByLabelText("SSH key or password")).toHaveValue("");
+  });
 });

@@ -820,6 +820,9 @@ async fn redteam_mcp_tool_surface_contains_zero_secret_getters_or_leaks() -> any
         "smx_mail_extract_otp",
         "smx_browser_action",
         "smx_session_health",
+        "smx_ssh_exec",
+        "smx_organize",
+        "smx_request_access",
     ]
     .into_iter()
     .collect();
@@ -1937,6 +1940,82 @@ async fn redteam_credential_requests_token_isolation_expiry_and_zero_leak() -> a
     for forbidden in [secret_val, b64.as_str(), hex_lo.as_str(), hex_hi.as_str()] {
         assert!(!approve_text.contains(forbidden));
     }
+
+    // 5. Pasted records and wider access go through the owner's session only.
+    let owner_post = |path: String, body: Value| {
+        raw_http
+            .post(format!("http://{daemon_addr}/api/v1/{path}"))
+            .header("Host", format!("127.0.0.1:{}", daemon_addr.port()))
+            .header("Cookie", &set_cookie)
+            .header("X-SealMux-CSRF", &csrf)
+            .json(&body)
+            .send()
+    };
+    let paste_with_agent = raw_http
+        .post(format!("http://{daemon_addr}/api/v1/paste"))
+        .header("Host", format!("127.0.0.1:{}", daemon_addr.port()))
+        .bearer_auth(&tok_a)
+        .json(&json!({ "text": "iban: TR00 1111 2222" }))
+        .send()
+        .await?;
+    assert_eq!(paste_with_agent.status(), StatusCode::UNAUTHORIZED);
+
+    let pasted: Value = owner_post(
+        "paste".to_string(),
+        json!({ "text": "iban: TR00 1111 2222" }),
+    )
+    .await?
+    .json()
+    .await?;
+    assert_eq!(
+        pasted,
+        json!({ "status": "stored", "handle": "iban", "kind": "kv_bundle", "fields": ["iban"] })
+    );
+    let key_without_server = owner_post(
+        "paste".to_string(),
+        json!({ "text": "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----" }),
+    )
+    .await?;
+    assert_eq!(key_without_server.status(), StatusCode::BAD_REQUEST);
+
+    let asked = client_a
+        .call_tool(
+            CallToolRequestParams::new("smx_request_access").with_arguments(
+                json!({ "handle": "iban", "purpose": "pay", "domains": ["pay.example.com"] })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await?;
+    let asked: Value = serde_json::from_str(
+        &asked
+            .content
+            .first()
+            .and_then(|c| c.as_text())
+            .map(|t| t.text.clone())
+            .unwrap_or_default(),
+    )?;
+    let access_id = asked["request_id"]
+        .as_str()
+        .expect("request id")
+        .to_string();
+    let wrong_door = owner_post(
+        "paste".to_string(),
+        json!({ "text": "x: y", "request_id": access_id }),
+    )
+    .await?;
+    assert_eq!(wrong_door.status(), StatusCode::BAD_REQUEST);
+    let allowed: Value = owner_post(format!("requests/{access_id}/approve"), json!({}))
+        .await?
+        .json()
+        .await?;
+    assert_eq!(
+        allowed["credential"]["allowed_domains"],
+        json!(["pay.example.com"])
+    );
+    let twice = owner_post(format!("requests/{access_id}/approve"), json!({})).await?;
+    assert_eq!(twice.status(), StatusCode::CONFLICT);
 
     // Agent A cannot reach removed domain (127.0.0.1) using the approved handle!
     let widened_attempt = client_a

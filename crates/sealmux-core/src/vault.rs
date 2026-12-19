@@ -60,6 +60,9 @@ pub trait VaultRepository: Send + Sync {
     /// Delete a credential by handle. Returns `true` if a row was removed.
     fn delete_credential_by_handle(&self, handle: &str) -> Result<bool>;
 
+    /// Give a credential a new, unused handle. Fails if `new` is taken or `old` does not exist.
+    fn rename_credential(&self, old: &str, new: &str) -> Result<()>;
+
     /// Update non-secret `provider_id` and `account_label` metadata without re-encrypting payload.
     fn set_credential_labels(
         &self,
@@ -587,6 +590,51 @@ impl VaultRepository for SqliteVault {
                 self.local_version.fetch_add(1, Ordering::SeqCst);
             }
             Ok(affected > 0)
+        })
+    }
+
+    fn rename_credential(&self, old: &str, new: &str) -> Result<()> {
+        validate_handle_name(new)?;
+        if new.contains('.') || new.contains("__") {
+            return Err(CoreError::Validation(format!(
+                "invalid handle '{new}': '.' and '__' are reserved for field selectors"
+            )));
+        }
+        let dek = &self.dek;
+        self.with_connection(|conn| {
+            let tx = conn.transaction()?;
+            let taken: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM credentials WHERE handle = ?1)",
+                params![new],
+                |r| r.get(0),
+            )?;
+            if taken {
+                return Err(CoreError::Validation(format!(
+                    "handle '{new}' is already in use"
+                )));
+            }
+            let row: Option<(String, i64, Vec<u8>)> = tx
+                .query_row(
+                    "SELECT id, version, encrypted_payload FROM credentials WHERE handle = ?1",
+                    params![old],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((id, version, blob)) = row else {
+                return Err(CoreError::Validation(format!("handle '{old}' not found")));
+            };
+            // The handle is part of the AEAD binding, so the payload is sealed again.
+            let plaintext =
+                decrypt_record_envelope(dek, &blob, &EnvelopeAad::new(&id, old, version))?;
+            let sealed =
+                encrypt_record_envelope(dek, &plaintext, &EnvelopeAad::new(&id, new, version))?;
+            tx.execute(
+                "UPDATE credentials SET handle = ?1, encrypted_payload = ?2, updated_at = ?3 WHERE id = ?4",
+                params![new, &sealed, now_rfc3339(), &id],
+            )?;
+            tx.commit()?;
+            self.local_version.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         })
     }
 
@@ -1147,10 +1195,23 @@ impl VaultRepository for SqliteVault {
 
     fn create_credential_request(
         &self,
-        req: NewCredentialRequest,
+        mut req: NewCredentialRequest,
     ) -> Result<CredentialRequestRecord> {
         if let Some(ref h) = req.requested_handle {
             validate_handle_name(h)?;
+        }
+        // An agent writes this text and the owner reads it in a terminal before approving.
+        for text in [&mut req.agent_name, &mut req.provider, &mut req.purpose]
+            .into_iter()
+            .chain(&mut req.requested_domains)
+            .chain(&mut req.requested_scopes)
+        {
+            *text = text.replace(
+                |c: char| {
+                    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                },
+                " ",
+            );
         }
         let now_dt = time::OffsetDateTime::now_utc();
         let ttl = if req.ttl_secs <= 0 { 900 } else { req.ttl_secs };
@@ -1597,12 +1658,75 @@ fn decode_audit_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEntry> {
 mod tests {
     use super::*;
     use crate::models::ApprovalTier;
+    use secrecy::ExposeSecret;
 
     fn sample_vault() -> (tempfile::TempDir, SqliteVault) {
         let dir = tempfile::tempdir().expect("tempdir");
         let dek = MasterKey::generate().expect("dek");
         let vault = SqliteVault::open(dir.path(), dek).expect("open vault");
         (dir, vault)
+    }
+
+    #[test]
+    fn agent_request_text_cannot_rewrite_the_approval_screen() {
+        let (_dir, vault) = sample_vault();
+        let req = vault
+            .create_credential_request(NewCredentialRequest {
+                agent_name: "a".into(),
+                provider: "x\r\n".into(),
+                purpose: "Yedek için\u{1b}[8m\n\u{202e}".into(),
+                requested_handle: None,
+                requested_domains: vec!["a.com\u{1b}[2K".into()],
+                requested_scopes: vec!["s\u{9b}1A".into()],
+                ttl_secs: 0,
+            })
+            .expect("request");
+        assert_eq!(req.provider, "x  ");
+        assert_eq!(req.purpose, "Yedek için [8m  ");
+        assert_eq!(req.requested_domains, ["a.com [2K"]);
+        assert_eq!(req.requested_scopes, ["s 1A"]);
+    }
+
+    #[test]
+    fn rename_keeps_the_secret_and_never_takes_a_used_handle() {
+        let (_dir, vault) = sample_vault();
+        for handle in ["record", "taken"] {
+            vault
+                .upsert_credential(NewCredential {
+                    handle: handle.to_string(),
+                    allowed_domains: Vec::new(),
+                    injection_policy: InjectionPolicy::default(),
+                    tags: Vec::new(),
+                    provider_id: None,
+                    account_label: None,
+                    payload: CredentialPayload::KvBundle {
+                        fields: [("phone".to_string(), format!("value-of-{handle}"))].into(),
+                    },
+                })
+                .expect("store");
+        }
+        assert!(vault.rename_credential("record", "taken").is_err());
+        assert!(vault.rename_credential("record", "a.b").is_err());
+        assert!(vault.rename_credential("missing", "other").is_err());
+
+        vault
+            .rename_credential("record", "my_phone")
+            .expect("rename");
+        assert!(
+            vault
+                .get_credential_by_handle("record")
+                .expect("read")
+                .is_none()
+        );
+        let renamed = vault
+            .get_credential_by_handle("my_phone")
+            .expect("read")
+            .expect("renamed");
+        let value = renamed
+            .payload()
+            .resolve_field(Some("phone"))
+            .expect("phone");
+        assert_eq!(value.expose_secret(), "value-of-record");
     }
 
     #[test]
